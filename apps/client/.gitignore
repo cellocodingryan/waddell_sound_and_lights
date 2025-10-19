@@ -1,43 +1,24 @@
-# Node
-node_modules/
+# Logs
+logs
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+lerna-debug.log*
 
-# Build outputs
-dist/
-build/
+node_modules
+dist
+dist-ssr
+*.local
 
-# Env files
-.env
-.env.*.local
-
-# OS / Editor
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
 .DS_Store
-Thumbs.db
-.idea/
-.vscode/
-*.swp
-
-# Logs
-logs/
-*.log
-*.log.*
-pids/
-*.pid
-*.seed
-
-# Coverage / Testing
-coverage/
-.nyc_output/
-jest-cache/
-jest-temp/
-
-# Misc
-*.tgz
-*.zip
-
-# Local data or uploads
-uploads/
-tmp/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
