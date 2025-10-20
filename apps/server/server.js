@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.join(path.dirname(__filename), '..');
-
+const dist = path.join(__dirname, "client/dist");
 app.use(express.static('../client/dist'));
 
 app.get('/api/v1/test', (_req,res) => {
@@ -14,7 +14,10 @@ app.get('/api/v1/test', (_req,res) => {
     )
 });
 
+app.use(express.static(dist, { index: false }));
+
 app.get('/{*splat}', (_req, res) => {
+  console.log("dirname",__dirname);
   res.sendFile(path.join(__dirname, 'client/dist', 'index.html'));
 });
 
