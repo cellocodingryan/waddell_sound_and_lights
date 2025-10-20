@@ -3,26 +3,27 @@ import { NavLink, Link } from 'react-router-dom';
 import { Menu, X, ArrowRight, Mic } from 'lucide-react';
 import { motion } from 'framer-motion';
 
+type Item = { type: 'route' | 'link'; to: any; label: string; end?: boolean };
+
 export default function Nav() {
   const [open, setOpen] = useState(false);
 
-  const items = [
+  const items: Item[] = [
     { type: 'route', to: '/', label: 'Home', end: true },
     { type: 'route', to: '/pastwork', label: 'Past Work' },
     { type: 'route', to: '/packages', label: 'Packages' },
     { type: 'route', to: '/about', label: 'About' },
-    { type: 'hash', to: { pathname: '/', hash: '#about' }, label: 'About' },
-    { type: 'hash', to: { pathname: '/', hash: '#contact' }, label: 'Contact' },
+    { type: 'route', to: '/contact', label: 'Contact' },
   ];
 
-  const renderLink = (i: any, cls = '') =>
+  const renderLink = (i: Item, cls = '') =>
     i.type === 'route' ? (
       <NavLink
         key={i.label}
         to={i.to}
         end={i.end}
         className={({ isActive }) =>
-          `${cls} ${isActive ? 'text-white font-medium underline' : 'text-gray-200 hover:text-white'}`
+          `${cls} whitespace-nowrap ${isActive ? 'text-white font-medium underline' : 'text-gray-200 hover:text-white'}`
         }
         onClick={() => setOpen(false)}
       >
@@ -32,7 +33,7 @@ export default function Nav() {
       <Link
         key={i.label}
         to={i.to}
-        className={`${cls} text-gray-200 hover:text-white`}
+        className={`${cls} whitespace-nowrap text-gray-200 hover:text-white`}
         onClick={() => setOpen(false)}
       >
         {i.label}
@@ -47,8 +48,9 @@ export default function Nav() {
           <span className="font-semibold tracking-wide">Waddell Sound & Lights</span>
         </NavLink>
 
-        <div className="hidden items-center gap-8 text-sm md:flex">
-          {items.slice(0, 4).map(i => renderLink(i))}
+        {/* Desktop */}
+        <div className="hidden md:flex md:max-w-[70%] md:flex-wrap md:items-center md:justify-end md:gap-x-6 md:gap-y-2 text-sm">
+          {items.map(i => renderLink(i))}
           <Link
             to={{ pathname: '/RequestQuote', hash: '' }}
             className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white shadow-lg backdrop-blur hover:bg-white/20"
@@ -58,15 +60,18 @@ export default function Nav() {
           </Link>
         </div>
 
+        {/* Mobile toggle */}
         <button
           className="grid place-items-center rounded-xl border border-white/15 bg-white/10 p-2 text-white md:hidden"
           onClick={() => setOpen(v => !v)}
           aria-label="Toggle menu"
+          aria-expanded={open}
         >
           {open ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
         </button>
       </nav>
 
+      {/* Mobile menu */}
       {open && (
         <motion.div
           initial={{ opacity: 0, y: -10 }}

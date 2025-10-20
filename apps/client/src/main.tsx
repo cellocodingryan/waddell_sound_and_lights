@@ -8,6 +8,7 @@ import PastWork from './pages/Pastwork';
 import Packages from './pages/Packages.tsx'
 import About from './pages/About.tsx';
 import RequestQuote from './pages/RequestQuote.tsx';
+import Contact from './pages/Contact.tsx';
 // Define routes
 const router = createBrowserRouter([
   {
@@ -18,7 +19,8 @@ const router = createBrowserRouter([
       { path: 'pastwork', element: <PastWork /> }, // /pastwork
       { path: 'Packages', element: <Packages /> }, // /packages
       { path: 'About', element: <About /> }, // /about
-      { path: 'RequestQuote', element: <RequestQuote /> } // /about
+      { path: 'RequestQuote', element: <RequestQuote /> }, // /about
+      { path: 'Contact', element: <Contact /> } // /about
 
 
     ],
