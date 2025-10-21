@@ -21,7 +21,7 @@ export default function ContactPage() {
 
   const disabled = useMemo(() => {
     if (!form.name.trim()) return true;
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(form.email.trim())) return true;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return true;
     if (!form.message.trim()) return true;
     return status.state === "submitting";
   }, [form, status.state]);
@@ -52,7 +52,7 @@ export default function ContactPage() {
       const subject = encodeURIComponent("Website message");
       window.location.href = `mailto:hello@waddellsoundandlights.com?subject=${subject}&body=${body}`;
       setStatus({ state: "error", msg: "Server not configured. Opened your email client instead." });
-    } catch (err) {
+    } catch {
       setStatus({ state: "error", msg: "Network error. Try again later." });
     }
   }
@@ -82,77 +82,77 @@ export default function ContactPage() {
             </a>
           </div>
 
-          <div className="grid gap-6 md:grid-cols-3">
-            <form onSubmit={onSubmit} className="space-y-4 md:col-span-2">
-              <input
-                name="company"
-                autoComplete="organization"
-                value={form.company}
-                onChange={(e) => setForm((f) => ({ ...f, company: e.target.value }))}
-                className="hidden"
-                tabIndex={-1}
-              />
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Name" required>
-                  <input
-                    required
-                    value={form.name}
-                    onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                    placeholder="Your name"
-                    className="field-input"
-                  />
-                </Field>
-                <Field label="Email" required>
-                  <input
-                    required
-                    type="email"
-                    value={form.email}
-                    onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                    placeholder="you@example.com"
-                    className="field-input"
-                  />
-                </Field>
-              </div>
-
-              <Field label="Subject">
+          <div className="grid items-stretch gap-6 md:grid-cols-3">
+            {/* Make the form tall and column-flex so the textarea can grow */}
+            <form onSubmit={onSubmit} className="md:col-span-2 flex flex-col gap-4">
                 <input
-                  value={form.subject}
-                  onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
-                  placeholder="What's this about?"
-                  className="field-input"
+                    name="company"
+                    autoComplete="organization"
+                    value={form.company}
+                    onChange={(e) => setForm((f) => ({ ...f, company: e.target.value }))}
+                    className="hidden"
+                    tabIndex={-1}
                 />
-              </Field>
 
-              <Field label="Message" required>
-                <textarea
-                  required
-                  value={form.message}
-                  onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))}
-                  placeholder="Type your message here."
-                  rows={8}
-                  className="field-input resize-y"
-                />
-              </Field>
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Name" required>
+                    <input
+                        required
+                        value={form.name}
+                        onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                        placeholder="Your name"
+                        className="field-input"
+                    />
+                    </Field>
+                    <Field label="Email" required>
+                    <input
+                        required
+                        type="email"
+                        value={form.email}
+                        onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                        placeholder="you@example.com"
+                        className="field-input"
+                    />
+                    </Field>
+                </div>
 
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-xs text-white/60">I typically respond within 24 hours.</p>
-                <button
-                  type="submit"
-                  disabled={disabled}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium backdrop-blur transition disabled:cursor-not-allowed disabled:opacity-50 hover:bg-white/20"
-                >
-                  {status.state === "submitting" ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" /> Sending
-                    </>
-                  ) : (
-                    <>
-                      <Send className="h-4 w-4" /> Send message
-                    </>
-                  )}
-                </button>
-              </div>
+                <Field label="Subject">
+                    <input
+                    value={form.subject}
+                    onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
+                    placeholder="What's this about?"
+                    className="field-input"
+                    />
+                </Field>
+
+                <Field label="Message" required>
+                    <textarea
+                    required
+                    value={form.message}
+                    onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))}
+                    placeholder="Type your message here."
+                    className="field-input min-h-40 resize-y"
+                    />
+                </Field>
+
+                <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs text-white/60">I typically respond within 24 hours.</p>
+                    <button
+                    type="submit"
+                    disabled={disabled}
+                    className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium backdrop-blur transition disabled:cursor-not-allowed disabled:opacity-50 hover:bg-white/20"
+                    >
+                    {status.state === "submitting" ? (
+                        <>
+                        <Loader2 className="h-4 w-4 animate-spin" /> Sending
+                        </>
+                    ) : (
+                        <>
+                        <Send className="h-4 w-4" /> Send message
+                        </>
+                    )}
+                    </button>
+                </div>
 
               <AnimatePresence>
                 {status.state === "success" && (
@@ -188,7 +188,7 @@ export default function ContactPage() {
               </InfoCard>
 
               <InfoCard title="Ready to get a quote?">
-                <p className="text-sm text-white/80 mb-2">If you already know what you need, go ahead and request a quote.</p>
+                <p className="mb-2 text-sm text-white/80">If you already know what you need, go ahead and request a quote.</p>
                 <Link
                   to="/RequestQuote"
                   className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-sm text-white hover:bg-white/20"
@@ -216,9 +216,19 @@ export default function ContactPage() {
   );
 }
 
-function Field({ label, required, children }: { label: string; required?: boolean; children: React.ReactNode }) {
+function Field({
+  label,
+  required,
+  children,
+  className = "",
+}: {
+  label: string;
+  required?: boolean;
+  children: React.ReactNode;
+  className?: string;
+}) {
   return (
-    <label className="block text-sm">
+    <label className={`flex flex-col text-sm ${className}`}>
       <div className="mb-1 text-white/80">
         {label} {required ? <span className="text-rose-300">*</span> : null}
       </div>
@@ -230,7 +240,9 @@ function Field({ label, required, children }: { label: string; required?: boolea
 function InfoCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="rounded-2xl border border-white/15 bg-black/30 p-4 backdrop-blur">
-      <div className="mb-2 text-sm font-medium text-white/90 flex items-center gap-2"><Info className="h-4 w-4" /> {title}</div>
+      <div className="mb-2 flex items-center gap-2 text-sm font-medium text-white/90">
+        <Info className="h-4 w-4" /> {title}
+      </div>
       {children}
     </div>
   );
