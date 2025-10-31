@@ -14,37 +14,37 @@ const PAST_WORK = [
 
 const PACKAGES = [
   {
-    name: "Essentials",
-    price: "$699",
+    name: "Labor Only",
+    startingAt: "$499+",
     features: [
-      "2 powered tops + small sub",
-      "2 moving wash lights",
+      "Setup and teardown",
+      "FOH or monitor mixing",
+      "Your PA and lighting"
+    ]
+  },
+  {
+    name: "Essentials",
+    startingAt: "$699+",
+    features: [
+      "2 powered 15'' speakers",
+      "4 moving head lights on stands",
       "Wired mic + music playback",
-      "Delivery + setup",
-    ],
+      "Delivery and setup"
+    ]
   },
   {
     name: "Signature",
-    price: "$1,499",
-    features: [
-      "4 powered tops + 2 subs",
-      "8 moving lights + haze",
-      "Wireless mics + basic MC",
-      "Basic stage wash",
-    ],
+    startingAt: "$1,199+",
     featured: true,
-  },
-  {
-    name: "Premier",
-    price: "Custom",
     features: [
-      "Line‑array or large PA",
-      "Advanced lighting looks",
-      "LED wall or projection",
-      "On‑site engineer",
-    ],
-  },
+      "2 powered 15'' speakers",
+      "Up to 6 moving head lights + optional haze",
+      "Wireless and wired mics with DI",
+      "Digital mixing console with engineer"
+    ]
+  }
 ];
+
 
 const Hero = () => (
   <section id="top" className="relative flex min-h-screen items-center overflow-hidden">
@@ -128,7 +128,7 @@ const Packages = () => (
               <span className="absolute right-4 top-4 rounded-full border border-white/20 bg-black/60 px-3 py-1 text-xs font-medium text-white backdrop-blur">Most popular</span>
             )}
             <h3 className="text-xl font-semibold text-white">{p.name}</h3>
-            <p className="mt-2 text-3xl font-bold text-white">{p.price}</p>
+            <p className="mt-2 text-lg font-medium text-gray-200">Starting at {p.startingAt}</p>
             <ul className="mt-4 space-y-2 text-sm">
               {p.features.map((f) => (
                 <li key={f} className="flex items-start gap-2">
