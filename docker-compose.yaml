@@ -1,23 +1,60 @@
+version: "3.9"
+
 services:
   db:
     image: postgres:16
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
-      - POSTGRES_DB=wsl
-    ports: ["5432:5432"]
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: as;dlSDLK#$^%lksd
+      POSTGRES_DB: wsl
+    ports:
+      - "127.0.0.1:5432:5432"
     volumes:
       - ./ops/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   db_dev:
     image: postgres:16
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
-      - POSTGRES_DB=wsl
-    ports: ["5433:5432"]
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: wsl
+      # Option A: same internal path as normal (simplest)
+      # PGDATA not needed if you map to /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"
     volumes:
-      - ./ops/postgres:/var/lib/postgresql/devdata
+      - ./ops/postgres_dev:/var/lib/postgresql/data
+      # If you insist on a custom internal path, add:
+      # - ./ops/postgres_dev:/var/lib/postgresql/devdata
+      #   and set: PGDATA=/var/lib/postgresql/devdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  pgadmin:
+    image: dpage/pgadmin4:8
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      db_dev:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@waddellsoundandlights.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-XXXXX}
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "True"
+      PGADMIN_CONFIG_LOGIN_BANNER: "'Authorized use only.'"
+    volumes:
+      - ./ops/pgadmin_data:/var/lib/pgadmin
+    ports:
+      - "127.0.0.1:5050:80"
 
   app:
     build: .
@@ -26,4 +63,5 @@ services:
       - "3002:3002"
     env_file: ./ops/.env
     depends_on:
-      - db
+      db:
+        condition: service_healthy
