@@ -11,6 +11,7 @@ import { pool } from "./db/pool.js";
 import { authRouter } from "./auth/auth.routes.js";
 import { requireAuth } from "./auth/requireAuth.js";
 import { fileURLToPath } from 'url';
+import { quickRouter } from "./contact/quick.routes.js";
 
 const app = express();
 
@@ -65,26 +66,9 @@ app.use(
 
 app.use(express.static('../client/dist'));
 
-app.get('/api/v1/test', (_req,res) => {
-    res.json(
-        {'test':1}
-    )
-});
-
-app.get("/api/test-dev", (req, res) => {
-  if (process.env.DEV) {
-    const value = process.env.TEST_DEV ?? null;
-    res.json({ test_dev: "wat:"+value }); 
-    return;
-  }
-  const value = process.env.TEST_DEV ?? null;
-  res.json({ test_dev: value });
-});
-
 // routes
 app.use("/api/auth", authRouter);
-
-
+app.use("/api/contact", quickRouter);
 
 app.use(express.static(dist, { index: false }));
 
@@ -94,7 +78,6 @@ app.get('/{*splat}', (_req, res) => {
 });
 
 app.listen(3000, () => {
-  console.log("env exists:", fs.existsSync(path.join(__dirname, ".env")));
   console.log('Listening on port 3000');
 });
 

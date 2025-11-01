@@ -1,3 +1,4 @@
+// File: src/pages/ContactPage.tsx
 import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mail, Send, Loader2, Info, ArrowRight } from "lucide-react";
@@ -28,30 +29,42 @@ export default function ContactPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (form.company) return;
+    if (form.company) return; // honeypot
     setStatus({ state: "submitting" });
 
-    const payload = { ...form, submittedAt: new Date().toISOString() };
+    // Build endpoint and forward any UTM params
+    const url = new URL("/api/contact/quick", window.location.origin);
+    url.searchParams.set("source", "contact_page");
+    const qs = new URLSearchParams(window.location.search);
+    qs.forEach((v, k) => url.searchParams.set(k, v));
+
+    const payload = {
+      name: form.name.trim(),
+      email: form.email.trim(),
+      subject: form.subject.trim() || undefined,
+      message: form.message.trim(),
+      company: form.company,
+    };
 
     try {
-      const res = await fetch("/api/contact", {
+      const res = await fetch(url.toString(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
-      if (res.ok) {
+      if (res.ok || res.status === 204) {
         setStatus({ state: "success", msg: "Message sent successfully." });
         setForm({ name: "", email: "", subject: "", message: "", company: "" });
         return;
       }
 
-      const body = encodeURIComponent(
-        `Name: ${payload.name}\nEmail: ${payload.email}\nSubject: ${payload.subject}\n\nMessage:\n${payload.message}`
-      );
-      const subject = encodeURIComponent("Website message");
-      window.location.href = `mailto:hello@waddellsoundandlights.com?subject=${subject}&body=${body}`;
-      setStatus({ state: "error", msg: "Server not configured. Opened your email client instead." });
+      let msg = "Server error. Please try again.";
+      try {
+        const data = await res.json();
+        if (data?.error === "invalid_input") msg = "Please check your inputs and try again.";
+      } catch {}
+      setStatus({ state: "error", msg });
     } catch {
       setStatus({ state: "error", msg: "Network error. Try again later." });
     }
@@ -69,6 +82,32 @@ export default function ContactPage() {
 
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
         <section className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl md:p-6">
+          {/* STATUS BANNER AT THE TOP */}
+          <AnimatePresence>
+            {status.state === "success" && (
+              <motion.div
+                role="status"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="mb-4 rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-200"
+              >
+                {status.msg}
+              </motion.div>
+            )}
+            {status.state === "error" && (
+              <motion.div
+                role="alert"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="mb-4 rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200"
+              >
+                {status.msg}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-xl font-semibold">Send me a message</h2>
@@ -83,101 +122,80 @@ export default function ContactPage() {
           </div>
 
           <div className="grid items-stretch gap-6 md:grid-cols-3">
-            {/* Make the form tall and column-flex so the textarea can grow */}
-            <form onSubmit={onSubmit} className="md:col-span-2 flex flex-col gap-4">
-                <input
-                    name="company"
-                    autoComplete="organization"
-                    value={form.company}
-                    onChange={(e) => setForm((f) => ({ ...f, company: e.target.value }))}
-                    className="hidden"
-                    tabIndex={-1}
-                />
+            {/* Form */}
+            <form onSubmit={onSubmit} noValidate className="md:col-span-2 flex flex-col gap-4">
+              {/* Honeypot */}
+              <input
+                name="company"
+                autoComplete="organization"
+                value={form.company}
+                onChange={(e) => setForm((f) => ({ ...f, company: e.target.value }))}
+                className="hidden"
+                tabIndex={-1}
+              />
 
-                <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Name" required>
-                    <input
-                        required
-                        value={form.name}
-                        onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                        placeholder="Your name"
-                        className="field-input"
-                    />
-                    </Field>
-                    <Field label="Email" required>
-                    <input
-                        required
-                        type="email"
-                        value={form.email}
-                        onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                        placeholder="you@example.com"
-                        className="field-input"
-                    />
-                    </Field>
-                </div>
-
-                <Field label="Subject">
-                    <input
-                    value={form.subject}
-                    onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
-                    placeholder="What's this about?"
-                    className="field-input"
-                    />
-                </Field>
-
-                <Field label="Message" required>
-                    <textarea
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Name" required>
+                  <input
                     required
-                    value={form.message}
-                    onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))}
-                    placeholder="Type your message here."
-                    className="field-input min-h-40 resize-y"
-                    />
+                    value={form.name}
+                    onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="Your name"
+                    className="field-input"
+                  />
                 </Field>
+                <Field label="Email" required>
+                  <input
+                    required
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                    placeholder="you@example.com"
+                    className="field-input"
+                  />
+                </Field>
+              </div>
 
-                <div className="flex items-center justify-between gap-3">
-                    <p className="text-xs text-white/60">I typically respond within 24 hours.</p>
-                    <button
-                    type="submit"
-                    disabled={disabled}
-                    className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium backdrop-blur transition disabled:cursor-not-allowed disabled:opacity-50 hover:bg-white/20"
-                    >
-                    {status.state === "submitting" ? (
-                        <>
-                        <Loader2 className="h-4 w-4 animate-spin" /> Sending
-                        </>
-                    ) : (
-                        <>
-                        <Send className="h-4 w-4" /> Send message
-                        </>
-                    )}
-                    </button>
-                </div>
+              <Field label="Subject (optional)">
+                <input
+                  value={form.subject}
+                  onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
+                  placeholder="What's this about?"
+                  className="field-input"
+                />
+              </Field>
 
-              <AnimatePresence>
-                {status.state === "success" && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-sm text-emerald-200"
-                  >
-                    {status.msg}
-                  </motion.div>
-                )}
-                {status.state === "error" && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    className="rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200"
-                  >
-                    {status.msg}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              <Field label="Message" required>
+                <textarea
+                  required
+                  value={form.message}
+                  onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))}
+                  placeholder="Type your message here."
+                  className="field-input min-h-40 resize-y"
+                />
+              </Field>
+
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs text-white/60">I typically respond within 24 hours.</p>
+                <button
+                  type="submit"
+                  disabled={disabled}
+                  className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium backdrop-blur transition disabled:cursor-not-allowed disabled:opacity-50 hover:bg-white/20"
+                >
+                  {status.state === "submitting" ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" /> Sending
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" /> Send message
+                    </>
+                  )}
+                </button>
+              </div>
             </form>
 
+            {/* Sidebar */}
             <aside className="space-y-4">
               <InfoCard title="What to mention">
                 <ul className="list-disc space-y-1 pl-5 text-sm text-white/80">
@@ -209,8 +227,41 @@ export default function ContactPage() {
         © {new Date().getFullYear()} Waddell Sound & Lights
       </footer>
 
+      {/* Styles: force a WHITE focus box and suppress any red invalid UI */}
       <style>{`
-        .field-input { @apply w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white placeholder:text-white/60 backdrop-blur focus:outline-none focus:ring-2 focus:ring-white/20; }
+        .field-input {
+          /* base look */
+          border-radius: 0.75rem;            /* rounded-xl */
+          border: 1px solid rgba(255,255,255,0.15);
+          background: rgba(0,0,0,0.30);
+          color: white;
+          padding: 0.5rem 0.75rem;           /* py-2 px-3 */
+          font-size: 0.875rem;               /* text-sm */
+          backdrop-filter: blur(8px);
+          width: 100%;
+        }
+
+        .field-input::placeholder { color: rgba(255,255,255,0.60); }
+
+        /* Custom white focus */
+        .field-input:focus {
+          outline: none !important;
+          box-shadow: 0 0 0 2px rgba(255,255,255,0.40) !important;
+          border-color: #ffffff !important;
+        }
+
+        /* Remove native red invalid look, keep our white focus */
+        .field-input:invalid,
+        .field-input:user-invalid,
+        .field-input:-moz-ui-invalid {
+          outline: none !important;
+          box-shadow: none !important;
+          border-color: rgba(255,255,255,0.15) !important;
+        }
+        .field-input:focus:invalid {
+          box-shadow: 0 0 0 2px rgba(255,255,255,0.40) !important;
+          border-color: #ffffff !important;
+        }
       `}</style>
     </div>
   );

@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
-import { ArrowRight, Phone, Mail, Instagram, Facebook } from "lucide-react";
+import { ArrowRight} from "lucide-react";
+import Contact from "../components/Contact";
 // Replace with your own hosted hero image
 const HERO_IMG = "./photos/hero.jpg";
 
@@ -178,53 +179,8 @@ const About = () => (
   </section>
 );
 
-const Contact = () => (
-  <section id="contact" className="bg-neutral-950 py-16 text-white">
-    <div className="mx-auto max-w-7xl px-4 md:px-6">
-      <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
-        <div className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur-xl">
-          <h2 className="text-2xl font-semibold sm:text-3xl">Check your date</h2>
-          <p className="mt-2 max-w-prose text-sm text-gray-200">
-            Send your event info for a fast quote. Include date, venue, audience size, and any must‑have gear.
-          </p>
-          <div className="mt-6 space-y-3 text-sm">
-            <a href="tel:+12403809555" className="flex items-center gap-3 text-gray-200 hover:text-white">
-              <Phone className="h-4 w-4" /> (240) 380‑9555
-            </a>
-            <a href="mailto:ryan@waddellsoundlights.com" className="flex items-center gap-3 text-gray-200 hover:text-white">
-              <Mail className="h-4 w-4" /> ryan@waddellsoundlights.com
-            </a>
-            <div className="flex items-center gap-3 text-gray-200">
-              <Instagram className="h-4 w-4" /> @waddellsoundlights
-            </div>
-            <div className="flex items-center gap-3 text-gray-200">
-              <Facebook className="h-4 w-4" /> /waddellsoundlights
-            </div>
-          </div>
-        </div>
-        <form onSubmit={(e) => e.preventDefault()} className="rounded-3xl border border-white/15 bg-white/10 p-6 text-white shadow backdrop-blur-xl" aria-label="Contact form">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-1">
-              <label className="mb-1 block text-sm font-medium">Name</label>
-              <input className="w-full rounded-xl border border-white/20 bg-white/80 px-3 py-2 text-black outline-none focus:ring-2 focus:ring-white" placeholder="Your name" />
-            </div>
-            <div className="sm:col-span-1">
-              <label className="mb-1 block text-sm font-medium">Email</label>
-              <input type="email" className="w-full rounded-xl border border-white/20 bg-white/80 px-3 py-2 text-black outline-none focus:ring-2 focus:ring-white" placeholder="you@example.com" />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-sm font-medium">Event details</label>
-              <textarea className="min-h-[120px] w-full rounded-xl border border-white/20 bg-white/80 px-3 py-2 text-black outline-none focus:ring-2 focus:ring-white" placeholder="Date, venue, audience size, services needed" />
-            </div>
-            <button className="sm:col-span-2 inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-white backdrop-blur hover:bg-white/20" type="submit">
-              Send request <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  </section>
-);
+<Contact />
+
 
 const Footer = () => (
   <footer className="bg-black/90 py-10 text-sm text-gray-300">
