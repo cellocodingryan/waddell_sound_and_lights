@@ -1,5 +1,6 @@
 import { motion } from "framer-motion";
 import { ArrowRight} from "lucide-react";
+import { PACKAGES } from "../data/packages";
 import Contact from "../components/Contact";
 // Replace with your own hosted hero image
 const HERO_IMG = "./photos/hero.jpg";
@@ -12,40 +13,6 @@ const PAST_WORK = [
   { title: "Wedding Reception", img: "./photos/work5.jpg" },
   { title: "Theater Showcase", img: "./photos/work6.jpg" },
 ];
-
-const PACKAGES = [
-  {
-    name: "Labor Only",
-    startingAt: "$499+",
-    features: [
-      "Setup and teardown",
-      "FOH or monitor mixing",
-      "Your PA and lighting"
-    ]
-  },
-  {
-    name: "Essentials",
-    startingAt: "$699+",
-    features: [
-      "2 powered 15'' speakers",
-      "4 moving head lights on stands",
-      "Wired mic + music playback",
-      "Delivery and setup"
-    ]
-  },
-  {
-    name: "Signature",
-    startingAt: "$1,199+",
-    featured: true,
-    features: [
-      "2 powered 15'' speakers",
-      "Up to 6 moving head lights + optional haze",
-      "Wireless and wired mics with DI",
-      "Digital mixing console with engineer"
-    ]
-  }
-];
-
 
 const Hero = () => (
   <section id="top" className="relative flex min-h-screen items-center overflow-hidden">
@@ -93,7 +60,7 @@ const WorkGrid = () => (
     <div className="mx-auto max-w-7xl px-4 md:px-6">
       <div className="mb-8 flex items-end justify-between">
         <h2 className="text-2xl font-semibold sm:text-3xl">Recent work</h2>
-        <a href="/packages" className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex">
+        <a href="/pastwork" className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex">
           See More <ArrowRight className="h-4 w-4" />
         </a>
       </div>
@@ -114,9 +81,14 @@ const WorkGrid = () => (
 const Packages = () => (
   <section id="packages" className="bg-neutral-950 py-16 text-white">
     <div className="mx-auto max-w-7xl px-4 md:px-6">
-      <h2 className="text-2xl font-semibold sm:text-3xl">Packages</h2>
+      <div className="mb-8 flex items-end justify-between">
+        <h2 className="text-2xl font-semibold sm:text-3xl">Packages</h2>
+        <a href="/packages" className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex">
+          See More <ArrowRight className="h-4 w-4" />
+        </a>
+      </div>
+      
       <p className="mt-2 max-w-2xl text-sm text-gray-300">Transparent pricing for common scenarios. Custom quotes available for anything bigger.</p>
-
       <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-3">
         {PACKAGES.map((p) => (
           <div
@@ -131,7 +103,7 @@ const Packages = () => (
             <h3 className="text-xl font-semibold text-white">{p.name}</h3>
             <p className="mt-2 text-lg font-medium text-gray-200">Starting at {p.startingAt}</p>
             <ul className="mt-4 space-y-2 text-sm">
-              {p.features.map((f) => (
+              {p.items.map((f) => (
                 <li key={f} className="flex items-start gap-2">
                   <span className="mt-1 h-2 w-2 rounded-full bg-white/90" />
                   <span className="text-gray-200">{f}</span>

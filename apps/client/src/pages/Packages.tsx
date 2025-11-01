@@ -1,88 +1,125 @@
-import { Check, Lightbulb, Mic, Speaker, SlidersHorizontal, Network } from 'lucide-react';
-
-export default function Packages() {
+// File: src/pages/Packages.tsx
+import { Check, Lightbulb, Mic, Speaker, SlidersHorizontal, Network, Info } from "lucide-react";
+import { Link } from "react-router-dom";
+import { PACKAGES } from "../data/packages";
+export default function PackagesPage() {
   return (
-    <section className="mx-auto max-w-7xl px-0 py-8 md:py-12 mt-10">
-      <h1 className="mb-6 text-3xl font-semibold">Packages</h1>
+    <div className="min-h-screen bg-black text-white">
+      {/* Header to match ContactPage */}
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
+          <a href="/" className="text-sm text-gray-200 hover:text-white">← Home</a>
+          <h1 className="text-lg font-semibold">Packages</h1>
+          <div className="w-16" />
+        </div>
+      </header>
 
-      {/* Gear showcase */}
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        <GearCard
-          imgSrc="/img/ls9-32.jpg"
-          icon={<SlidersHorizontal className="h-6 w-6" />}
-          title="Yamaha LS9-32 Mixing Console"
-          points={['32 faders, scene recall', 'Built-in FX/dynamics', 'Fast changeovers']}
-        />
-        <GearCard
-          imgSrc="/img/truss.jpg"
-          icon={<Lightbulb className="h-6 w-6" />}
-          title="Compact Lighting Truss"
-          points={['Quick setup', 'Safe load rating', 'Clean cabling']}
-        />
-        <GearCard
-          imgSrc="/img/chamsys.jpg"
-          icon={<Network className="h-6 w-6" />}
-          title="Chamsys Console + Art-Net Node"
-          points={['Reliable Art-Net', 'Prebuilt show files', 'Busking layouts']}
-        />
-        <GearCard
-          imgSrc="/img/movers.jpg"
-          icon={<Lightbulb className="h-6 w-6" />}
-          title="Moving-Head Lights"
-          points={['19×15W RGBW wash', 'Tight beam options', 'Quiet modes']}
-        />
-        <GearCard
-          imgSrc="/img/speakers.jpg"
-          icon={<Speaker className="h-6 w-6" />}
-          title="Powered Speakers"
-          points={['2 tops included', 'Tuned EQ + limiters', 'Subs optional']}
-        />
-        <GearCard
-          imgSrc="/img/mics.jpg"
-          icon={<Mic className="h-6 w-6" />}
-          title="Microphones"
-          points={['Up to 8 total', '1 wireless handheld', 'SM58/SM57 wired mix']}
-        />
-      </div>
+      <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
+        {/* Glass panel wrapper like ContactPage */}
+        <section className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl md:p-6">
+          {/* Title row */}
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-xl font-semibold">Gear & Bundles</h2>
+              <p className="mt-1 text-sm text-white/80">
+                Curated rigs for small shows, showcases, and corporate events. Custom builds on request.
+              </p>
+            </div>
+            <Link
+              to="/RequestQuote"
+              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/20"
+            >
+              Request a quote
+            </Link>
+          </div>
 
-      {/* Bundles */}
-      <h2 className="mt-10 mb-4 text-2xl font-semibold">Popular Bundles</h2>
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        <PkgCard
-          name="Essentials"
-          desc="Talks and small events."
-          items={['2 powered speakers', 'Compact mixer', '4 wired mics (SM58/SM57)']}
-        />
-        <PkgCard
-          name="Lights + Sound"
-          desc="Add movement and color."
-          items={[
-            '2 powered speakers',
-            '6 moving-head washes',
-            'Compact truss + controller',
-            '4 wired mics + 1 wireless',
-          ]}
-        />
-        <PkgCard
-          name="Showcase"
-          desc="Small concerts and showcases."
-          items={[
-            '2 powered speakers (subs optional)',
-            '8 moving-head lights (wash/beam mix)',
-            'Chamsys console + Art-Net node',
-            'LS9-32 with scenes',
-            'Up to 8 mics incl. 1 wireless',
-          ]}
-        />
-      </div>
+          {/* Gear showcase */}
+          <h3 className="mb-3 text-lg font-medium text-white/90">Featured Gear</h3>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <GearCard
+              imgSrc="/img/ls9-32.jpg"
+              icon={<SlidersHorizontal className="h-6 w-6" />}
+              title="Yamaha LS9-32 Mixing Console"
+              points={["32 faders, scene recall", "Built-in FX/dynamics", "Fast changeovers"]}
+            />
+            <GearCard
+              imgSrc="/img/truss.jpg"
+              icon={<Lightbulb className="h-6 w-6" />}
+              title="Compact Lighting Truss"
+              points={["Quick setup", "Safe load rating", "Clean cabling"]}
+            />
+            <GearCard
+              imgSrc="/img/chamsys.jpg"
+              icon={<Network className="h-6 w-6" />}
+              title="Chamsys Console + Art-Net Node"
+              points={["Reliable Art-Net", "Prebuilt show files", "Busking layouts"]}
+            />
+            <GearCard
+              imgSrc="/img/movers.jpg"
+              icon={<Lightbulb className="h-6 w-6" />}
+              title="Moving-Head Lights"
+              points={["19×15W RGBW wash", "Tight beam options", "Quiet modes"]}
+            />
+            <GearCard
+              imgSrc="/img/speakers.jpg"
+              icon={<Speaker className="h-6 w-6" />}
+              title="Powered Speakers"
+              points={["2 tops included", "Tuned EQ + limiters", "Subs optional"]}
+            />
+            <GearCard
+              imgSrc="/img/mics.jpg"
+              icon={<Mic className="h-6 w-6" />}
+              title="Microphones"
+              points={["Up to 8 total", "1 wireless handheld", "SM58/SM57 wired mix"]}
+            />
+          </div>
 
-      <p className="mt-6 text-sm text-gray-500 dark:text-gray-400">
-        Custom configurations available on request.
-      </p>
-    </section>
+          {/* Bundles */}
+          <div className="mt-8 mb-3 flex items-center justify-between">
+            <h3 className="text-lg font-medium text-white/90">Popular Bundles</h3>
+            <span className="text-xs text-white/60">Need something else? Ask for a custom kit.</span>
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {PACKAGES.map((pkg) => (
+              <PkgCard
+                key={pkg.id}
+                name={pkg.name}
+                desc={pkg.desc}
+                items={pkg.items}
+              />
+            ))}
+          </div>
+
+          <aside className="mt-6 grid gap-4 md:grid-cols-3">
+            <InfoCard title="Power needs">
+              <p className="text-sm text-white/80">
+                Typical shows require two separate 20A circuits near the stage. We can advise on safe power splits.
+              </p>
+            </InfoCard>
+            <InfoCard title="Load-in / Load-out">
+              <p className="text-sm text-white/80">
+                Most bundles load in under 45–90 minutes depending on venue access and crew size.
+              </p>
+            </InfoCard>
+            <InfoCard title="Coverage">
+              <p className="text-sm text-white/80">
+                Serving the DMV. Travel up to ~100 miles available; additional mileage applies.
+              </p>
+            </InfoCard>
+          </aside>
+
+          <p className="mt-6 text-sm text-white/70">Custom configurations available on request.</p>
+        </section>
+      </main>
+
+      <footer className="mx-auto max-w-7xl px-4 py-10 text-center text-sm text-gray-400 md:px-6">
+        © {new Date().getFullYear()} Waddell Sound & Lights
+      </footer>
+    </div>
   );
 }
 
+/* Components styled to match the glassmorphic look from ContactPage */
 function GearCard({
   imgSrc,
   icon,
@@ -95,25 +132,15 @@ function GearCard({
   points: string[];
 }) {
   return (
-    <div className="overflow-hidden rounded-2xl border border-black/10 bg-white/60
-                    dark:border-white/10 dark:bg-white/5">
+    <div className="overflow-hidden rounded-2xl border border-white/15 bg-black/30 backdrop-blur transition hover:bg-black/40">
       {/* Image */}
-      <div className="relative aspect-video bg-black/5 dark:bg-white/5">
+      <div className="relative aspect-video bg-white/5">
         {imgSrc ? (
-          <img
-            src={imgSrc}
-            alt={title}
-            className="h-full w-full object-cover"
-            loading="lazy"
-          />
+          <img src={imgSrc} alt={title} className="h-full w-full object-cover" loading="lazy" />
         ) : (
-          <div className="grid h-full w-full place-items-center text-sm text-gray-500 dark:text-gray-400">
-            Image coming soon
-          </div>
+          <div className="grid h-full w-full place-items-center text-sm text-white/70">Image coming soon</div>
         )}
-        <div className="absolute left-3 top-3 grid h-9 w-9 place-items-center rounded-xl
-                        border border-black/10 bg-white/90
-                        dark:border-white/10 dark:bg-black/40">
+        <div className="absolute left-3 top-3 grid h-9 w-9 place-items-center rounded-xl border border-white/20 bg-white/10 backdrop-blur">
           {icon}
         </div>
       </div>
@@ -121,8 +148,8 @@ function GearCard({
       {/* Body */}
       <div className="p-4">
         <h3 className="mb-2 text-lg font-medium">{title}</h3>
-        <ul className="space-y-1 text-sm text-gray-700 dark:text-gray-200">
-          {points.map(p => (
+        <ul className="space-y-1 text-sm text-white/85">
+          {points.map((p) => (
             <li key={p} className="flex items-start gap-2">
               <Check className="mt-0.5 h-4 w-4 shrink-0" /> <span>{p}</span>
             </li>
@@ -133,27 +160,29 @@ function GearCard({
   );
 }
 
-function PkgCard({
-  name,
-  desc,
-  items,
-}: {
-  name: string;
-  desc: string;
-  items: string[];
-}) {
+function PkgCard({ name, desc, items }: { name: string; desc: string; items: string[] }) {
   return (
-    <div className="rounded-2xl border border-black/10 bg-white/60 p-5
-                    dark:border-white/10 dark:bg-white/5">
+    <div className="rounded-2xl border border-white/15 bg-black/30 p-5 backdrop-blur transition hover:bg-black/40">
       <h3 className="text-xl font-semibold">{name}</h3>
-      <p className="mb-3 text-sm text-gray-700 dark:text-gray-300">{desc}</p>
+      <p className="mb-3 text-sm text-white/80">{desc}</p>
       <ul className="space-y-1 text-sm">
-        {items.map(i => (
+        {items.map((i) => (
           <li key={i} className="flex items-start gap-2">
             <Check className="mt-0.5 h-4 w-4" /> <span>{i}</span>
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function InfoCard({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-white/15 bg-black/30 p-4 backdrop-blur">
+      <div className="mb-2 flex items-center gap-2 text-sm font-medium text-white/90">
+        <Info className="h-4 w-4" /> {title}
+      </div>
+      {children}
     </div>
   );
 }
