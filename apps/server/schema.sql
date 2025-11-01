@@ -11,7 +11,7 @@ create table if not exists quick_questions (
   id bigserial primary key,
   name text not null,
   email text not null check (position('@' in email) > 1),
-  subject text not null,
+  subject text,
   message text not null,
 
   -- inferred
@@ -35,5 +35,5 @@ create index if not exists idx_quick_questions_email on quick_questions(lower(em
 
 
 /* session table auto-created by connect-pg-simple if missing */
-/* docker exec -i waddell-sound-and-lights-db_dev-1 \
+/* docker exec -i waddell-sound-and-lights-db-1 \
   psql -U postgres -d wsl -f - < apps/server/schema.sql */

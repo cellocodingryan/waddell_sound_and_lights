@@ -1,21 +1,18 @@
 version: "3.9"
 
 services:
-  # db:
-  #   image: postgres:16
-  #   environment:
-  #     POSTGRES_USER: postgres
-  #     POSTGRES_PASSWORD: as;dlSDLK#$^%lksd
-  #     POSTGRES_DB: wsl
-  #   ports:
-  #     - "127.0.0.1:5432:5432"
-  #   volumes:
-  #     - ./ops/postgres:/var/lib/postgresql/data
-  #   healthcheck:
-  #     test: ["CMD-SHELL", "pg_isready -h localhost -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-  #     interval: 5s
-  #     timeout: 3s
-  #     retries: 20
+  db:
+    image: postgres:16
+    ports:
+      - "127.0.0.1:5432:5432"
+    env_file: ./ops/.env
+    volumes:
+      - ./ops/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   db_dev:
     image: postgres:16
@@ -23,15 +20,10 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: wsl
-      # Option A: same internal path as normal (simplest)
-      # PGDATA not needed if you map to /var/lib/postgresql/data
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
       - ./ops/postgres_dev:/var/lib/postgresql/data
-      # If you insist on a custom internal path, add:
-      # - ./ops/postgres_dev:/var/lib/postgresql/devdata
-      #   and set: PGDATA=/var/lib/postgresql/devdata
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h localhost -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -42,8 +34,8 @@ services:
     image: dpage/pgadmin4:8
     restart: unless-stopped
     depends_on:
-      # db:
-      #   condition: service_healthy
+      db:
+        condition: service_healthy
       db_dev:
         condition: service_healthy
     environment:
@@ -62,6 +54,6 @@ services:
       - "3001:3000"
       - "3002:3002"
     env_file: ./ops/.env
-    # depends_on:
-      # db:
-      #   condition: service_healthy
+    depends_on:
+      db:
+        condition: service_healthy
