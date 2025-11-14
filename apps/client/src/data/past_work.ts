@@ -5,27 +5,48 @@ export type WorkItem = {
   img: string;
   tags: ("wedding" | "corporate" | "concert" | "festival" | "theater")[];
   year: number;
+  role?: RoleKey;  // now constrained to valid keys  
+  roleDescription?: string;
   location?: string;
 };
 
 export const WORK_ITEMS: WorkItem[] = [
-  { title: "Nationals Park Pre‑game", img: "./assets/photos/work1.jpg", tags: ["concert", "festival"], year: 2025, location: "Washington, DC" },
-  { title: "University Concert", img: "./assets/photos/work2.jpg", tags: ["concert"], year: 2024, location: "College Park, MD" },
-  { title: "Corporate Keynote", img: "./assets/photos/work3.jpg", tags: ["corporate"], year: 2025, location: "Tysons, VA" },
-  { title: "Outdoor Festival", img: "./assets/photos/work4.jpg", tags: ["festival"], year: 2024, location: "Gaithersburg, MD" },
-  { title: "Wedding Reception", img: "./assets/photos/work5.jpg", tags: ["wedding"], year: 2025, location: "Frederick, MD" },
-  { title: "Theater Showcase", img: "./assets/photos/work6.jpg", tags: ["theater"], year: 2023, location: "Baltimore, MD" },
-  // Duplicate entries as placeholders so the grid looks full; replace with real gigs
-  { title: "Corporate Summit", img: "./assets/photos/work3.jpg", tags: ["corporate"], year: 2023 },
-  { title: "Campus Spring Fest", img: "./assets/photos/work2.jpg", tags: ["concert", "festival"], year: 2024 },
-  { title: "Black‑Tie Wedding", img: "./assets/photos/work5.jpg", tags: ["wedding"], year: 2025 },
+  { title: "Nationals Park Pre‑game", role: "A1", img: "./photos/hero.jpg", tags: ["concert", "festival"], year: 2025, location: "Washington, DC" },
+  { title: "Howard University Graduation", img: "./photos/20240510_140259.jpg", tags: [], year: 2024, location: "Capital One Arena" },
 ];
 
 export const TAGS: { key: WorkItem["tags"][number] | "all"; label: string }[] = [
   { key: "all", label: "All" },
-  { key: "wedding", label: "Weddings" },
   { key: "corporate", label: "Corporate" },
   { key: "concert", label: "Concerts" },
   { key: "festival", label: "Festivals" },
-  { key: "theater", label: "Theater" },
 ];
+
+export const ROLES = {
+  A1: {
+    label: "A1",
+    description: "Front-of-house audio engineer responsible for system and mix"
+  },
+  A2: {
+    label: "A2",
+    description: "Stage audio tech handling patch, RF, and stage ops"
+  },
+  L1: {
+    label: "L1",
+    description: "Lighting programmer/operator responsible for cues and show execution"
+  },
+  L2: {
+    label: "L2",
+    description: "Lighting tech responsible for hang, focus, addressing, and wiring"
+  },
+  VideoWall: {
+    label: "Video Wall Tech",
+    description: "Assembly, cabling, processing, configuration, and alignment of LED video wall systems"
+  },
+  Setup: {
+    label: "Setup Tech",
+    description: "Technical setup support for audio and lighting systems, ensuring all equipment is prepared and ready."
+  }
+};
+
+export type RoleKey = keyof typeof ROLES; // "A1" | "A2" | "L1" | "L2" | "Setup"

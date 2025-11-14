@@ -5,14 +5,7 @@ import Contact from "../components/Contact";
 // Replace with your own hosted hero image
 const HERO_IMG = "./photos/hero.jpg";
 
-const PAST_WORK = [
-  { title: "Nationals Park Pre‑game", img: "./photos/work1.jpg" },
-  { title: "University Concert", img: "./photos/work2.jpg" },
-  { title: "Corporate Keynote", img: "./photos/work3.jpg" },
-  { title: "Outdoor Festival", img: "./photos/work4.jpg" },
-  { title: "Wedding Reception", img: "./photos/work5.jpg" },
-  { title: "Theater Showcase", img: "./photos/work6.jpg" },
-];
+import { ROLES, WORK_ITEMS } from "../data/past_work";
 
 const Hero = () => (
   <section id="top" className="relative flex min-h-screen items-center overflow-hidden">
@@ -60,23 +53,65 @@ const WorkGrid = () => (
     <div className="mx-auto max-w-7xl px-4 md:px-6">
       <div className="mb-8 flex items-end justify-between">
         <h2 className="text-2xl font-semibold sm:text-3xl">Recent work</h2>
-        <a href="/pastwork" className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex">
+        <a
+          href="/pastwork"
+          className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex"
+        >
           See More <ArrowRight className="h-4 w-4" />
         </a>
       </div>
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {PAST_WORK.map((item) => (
-          <figure key={item.title} className="group relative overflow-hidden rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur-lg">
-            <img src={item.img} alt={item.title} className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105" />
-            <figcaption className="absolute inset-0 rounded-xl bg-gradient-to-t from-black/70 to-transparent p-4 text-sm flex items-end">
-              <span className="drop-shadow">{item.title}</span>
-            </figcaption>
-          </figure>
-        ))}
+        {WORK_ITEMS.slice(0, 6).map((item) => {
+          // Default role = "Setup"
+          const resolvedRole = item.role || "Setup";
+
+          const roleData = ROLES[resolvedRole] || {};
+          const label = roleData.label || resolvedRole;
+          const description = item.roleDescription || roleData.description;
+
+          return (
+            <figure
+              key={item.title}
+              className="group relative overflow-hidden rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur-lg"
+            >
+              <img
+                src={item.img}
+                alt={item.title}
+                className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105"
+              />
+
+              <figcaption className="absolute inset-0 rounded-xl bg-gradient-to-t from-black/70 to-transparent p-4 text-sm flex flex-col justify-end">
+                <span className="drop-shadow font-medium">{item.title}</span>
+
+                <div
+                  className="
+                    mt-1 transform transition-all duration-300 text-[10px] leading-tight
+                    text-gray-400
+                    group-hover:text-gray-200
+                  "
+                >
+                  <span className="drop-shadow font-semibold block">
+                    {label}
+                  </span>
+
+                  {description && (
+                    <span className="drop-shadow block">
+                      {description}
+                    </span>
+                  )}
+                </div>
+              </figcaption>
+
+            </figure>
+          );
+        })}
       </div>
     </div>
   </section>
 );
+
+
 
 const Packages = () => (
   <section id="packages" className="bg-neutral-950 py-16 text-white">

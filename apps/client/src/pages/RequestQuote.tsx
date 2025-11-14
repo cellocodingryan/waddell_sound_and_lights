@@ -1,7 +1,7 @@
 // src/pages/RequestQuote.tsx
 import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Phone, Mail, MapPin, CalendarDays, Info, Loader2, ArrowRight } from "lucide-react";
+import { Phone, Mail, MapPin, Info, Loader2, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PACKAGES } from "../data/packages";
 
