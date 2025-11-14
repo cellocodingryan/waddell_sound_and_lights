@@ -37,7 +37,7 @@ export default function PackagesPage() {
           <h3 className="mb-3 text-lg font-medium text-white/90">Featured Gear</h3>
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             <GearCard
-              imgSrc="/img/ls9-32.jpg"
+              imgSrc="/photos/console_pic.jpg"
               icon={<SlidersHorizontal className="h-6 w-6" />}
               title="Yamaha LS9-32 Mixing Console"
               points={["32 faders, scene recall", "Built-in FX/dynamics", "Fast changeovers"]}
