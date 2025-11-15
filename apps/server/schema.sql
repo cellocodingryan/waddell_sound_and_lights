@@ -4,6 +4,8 @@ create table if not exists users (
   id uuid primary key default gen_random_uuid(),
   email text unique not null check (position('@' in email) > 1),
   password_hash text not null,
+  first_name text,
+  last_name text,
   created_at timestamptz not null default now()
 );
 
