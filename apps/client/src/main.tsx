@@ -14,6 +14,7 @@ import RegisterPage from './pages/register.tsx';
 import NotFound from './pages/404.tsx';
 import { AuthProvider } from './AuthContext.tsx';
 import LogoutPage from './pages/Logout.tsx';
+import Messages from './pages/Messages.tsx';
 // Define routes
 const router = createBrowserRouter([
   {
@@ -29,7 +30,9 @@ const router = createBrowserRouter([
       { path: 'Login', element: <LoginPage /> }, // /Login
       { path: 'Register', element: <RegisterPage /> }, // /Register
       { path: 'Logout', element: <LogoutPage /> },
+      { path: 'Messages', element: <Messages /> },
       { path: '*', element: <NotFound /> },
+
 
     ],
   },

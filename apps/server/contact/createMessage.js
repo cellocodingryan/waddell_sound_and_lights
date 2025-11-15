@@ -1,0 +1,96 @@
+import { pool } from "../db/pool.js";
+
+/**
+ * Create a message between two users.
+ *
+ * @param {string|null} from_user_id - UUID of sender (nullable)
+ * @param {string|null} to_user_id   - UUID of recipient (required unless using to_email)
+ * @param {string|null} subject      - Message subject
+ * @param {string} body              - Message body (required)
+ *
+ * @returns {Promise<{id:string, created_at:string}>}
+ */
+export async function createMessage(from_user_id, to_user_id, subject, body) {
+  if (!body || typeof body !== "string") {
+    throw new Error("Message body is required.");
+  }
+
+  if (!to_user_id) {
+    throw new Error("to_user_id is required.");
+  }
+
+  const { rows } = await pool.query(
+    `insert into messages (from_user_id, to_user_id, subject, body)
+     values ($1, $2, $3, $4)
+     returning id, created_at`,
+    [
+      from_user_id || null,
+      to_user_id,
+      subject || null,
+      body,
+    ]
+  );
+
+  return rows[0];
+}
+async function getOrCreateUserByEmailAndName(email, name) {
+  const cleanEmail = email.trim().toLowerCase();
+
+  // Try to find existing user
+  const { rows } = await pool.query(
+    `select id, first_name, last_name, is_created
+     from users
+     where email = $1`,
+    [cleanEmail]
+  );
+
+  if (rows.length > 0) {
+    // User exists — return it without overwriting names
+    return rows[0].id;
+  }
+
+  // --- Parse name into first + last ---
+  let first_name = null;
+  let last_name = null;
+
+  if (name && name.trim().length > 0) {
+    const parts = name.trim().split(/\s+/);
+    first_name = parts[0];
+    if (parts.length > 1) {
+      last_name = parts.slice(1).join(" "); // supports multi-word last names
+    }
+  }
+
+  // Create placeholder user
+  const { rows: inserted } = await pool.query(
+    `insert into users (email, first_name, last_name, is_created, created_at)
+     values ($1, $2, $3, false, null)
+     returning id`,
+    [cleanEmail, first_name, last_name]
+  );
+
+  return inserted[0].id;
+}
+export async function createMessageFromEmail(from_email, name, to_user_id, subject, body) {
+  if (!from_email) throw new Error("from_email is required");
+  if (!to_user_id) throw new Error("to_user_id is required");
+  if (!body) throw new Error("body is required");
+
+  // Convert email → user_id (create placeholder if needed, with name)
+  const from_user_id = await getOrCreateUserByEmailAndName(from_email, name);
+
+  // Insert the message
+  return await createMessage(from_user_id, to_user_id, subject, body);
+}
+export async function createMessageToEmail(from_user_id, to_email, name, subject, body) {
+  if (!from_user_id) throw new Error("from_user_id is required");
+  if (!to_email) throw new Error("to_email is required");
+  if (!body) throw new Error("body is required");
+
+  // Convert email → placeholder user (with name)
+  const to_user_id = await getOrCreateUserByEmailAndName(to_email, name);
+
+  // Insert the message
+  return await createMessage(from_user_id, to_user_id, subject, body);
+}
+

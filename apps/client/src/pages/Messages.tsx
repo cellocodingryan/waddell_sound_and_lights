@@ -1,0 +1,199 @@
+// src/pages/Messages.tsx
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Mail, MailOpen, Loader2 } from "lucide-react";
+import { useAuth } from "../AuthContext";
+
+type Message = {
+  id: string | number;
+  email: string;
+  subject: string;
+  body: string;
+  created_at: string;
+  handled?: boolean; // optional, if you track status
+};
+
+const API_BASE = "/api/messages"; // adjust to your backend route
+
+export default function MessagesPage() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [selectedId, setSelectedId] = useState<string | number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Require login
+  useEffect(() => {
+    if (!user) {
+      navigate("/login", { replace: true });
+    }
+  }, [user, navigate]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadMessages() {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(API_BASE, {
+          credentials: "include",
+        });
+        if (!res.ok) {
+          setError("Failed to load messages.");
+          return;
+        }
+        const data = await res.json();
+        if (cancelled) return;
+
+        const list: Message[] = data.messages ?? data; // supports {messages:[...]} or [...]
+        setMessages(list);
+        if (list.length > 0) {
+          setSelectedId(list[0].id);
+        }
+      } catch {
+        if (!cancelled) setError("Unable to reach the server.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    if (user) loadMessages();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const selected = messages.find((m) => m.id === selectedId) ?? null;
+
+  return (
+    <div className="min-h-screen bg-black text-white">
+      {/* Header */}
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
+          <a href="/" className="text-sm text-gray-200 hover:text-white">
+            ← Home
+          </a>
+          <h1 className="text-lg font-semibold">Messages</h1>
+          <div className="w-16" />
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
+        <section className="rounded-3xl border border-white/15 bg-white/10 p-4 backdrop-blur-xl md:p-6">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xl font-semibold flex items-center gap-2">
+                <Mail className="h-5 w-5" />
+                <span>Inbox</span>
+              </h2>
+              <p className="mt-1 text-sm text-white/80">
+                Messages submitted from your site (contact/quote forms).
+              </p>
+            </div>
+            <span className="text-xs text-white/60">
+              {messages.length} message{messages.length === 1 ? "" : "s"}
+            </span>
+          </div>
+
+          {loading && (
+            <div className="flex items-center justify-center py-10">
+              <div className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-black/40 px-4 py-2 text-sm text-white/80">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Loading messages…</span>
+              </div>
+            </div>
+          )}
+
+          {!loading && error && (
+            <div className="rounded-2xl border border-red-500/60 bg-red-500/10 px-3 py-2 text-xs text-red-100">
+              {error}
+            </div>
+          )}
+
+          {!loading && !error && messages.length === 0 && (
+            <p className="py-8 text-center text-sm text-white/70">
+              No messages yet.
+            </p>
+          )}
+
+          {!loading && !error && messages.length > 0 && (
+            <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,0.45fr)_minmax(0,0.55fr)]">
+              {/* List */}
+              <div className="space-y-2 max-h-[32rem] overflow-y-auto pr-1">
+                {messages.map((m) => {
+                  const isActive = m.id === selectedId;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSelectedId(m.id)}
+                      className={`w-full rounded-2xl border px-3 py-3 text-left text-sm transition
+                      ${
+                        isActive
+                          ? "border-white/60 bg-white/20"
+                          : "border-white/15 bg-black/40 hover:border-white/40 hover:bg-black/60"
+                      }`}
+                    >
+                      <div className="mb-0.5 flex items-center justify-between gap-2">
+                        <span className="font-medium truncate">{m.subject || "(No subject)"}</span>
+                        <MailOpen
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            m.handled ? "text-emerald-300" : "text-white/40"
+                          }`}
+                        />
+                      </div>
+                      <div className="text-xs text-white/60 truncate">
+                        {m.email}
+                      </div>
+                      <div className="mt-1 text-xs text-white/50 truncate">
+                        {new Date(m.created_at).toLocaleString()}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Detail */}
+              <div className="rounded-2xl border border-white/15 bg-black/40 p-4 text-sm">
+                {selected ? (
+                  <>
+                    <div className="mb-3 border-b border-white/10 pb-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-base font-semibold">
+                          {selected.subject || "(No subject)"}
+                        </h3>
+                        {selected.handled && (
+                          <span className="rounded-full border border-emerald-300/40 bg-emerald-300/10 px-2 py-0.5 text-xs text-emerald-200">
+                            Handled
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-xs text-white/60">
+                        From: <span className="font-mono">{selected.email}</span>
+                      </div>
+                      <div className="mt-1 text-xs text-white/50">
+                        {new Date(selected.created_at).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="whitespace-pre-wrap text-sm text-white/85">
+                      {selected.body}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-sm text-white/70">
+                    Select a message from the list to view its details.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
+
+      <footer className="mx-auto max-w-7xl px-4 py-10 text-center text-sm text-gray-400 md:px-6">
+        © {new Date().getFullYear()} Waddell Sound & Lights
+      </footer>
+    </div>
+  );
+}
