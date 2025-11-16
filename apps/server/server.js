@@ -12,7 +12,7 @@ import { authRouter } from "./auth/auth.routes.js";
 import { requireAuth } from "./auth/requireAuth.js";
 import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
-
+import { messagesRouter } from "./contact/messages.routes.js";
 const app = express();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -69,6 +69,7 @@ app.use(express.static('../client/dist'));
 // routes
 app.use("/api/auth", authRouter);
 app.use("/api/contact", quickRouter);
+app.use("/api/email/",messagesRouter)
 
 app.use(express.static(dist, { index: false }));
 

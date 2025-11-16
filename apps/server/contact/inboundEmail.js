@@ -1,0 +1,49 @@
+import {
+  createMessageFromEmail,
+  createMessageToEmail,
+} from "./createMessage.js"; // ← update path if needed
+
+const MASTER_USER_ID = process.env.MASTER_USER_ID;
+
+export async function inboundEmail(req, res) {
+  try {
+    const {
+      secret,          // REQUIRED – must match env var
+      from_email,
+      from_name,
+      to_email,
+      subject,
+      body,
+    } = req.body ?? {};
+
+    if (!secret || secret !== process.env.INBOUND_EMAIL_SECRET) {
+        console.log("no secret");
+      return res.status(401).json({ error: "unauthorized" });
+    }
+
+    if (!from_email || !to_email || !body) {
+        console.log(req.body);
+        console.log("missing fields");
+
+      return res.status(400).json({ error: "missing_required_fields" });
+    }
+
+
+    const msg = await createMessageFromEmail(
+      from_email,
+      from_name ?? null,
+      MASTER_USER_ID,
+      subject ?? null,
+      body
+    );
+
+    return res.status(201).json({
+      ok: true,
+      message: msg,
+    });
+
+  } catch (e) {
+    console.error("Inbound email error:", e);
+    return res.status(500).json({ error: "server_error" });
+  }
+}
