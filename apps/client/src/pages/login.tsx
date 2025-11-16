@@ -15,7 +15,7 @@ export default function LoginPage() {
 
   // If already logged in, redirect away from register page
   useEffect(() => {
-    console.log("user",user);
+    console.log("user2",user);
     if (user) {
       navigate("/", { replace: true });
     }

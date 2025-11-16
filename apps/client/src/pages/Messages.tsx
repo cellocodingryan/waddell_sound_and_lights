@@ -10,30 +10,35 @@ type Message = {
   subject: string;
   body: string;
   created_at: string;
-  handled?: boolean; // optional, if you track status
+  handled?: boolean;
 };
 
-const API_BASE = "/api/messages"; // adjust to your backend route
+const API_BASE = "/api/email/messages"; // adjust to your backend route
 
 export default function MessagesPage() {
-  const { user } = useAuth();
   const navigate = useNavigate();
+  const { user, loading: authLoading } = useAuth();
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [messagesLoading, setMessagesLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Require login
+  // redirect to login only after auth has finished checking
   useEffect(() => {
-    if (!user) {
+    if (!authLoading && !user) {
       navigate("/login", { replace: true });
     }
-  }, [user, navigate]);
+  }, [user, authLoading, navigate]);
 
+  // load messages once we know the user is logged in
   useEffect(() => {
+    if (!user || authLoading) return;
+
     let cancelled = false;
+
     async function loadMessages() {
-      setLoading(true);
+      setMessagesLoading(true);
       setError(null);
       try {
         const res = await fetch(API_BASE, {
@@ -46,7 +51,7 @@ export default function MessagesPage() {
         const data = await res.json();
         if (cancelled) return;
 
-        const list: Message[] = data.messages ?? data; // supports {messages:[...]} or [...]
+        const list: Message[] = data.messages ?? data;
         setMessages(list);
         if (list.length > 0) {
           setSelectedId(list[0].id);
@@ -54,15 +59,16 @@ export default function MessagesPage() {
       } catch {
         if (!cancelled) setError("Unable to reach the server.");
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setMessagesLoading(false);
       }
     }
 
-    if (user) loadMessages();
+    loadMessages();
+
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, authLoading]);
 
   const selected = messages.find((m) => m.id === selectedId) ?? null;
 
@@ -96,7 +102,7 @@ export default function MessagesPage() {
             </span>
           </div>
 
-          {loading && (
+          {messagesLoading && (
             <div className="flex items-center justify-center py-10">
               <div className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-black/40 px-4 py-2 text-sm text-white/80">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -105,19 +111,19 @@ export default function MessagesPage() {
             </div>
           )}
 
-          {!loading && error && (
+          {!messagesLoading && error && (
             <div className="rounded-2xl border border-red-500/60 bg-red-500/10 px-3 py-2 text-xs text-red-100">
               {error}
             </div>
           )}
 
-          {!loading && !error && messages.length === 0 && (
+          {!messagesLoading && !error && messages.length === 0 && (
             <p className="py-8 text-center text-sm text-white/70">
               No messages yet.
             </p>
           )}
 
-          {!loading && !error && messages.length > 0 && (
+          {!messagesLoading && !error && messages.length > 0 && (
             <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,0.45fr)_minmax(0,0.55fr)]">
               {/* List */}
               <div className="space-y-2 max-h-[32rem] overflow-y-auto pr-1">
@@ -136,7 +142,9 @@ export default function MessagesPage() {
                       }`}
                     >
                       <div className="mb-0.5 flex items-center justify-between gap-2">
-                        <span className="font-medium truncate">{m.subject || "(No subject)"}</span>
+                        <span className="font-medium truncate">
+                          {m.subject || "(No subject)"}
+                        </span>
                         <MailOpen
                           className={`h-3.5 w-3.5 shrink-0 ${
                             m.handled ? "text-emerald-300" : "text-white/40"
@@ -170,7 +178,8 @@ export default function MessagesPage() {
                         )}
                       </div>
                       <div className="mt-1 text-xs text-white/60">
-                        From: <span className="font-mono">{selected.email}</span>
+                        From:{" "}
+                        <span className="font-mono">{selected.email}</span>
                       </div>
                       <div className="mt-1 text-xs text-white/50">
                         {new Date(selected.created_at).toLocaleString()}

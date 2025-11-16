@@ -1,7 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { inboundEmail } from "./inboundEmail.js";
-
+import { messagesInbox } from "./getMessages.js";
 export const messagesRouter = Router();
 
 messagesRouter.use(
@@ -17,3 +17,4 @@ messagesRouter.use(
 );
 
 messagesRouter.post("/inbound", inboundEmail);
+messagesRouter.get('/messages', messagesInbox);
