@@ -136,7 +136,7 @@ const Packages = () => (
               <span className="absolute right-4 top-4 rounded-full border border-white/20 bg-black/60 px-3 py-1 text-xs font-medium text-white backdrop-blur">Most popular</span>
             )}
             <h3 className="text-xl font-semibold text-white">{p.name}</h3>
-            <p className="mt-2 text-lg font-medium text-gray-200">Starting at {p.startingAt}</p>
+            {/* <p className="mt-2 text-lg font-medium text-gray-200">Starting at {p.startingAt}</p> */}
             <ul className="mt-4 space-y-2 text-sm">
               {p.items.map((f) => (
                 <li key={f} className="flex items-start gap-2">

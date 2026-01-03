@@ -73,10 +73,10 @@ const Contact = () => {
             </p>
             <div className="mt-6 space-y-3 text-sm">
               <a
-                href="tel:+12403809555"
+                href="tel:+13013378307"
                 className="flex items-center gap-3 text-gray-200 hover:text-white"
               >
-                <Phone className="h-4 w-4" /> (240) 380-9555
+                <Phone className="h-4 w-4" /> (301) 337-8307
               </a>
               <a
                 href="mailto:ryan@waddellsoundlights.com"

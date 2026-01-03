@@ -60,7 +60,7 @@ export default function RequestQuote() {
     if (form.company) return; // honeypot
     setStatus({ state: "submitting" });
 
-    const url = new URL("/api/quotes", window.location.origin);
+    const url = new URL("/api/quotes/quotes", window.location.origin);
     url.searchParams.set("source", "quote_page");
     const qs = new URLSearchParams(window.location.search);
     qs.forEach((v, k) => url.searchParams.set(k, v));
@@ -135,10 +135,10 @@ export default function RequestQuote() {
                 <Mail className="h-4 w-4" /> ryan@waddellsoundlights.com
               </a>
               <a
-                href="tel:+12403809555"
+                href="tel:+13013378307"
                 className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20"
               >
-                <Phone className="h-4 w-4" /> (240) 380-9555
+                <Phone className="h-4 w-4" /> (301) 337-8307
               </a>
             </div>
           </div>
@@ -253,8 +253,8 @@ export default function RequestQuote() {
               <InfoCard title="Good to know">
                 <ul className="space-y-1 text-sm text-white/80">
                   <li>• Serving MD/DC/VA. Travel available (~100 miles).</li>
-                  <li>• COI available on request.</li>
-                  <li>• We’ll confirm power requirements in advance.</li>
+                  {/* <li>• COI available on request.</li> */}
+                  <li>• I will confirm power requirements in advance.</li>
                 </ul>
               </InfoCard>
 

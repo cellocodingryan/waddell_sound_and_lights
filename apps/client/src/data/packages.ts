@@ -23,7 +23,7 @@ export const PACKAGES = [
       "2 powered speakers",
       "4 moving-head lights",
       "Wired microphones (up to 4)",
-      "Compact analog mixer",
+      "Digital console",
       "Basic truss or stands",
     ],
   },

@@ -6,7 +6,9 @@ import { useAuth } from "../AuthContext";
 
 type Message = {
   id: string | number;
-  email: string;
+  from_email: string;
+  first_name: string;
+  last_name: string;
   subject: string;
   body: string;
   created_at: string;
@@ -152,7 +154,7 @@ export default function MessagesPage() {
                         />
                       </div>
                       <div className="text-xs text-white/60 truncate">
-                        {m.email}
+                        {m.from_email}
                       </div>
                       <div className="mt-1 text-xs text-white/50 truncate">
                         {new Date(m.created_at).toLocaleString()}
@@ -179,7 +181,7 @@ export default function MessagesPage() {
                       </div>
                       <div className="mt-1 text-xs text-white/60">
                         From:{" "}
-                        <span className="font-mono">{selected.email}</span>
+                        <span className="font-mono">{selected.first_name} {selected.last_name} ({selected.from_email})</span>
                       </div>
                       <div className="mt-1 text-xs text-white/50">
                         {new Date(selected.created_at).toLocaleString()}

@@ -43,31 +43,31 @@ export default function PackagesPage() {
               points={["32 faders, scene recall", "Built-in FX/dynamics", "Fast changeovers"]}
             />
             <GearCard
-              imgSrc="/img/truss.jpg"
+              imgSrc="/photos/small_truss.jpg"
               icon={<Lightbulb className="h-6 w-6" />}
               title="Compact Lighting Truss"
               points={["Quick setup", "Safe load rating", "Clean cabling"]}
             />
             <GearCard
-              imgSrc="/img/chamsys.jpg"
+              imgSrc="/photos/Genetix-GN10-RIGHT.png"
               icon={<Network className="h-6 w-6" />}
               title="Chamsys Console + Art-Net Node"
               points={["Reliable Art-Net", "Prebuilt show files", "Busking layouts"]}
             />
             <GearCard
-              imgSrc="/img/movers.jpg"
+              imgSrc="/photos/19x15w.png"
               icon={<Lightbulb className="h-6 w-6" />}
               title="Moving-Head Lights"
               points={["19×15W RGBW wash", "Tight beam options", "Quiet modes"]}
             />
             <GearCard
-              imgSrc="/img/speakers.jpg"
+              imgSrc="/photos/qsc_k2.png"
               icon={<Speaker className="h-6 w-6" />}
               title="Powered Speakers"
               points={["2 tops included", "Tuned EQ + limiters", "Subs optional"]}
             />
             <GearCard
-              imgSrc="/img/mics.jpg"
+              imgSrc="/photos/sm58.jpeg"
               icon={<Mic className="h-6 w-6" />}
               title="Microphones"
               points={["Up to 8 total", "1 wireless handheld", "SM58/SM57 wired mix"]}
@@ -93,7 +93,7 @@ export default function PackagesPage() {
           <aside className="mt-6 grid gap-4 md:grid-cols-3">
             <InfoCard title="Power needs">
               <p className="text-sm text-white/80">
-                Typical shows require two separate 20A circuits near the stage. We can advise on safe power splits.
+                Typical shows require two separate 20A circuits near the stage. I can advise on safe power splits.
               </p>
             </InfoCard>
             <InfoCard title="Load-in / Load-out">
