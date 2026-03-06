@@ -1,6 +1,7 @@
 // File: src/components/Contact.tsx
 import { useState } from "react";
-import { Phone, Mail, Instagram, Facebook, ArrowRight, Loader2 } from "lucide-react";
+import { Phone, Mail, ArrowRight, Loader2 } from "lucide-react";
+// import { Phone, Mail, Instagram, Facebook, ArrowRight, Loader2 } from "lucide-react";
 
 const Contact = () => {
   const [form, setForm] = useState({ name: "", email: "", message: "", company: "" });
@@ -84,12 +85,12 @@ const Contact = () => {
               >
                 <Mail className="h-4 w-4" /> ryan@waddellsoundlights.com
               </a>
-              <div className="flex items-center gap-3 text-gray-200">
+              {/* <div className="flex items-center gap-3 text-gray-200">
                 <Instagram className="h-4 w-4" /> @waddellsoundlights
               </div>
               <div className="flex items-center gap-3 text-gray-200">
                 <Facebook className="h-4 w-4" /> /waddellsoundlights
-              </div>
+              </div> */}
             </div>
           </div>
 
