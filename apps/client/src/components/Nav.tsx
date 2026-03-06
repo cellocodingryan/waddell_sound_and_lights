@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { NavLink, Link } from 'react-router-dom';
 import { Menu, X, ArrowRight, Mic } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { useAuth } from '../AuthContext';
 
 type Item = { type: 'route' | 'link'; to: any; label: string; end?: boolean };
 
 export default function Nav() {
   const [open, setOpen] = useState(false);
+  const { user } = useAuth();
 
   const items: Item[] = [
     { type: 'route', to: '/', label: 'Home', end: true },
@@ -51,6 +53,15 @@ export default function Nav() {
         {/* Desktop */}
         <div className="hidden md:flex md:max-w-[70%] md:flex-wrap md:items-center md:justify-end md:gap-x-6 md:gap-y-2 text-sm">
           {items.map(i => renderLink(i))}
+          {user && (
+            <Link
+              to="/Messages"
+              className="whitespace-nowrap text-gray-200 hover:text-white"
+              onClick={() => setOpen(false)}
+            >
+              Messages
+            </Link>
+          )}
           <Link
             to={{ pathname: '/RequestQuote', hash: '' }}
             className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white shadow-lg backdrop-blur hover:bg-white/20"
@@ -58,6 +69,15 @@ export default function Nav() {
           >
             Get a quote <ArrowRight className="h-4 w-4" />
           </Link>
+          {user && (
+            <Link
+              to="/Logout"
+              className="inline-flex items-center rounded-2xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-gray-200 hover:bg-white/10 hover:text-white"
+              onClick={() => setOpen(false)}
+            >
+              Logout
+            </Link>
+          )}
         </div>
 
         {/* Mobile toggle */}
@@ -81,6 +101,15 @@ export default function Nav() {
         >
           <div className="grid gap-2 rounded-2xl border border-white/10 bg-black/30 p-4 backdrop-blur">
             {items.map(i => renderLink(i, 'rounded-xl px-3 py-2'))}
+            {user && (
+              <Link
+                to="/Messages"
+                className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Messages
+              </Link>
+            )}
             <Link
               to={{ pathname: '/RequestQuote', hash: '#contact' }}
               className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-center font-medium text-white"
@@ -88,6 +117,15 @@ export default function Nav() {
             >
               Get a quote
             </Link>
+            {user && (
+              <Link
+                to="/Logout"
+                className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-center text-sm text-gray-200 hover:bg-white/10 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Logout
+              </Link>
+            )}
           </div>
         </motion.div>
       )}

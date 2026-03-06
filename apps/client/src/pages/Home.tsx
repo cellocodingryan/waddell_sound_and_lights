@@ -193,7 +193,15 @@ const Footer = () => (
   <footer className="bg-black/90 py-10 text-sm text-gray-300">
     <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 md:flex-row md:px-6">
       <div>© {new Date().getFullYear()} Waddell Sound & Lights</div>
-      <a href="#top" className="rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-gray-200 backdrop-blur hover:bg-white/10">Back to top</a>
+      <div className="flex items-center gap-4">
+        <a
+          href="/login"
+          className="text-xs text-gray-400 underline underline-offset-4 transition-colors hover:text-gray-200"
+        >
+          Login
+        </a>
+        <a href="#top" className="rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-gray-200 backdrop-blur hover:bg-white/10">Back to top</a>
+      </div>
     </div>
   </footer>
 );
