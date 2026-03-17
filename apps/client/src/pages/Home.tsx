@@ -12,7 +12,7 @@ import { ROLES, WORK_ITEMS } from "../data/past_work";
 
 const Hero = () => (
   <section id="top" className="relative flex min-h-screen items-center overflow-hidden">
-    <img src={HERO_IMG} alt="Concert audience with lighting" className="absolute inset-0 h-full w-full object-cover" />
+    <img src={HERO_IMG} alt="Live event crowd with stage lighting and concert sound production" className="absolute inset-0 h-full w-full object-cover" />
     <div className="absolute inset-0 bg-gradient-to-br from-black/70 via-black/50 to-transparent" />
 
     <div className="relative z-10 mx-auto flex w-full max-w-7xl justify-start px-4 md:px-6">
@@ -80,7 +80,7 @@ const WorkGrid = () => (
             >
               <img
                 src={item.img}
-                alt={item.title}
+                alt={`${item.title}${item.location ? ` in ${item.location}` : ""} live event setup`}
                 className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105"
               />
 
@@ -212,7 +212,7 @@ const About = () => (
         </div>
       </div>
       <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-white/5 p-1 backdrop-blur">
-        <img src="./img/about_zoomed_out.jpg" alt="Audio console and stage lights" style={{ objectFit: "cover", objectPosition: "center 10%" }} className="h-80 w-full rounded-xl object-cover" />
+        <img src="./img/about_zoomed_out.jpg" alt="Audio console and stage lighting setup for a live event" style={{ objectFit: "cover", objectPosition: "center 10%" }} className="h-80 w-full rounded-xl object-cover" />
       </div>
     </div>
   </section>

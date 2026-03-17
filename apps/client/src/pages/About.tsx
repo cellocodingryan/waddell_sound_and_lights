@@ -17,7 +17,7 @@ export default function About() {
                 {/* Replace src with your image in /public/img/about.jpg */}
                 <img
                   src="/img/about.jpg"
-                  alt="Ryan at FOH"
+                  alt="XXXXX operating front-of-house audio for a live event"
                   className="h-full w-full object-cover"
                   loading="lazy"
                 />

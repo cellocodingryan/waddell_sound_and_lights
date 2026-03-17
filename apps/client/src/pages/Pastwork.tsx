@@ -92,7 +92,7 @@ export default function WorkPage() {
                     className="block w-full"
                     aria-label={`Open ${w.title}`}
                   >
-                    <img src={w.img} alt={w.title} className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105" />
+                    <img src={w.img} alt={`${w.title}${w.location ? ` in ${w.location}` : ""} event production photo`} className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105" />
                   </button>
                   <figcaption className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 rounded-xl bg-gradient-to-t from-black/70 to-transparent p-3 text-sm">
                     <div>
@@ -126,7 +126,7 @@ export default function WorkPage() {
               </button>
               <img
                 src={filtered[lightboxIdx!].img}
-                alt={filtered[lightboxIdx!].title}
+                alt={`${filtered[lightboxIdx!].title}${filtered[lightboxIdx!].location ? ` in ${filtered[lightboxIdx!].location}` : ""} event production photo`}
                 className="max-h-[80vh] w-full rounded-2xl object-contain"
               />
               <div className="mt-3 text-center text-sm text-white/90">

@@ -43,6 +43,21 @@ export default function ServicePage() {
           url: `${SITE_URL}${path}`,
         }}
       />
+      <StructuredData
+        id={`faq-${service.slug}`}
+        data={{
+          "@context": "https://schema.org",
+          "@type": "FAQPage",
+          mainEntity: service.faqs.map((faq) => ({
+            "@type": "Question",
+            name: faq.question,
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: faq.answer,
+            },
+          })),
+        }}
+      />
 
       <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
@@ -102,6 +117,23 @@ export default function ServicePage() {
               </li>
             ))}
           </Card>
+        </section>
+
+        <section className="mt-6 rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl">
+          <h3 className="text-xl font-semibold">Frequently asked questions</h3>
+          <div className="mt-4 space-y-3">
+            {service.faqs.map((faq) => (
+              <details
+                key={faq.question}
+                className="rounded-2xl border border-white/10 bg-black/30 p-4"
+              >
+                <summary className="cursor-pointer list-none font-medium text-white">
+                  {faq.question}
+                </summary>
+                <p className="mt-3 text-sm text-white/80">{faq.answer}</p>
+              </details>
+            ))}
+          </div>
         </section>
       </main>
     </div>

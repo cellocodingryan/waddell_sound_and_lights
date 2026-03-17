@@ -142,7 +142,7 @@ function GearCard({
       {/* Image */}
       <div className="relative aspect-video bg-white/5">
         {imgSrc ? (
-          <img src={imgSrc} alt={title} className="h-full w-full object-cover" loading="lazy" />
+          <img src={imgSrc} alt={`${title} used in event sound and lighting packages`} className="h-full w-full object-cover" loading="lazy" />
         ) : (
           <div className="grid h-full w-full place-items-center text-sm text-white/70">Image coming soon</div>
         )}

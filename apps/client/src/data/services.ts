@@ -7,6 +7,7 @@ export type Service = {
   idealFor: string[];
   deliverables: string[];
   areas: string[];
+  faqs: { question: string; answer: string }[];
 };
 
 export const SERVICES: Service[] = [
@@ -29,6 +30,23 @@ export const SERVICES: Service[] = [
       "Advance planning for schedule, room flow, and cue moments",
     ],
     areas: ["Frederick", "Gaithersburg", "Bethesda", "Washington, DC", "Northern Virginia"],
+    faqs: [
+      {
+        question: "Can you cover both the ceremony and reception?",
+        answer:
+          "Yes. Wedding audio can be planned around ceremony coverage, cocktail hour playback, and reception sound so the transitions stay smooth.",
+      },
+      {
+        question: "Do you provide microphones for officiants and speeches?",
+        answer:
+          "Yes. Wireless and wired microphone options can be built into the setup depending on the format, room, and number of speakers.",
+      },
+      {
+        question: "Do you coordinate with planners and venues?",
+        answer:
+          "Yes. Advance communication with planners, venues, and timelines is part of keeping wedding audio organized and low-stress on event day.",
+      },
+    ],
   },
   {
     slug: "corporate-event-av",
@@ -49,6 +67,23 @@ export const SERVICES: Service[] = [
       "On-site operation and troubleshooting during the event",
     ],
     areas: ["Frederick", "Rockville", "Washington, DC", "College Park", "Baltimore metro"],
+    faqs: [
+      {
+        question: "Do you support speech-focused corporate events?",
+        answer:
+          "Yes. Corporate event support is built around clear speech, organized playback, and dependable operation for presentations, meetings, and ceremonies.",
+      },
+      {
+        question: "Can you work with venue staff or producers?",
+        answer:
+          "Yes. Coordination with venue staff, event producers, and organizers is part of the normal workflow to avoid confusion on-site.",
+      },
+      {
+        question: "Do you travel outside Frederick for corporate events?",
+        answer:
+          "Yes. The primary service area is Frederick and the DC/MD/VA region, with additional travel available depending on the event.",
+      },
+    ],
   },
   {
     slug: "live-sound",
@@ -69,6 +104,23 @@ export const SERVICES: Service[] = [
       "Coordination for stage flow, changeovers, and strike",
     ],
     areas: ["Frederick", "Gaithersburg", "Washington, DC", "Northern Virginia", "regional travel"],
+    faqs: [
+      {
+        question: "Do you handle live mixing as well as setup?",
+        answer:
+          "Yes. Live sound support includes setup, system organization, and FOH operation rather than simple gear drop-off.",
+      },
+      {
+        question: "Can you support showcases and smaller concerts?",
+        answer:
+          "Yes. The setup can be scaled for showcases, community events, and other small to mid-size live productions.",
+      },
+      {
+        question: "Do you work outdoor events or festivals?",
+        answer:
+          "Yes. Outdoor events and festival-style support are available when power, schedule, and coverage needs are planned in advance.",
+      },
+    ],
   },
   {
     slug: "event-lighting",
@@ -89,6 +141,23 @@ export const SERVICES: Service[] = [
       "Clean rigging, cabling, and strike support",
     ],
     areas: ["Frederick", "DC/MD/VA", "regional venue travel"],
+    faqs: [
+      {
+        question: "Do you provide lighting for weddings and receptions?",
+        answer:
+          "Yes. Event lighting can be configured for receptions, showcases, and live-event looks depending on the room and desired feel.",
+      },
+      {
+        question: "Can you run the lighting during the event?",
+        answer:
+          "Yes. Lighting service can include programming and live operation, not just setup.",
+      },
+      {
+        question: "How much space or rigging is needed?",
+        answer:
+          "That depends on the room, access, and event format. Requirements are reviewed before the event so the setup matches the venue practically.",
+      },
+    ],
   },
 ];
 
