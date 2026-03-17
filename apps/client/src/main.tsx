@@ -9,6 +9,7 @@ import Packages from './pages/Packages.tsx'
 import About from './pages/About.tsx';
 import RequestQuote from './pages/RequestQuote.tsx';
 import Contact from './pages/Contact.tsx';
+import ServicePage from './pages/ServicePage.tsx';
 import LoginPage from './pages/login.tsx';
 import RegisterPage from './pages/register.tsx';
 import NotFound from './pages/404.tsx';
@@ -26,6 +27,7 @@ const router = createBrowserRouter([
       { path: 'packages', element: <Packages /> },
       { path: 'about', element: <About /> },
       { path: 'request-quote', element: <RequestQuote /> },
+      { path: 'services/:slug', element: <ServicePage /> },
       { path: 'contact', element: <Contact /> },
       { path: 'login', element: <LoginPage /> },
       { path: 'register', element: <RegisterPage /> },

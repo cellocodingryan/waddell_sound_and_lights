@@ -55,7 +55,7 @@ export default function About() {
               </div>
 
               <div className="mb-6 text-sm text-white/60">
-                Based near Frederick, MD. Regularly in DC/MD/VA. Travel available.
+                Based near Frederick, MD and regularly serving Gaithersburg, Bethesda, Washington, DC, and the broader DC/MD/VA region. Travel available.
               </div>
 
               <div className="flex flex-wrap gap-3">

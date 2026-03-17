@@ -3,6 +3,8 @@ import { ArrowRight} from "lucide-react";
 import { PACKAGES } from "../data/packages";
 import Contact from "../components/Contact";
 import SEO from "../components/SEO";
+import StructuredData from "../components/StructuredData";
+import { SERVICES } from "../data/services";
 // Replace with your own hosted hero image
 const HERO_IMG = "./photos/hero.jpg";
 
@@ -112,6 +114,35 @@ const WorkGrid = () => (
   </section>
 );
 
+const Services = () => (
+  <section id="services" className="bg-neutral-950 py-16 text-white">
+    <div className="mx-auto max-w-7xl px-4 md:px-6">
+      <div className="mb-8">
+        <h2 className="text-2xl font-semibold sm:text-3xl">Services</h2>
+        <p className="mt-2 max-w-2xl text-sm text-gray-300">
+          Coverage for weddings, corporate events, showcases, and live productions across Frederick and the broader DC/MD/VA region.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
+        {SERVICES.map((service) => (
+          <a
+            key={service.slug}
+            href={`/services/${service.slug}`}
+            className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur-xl transition hover:bg-white/15"
+          >
+            <h3 className="text-xl font-semibold text-white">{service.name}</h3>
+            <p className="mt-3 text-sm text-gray-200">{service.description}</p>
+            <span className="mt-5 inline-flex items-center gap-2 text-sm text-white/90">
+              Learn more <ArrowRight className="h-4 w-4" />
+            </span>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+);
+
 
 
 const Packages = () => (
@@ -208,6 +239,27 @@ const Footer = () => (
 );
 
 export default function Home() {
+  const localBusinessSchema = {
+    "@context": "https://schema.org",
+    "@type": "ProfessionalService",
+    name: "Waddell Sound & Lights",
+    url: "https://waddellsoundandlights.com",
+    telephone: "+1-301-337-8307",
+    email: "hello@waddellsoundandlights.com",
+    areaServed: [
+      "Frederick, MD",
+      "Maryland",
+      "Washington, DC",
+      "Northern Virginia",
+    ],
+    serviceType: [
+      "Wedding audio",
+      "Corporate event AV",
+      "Live sound",
+      "Event lighting",
+    ],
+  };
+
   return (
     <div className="bg-black text-white">
       <SEO
@@ -215,8 +267,10 @@ export default function Home() {
         description="Wedding audio, corporate AV, live sound, and event lighting in Frederick, MD and across DC, Maryland, and Virginia."
         path="/"
       />
+      <StructuredData id="home-local-business" data={localBusinessSchema} />
       <main>
         <Hero />
+        <Services />
         <WorkGrid />
         <Packages />
         <About />

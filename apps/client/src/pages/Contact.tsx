@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Mail, Send, Loader2, Info, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import SEO from "../components/SEO";
+import StructuredData from "../components/StructuredData";
 
 export default function ContactPage() {
   const [status, setStatus] = useState<
@@ -77,6 +78,18 @@ export default function ContactPage() {
         title="Contact Waddell Sound & Lights | Event Audio in Frederick, MD"
         description="Contact Waddell Sound & Lights for wedding audio, live sound, and event lighting in Frederick, MD and across DC, Maryland, and Virginia."
         path="/contact"
+      />
+      <StructuredData
+        id="contact-local-business"
+        data={{
+          "@context": "https://schema.org",
+          "@type": "ProfessionalService",
+          name: "Waddell Sound & Lights",
+          url: "https://waddellsoundandlights.com/contact",
+          telephone: "+1-301-337-8307",
+          email: "hello@waddellsoundandlights.com",
+          areaServed: ["Frederick, MD", "DC", "Maryland", "Virginia"],
+        }}
       />
       <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
