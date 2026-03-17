@@ -55,7 +55,7 @@ export default function Nav() {
           {items.map(i => renderLink(i))}
           {user && (
             <Link
-              to="/Messages"
+              to="/messages"
               className="whitespace-nowrap text-gray-200 hover:text-white"
               onClick={() => setOpen(false)}
             >
@@ -63,7 +63,7 @@ export default function Nav() {
             </Link>
           )}
           <Link
-            to={{ pathname: '/RequestQuote', hash: '' }}
+            to={{ pathname: '/request-quote', hash: '' }}
             className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white shadow-lg backdrop-blur hover:bg-white/20"
             onClick={() => setOpen(false)}
           >
@@ -71,7 +71,7 @@ export default function Nav() {
           </Link>
           {user && (
             <Link
-              to="/Logout"
+              to="/logout"
               className="inline-flex items-center rounded-2xl border border-white/15 bg-white/5 px-3 py-2 text-xs text-gray-200 hover:bg-white/10 hover:text-white"
               onClick={() => setOpen(false)}
             >
@@ -103,7 +103,7 @@ export default function Nav() {
             {items.map(i => renderLink(i, 'rounded-xl px-3 py-2'))}
             {user && (
               <Link
-                to="/Messages"
+                to="/messages"
                 className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
                 onClick={() => setOpen(false)}
               >
@@ -111,7 +111,7 @@ export default function Nav() {
               </Link>
             )}
             <Link
-              to={{ pathname: '/RequestQuote', hash: '#contact' }}
+              to={{ pathname: '/request-quote', hash: '#contact' }}
               className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-center font-medium text-white"
               onClick={() => setOpen(false)}
             >
@@ -119,7 +119,7 @@ export default function Nav() {
             </Link>
             {user && (
               <Link
-                to="/Logout"
+                to="/logout"
                 className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-center text-sm text-gray-200 hover:bg-white/10 hover:text-white"
                 onClick={() => setOpen(false)}
               >

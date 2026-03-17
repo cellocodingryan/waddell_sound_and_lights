@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { ArrowRight} from "lucide-react";
 import { PACKAGES } from "../data/packages";
 import Contact from "../components/Contact";
+import SEO from "../components/SEO";
 // Replace with your own hosted hero image
 const HERO_IMG = "./photos/hero.jpg";
 
@@ -20,7 +21,7 @@ const Hero = () => (
           transition={{ duration: 0.6 }}
           className="text-left text-4xl font-semibold tracking-tight text-white sm:text-5xl md:text-6xl"
         >
-          Clean sound. Bold light. One operator.
+          Live Sound, Audio, and Event Lighting in Frederick, MD
         </motion.h1>
         <motion.p
           initial={{ opacity: 0, y: 20 }}
@@ -28,7 +29,7 @@ const Hero = () => (
           transition={{ duration: 0.6, delay: 0.05 }}
           className="mt-4 max-w-prose text-left text-base text-white/90 sm:text-lg"
         >
-          Weddings, corporate, and live shows across DC/MD/VA. Full‑service audio and lighting by XXXXX.
+          Reliable production for weddings, corporate events, and live shows, with clear communication, clean setup, and smooth execution across Frederick, DC, Maryland, and Virginia.
         </motion.p>
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -146,7 +147,7 @@ const Packages = () => (
               ))}
             </ul>
             <a
-              href="/RequestQuote"
+              href="/request-quote"
               className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium text-white backdrop-blur hover:bg-white/20"
             >
               Get a Quote <ArrowRight className="h-4 w-4" />
@@ -209,6 +210,11 @@ const Footer = () => (
 export default function Home() {
   return (
     <div className="bg-black text-white">
+      <SEO
+        title="Wedding Audio, Live Sound & Event Lighting in Frederick, MD | Waddell Sound & Lights"
+        description="Wedding audio, corporate AV, live sound, and event lighting in Frederick, MD and across DC, Maryland, and Virginia."
+        path="/"
+      />
       <main>
         <Hero />
         <WorkGrid />

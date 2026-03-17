@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mail, Send, Loader2, Info, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
+import SEO from "../components/SEO";
 
 export default function ContactPage() {
   const [status, setStatus] = useState<
@@ -72,6 +73,11 @@ export default function ContactPage() {
 
   return (
     <div className="min-h-screen bg-black text-white">
+      <SEO
+        title="Contact Waddell Sound & Lights | Event Audio in Frederick, MD"
+        description="Contact Waddell Sound & Lights for wedding audio, live sound, and event lighting in Frederick, MD and across DC, Maryland, and Virginia."
+        path="/contact"
+      />
       <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
           <a href="/" className="text-sm text-gray-200 hover:text-white">← Home</a>
@@ -208,7 +214,7 @@ export default function ContactPage() {
               <InfoCard title="Ready to get a quote?">
                 <p className="mb-2 text-sm text-white/80">If you already know what you need, go ahead and request a quote.</p>
                 <Link
-                  to="/RequestQuote"
+                  to="/request-quote"
                   className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-sm text-white hover:bg-white/20"
                 >
                   Get a quote <ArrowRight className="h-4 w-4" />

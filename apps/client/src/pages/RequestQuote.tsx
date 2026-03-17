@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Phone, Mail, MapPin, Info, Loader2, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PACKAGES } from "../data/packages";
+import SEO from "../components/SEO";
 
 type Form = {
   name: string;
@@ -85,6 +86,11 @@ export default function RequestQuote() {
 
   return (
     <div className="min-h-screen bg-black text-white">
+      <SEO
+        title="Request a Quote | Wedding Audio & Event Sound in Frederick, MD"
+        description="Request a quote for wedding audio, live sound, corporate AV, and event lighting in Frederick, MD and the DC/MD/VA area."
+        path="/request-quote"
+      />
       <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
           <a href="/" className="text-sm text-gray-200 hover:text-white">← Home</a>
@@ -263,7 +269,7 @@ export default function RequestQuote() {
                   See examples of gear bundles that cover most small to mid-size events.
                 </p>
                 <Link
-                  to="/Packages"
+                  to="/packages"
                   className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-sm text-white hover:bg-white/20"
                 >
                   View packages <ArrowRight className="h-4 w-4" />

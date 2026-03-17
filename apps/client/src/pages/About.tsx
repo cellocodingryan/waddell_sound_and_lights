@@ -1,6 +1,13 @@
+import SEO from "../components/SEO";
+
 export default function About() {
   return (
     <div className="min-h-screen bg-black text-white">
+      <SEO
+        title="About Waddell Sound & Lights | Audio Engineer in Frederick, MD"
+        description="Learn about Waddell Sound & Lights, a Frederick, MD-based audio engineer and event production company serving weddings, corporate events, and live shows."
+        path="/about"
+      />
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
         <section className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl md:p-6 mt-10">
           <div className="grid items-start gap-6 md:grid-cols-[1fr,1.2fr]">
@@ -59,7 +66,7 @@ export default function About() {
                   See past work
                 </a>
                 <a
-                  href="/RequestQuote"
+                  href="/request-quote"
                   className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-black/60 px-4 py-2 text-sm font-medium text-white hover:bg-black/70"
                 >
                   Get a quote

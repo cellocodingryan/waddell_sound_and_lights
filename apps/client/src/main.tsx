@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { Navigate, createBrowserRouter, RouterProvider } from 'react-router-dom';
 import './index.css';
 import App from './App.tsx';
 import Home from './pages/Home';
@@ -23,14 +23,23 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Home /> },        // /
       { path: 'pastwork', element: <PastWork /> }, // /pastwork
-      { path: 'Packages', element: <Packages /> }, // /packages
-      { path: 'About', element: <About /> }, // /about
-      { path: 'RequestQuote', element: <RequestQuote /> }, // RequestQuote
-      { path: 'Contact', element: <Contact /> }, // /Contact
-      { path: 'Login', element: <LoginPage /> }, // /Login
-      { path: 'Register', element: <RegisterPage /> }, // /Register
-      { path: 'Logout', element: <LogoutPage /> },
-      { path: 'Messages', element: <Messages /> },
+      { path: 'packages', element: <Packages /> },
+      { path: 'about', element: <About /> },
+      { path: 'request-quote', element: <RequestQuote /> },
+      { path: 'contact', element: <Contact /> },
+      { path: 'login', element: <LoginPage /> },
+      { path: 'register', element: <RegisterPage /> },
+      { path: 'logout', element: <LogoutPage /> },
+      { path: 'messages', element: <Messages /> },
+      { path: 'Packages', element: <Navigate to="/packages" replace /> },
+      { path: 'About', element: <Navigate to="/about" replace /> },
+      { path: 'RequestQuote', element: <Navigate to="/request-quote" replace /> },
+      { path: 'Contact', element: <Navigate to="/contact" replace /> },
+      { path: 'Login', element: <Navigate to="/login" replace /> },
+      { path: 'Register', element: <Navigate to="/register" replace /> },
+      { path: 'Logout', element: <Navigate to="/logout" replace /> },
+      { path: 'Messages', element: <Navigate to="/messages" replace /> },
+      { path: 'quote', element: <Navigate to="/request-quote" replace /> },
       { path: '*', element: <NotFound /> },
 
 

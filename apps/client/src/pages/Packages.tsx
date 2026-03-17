@@ -2,9 +2,15 @@
 import { Check, Lightbulb, Mic, Speaker, SlidersHorizontal, Network, Info } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PACKAGES } from "../data/packages";
+import SEO from "../components/SEO";
 export default function PackagesPage() {
   return (
     <div className="min-h-screen bg-black text-white">
+      <SEO
+        title="Sound & Lighting Packages in Frederick, MD | Waddell Sound & Lights"
+        description="Browse event sound and lighting packages for weddings, corporate events, and live shows in Frederick, MD and the DC/MD/VA area."
+        path="/packages"
+      />
       {/* Header to match ContactPage */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
@@ -26,7 +32,7 @@ export default function PackagesPage() {
               </p>
             </div>
             <Link
-              to="/RequestQuote"
+              to="/request-quote"
               className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/20"
             >
               Request a quote

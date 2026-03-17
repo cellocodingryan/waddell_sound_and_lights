@@ -65,7 +65,7 @@ const Contact = () => {
             <p className="mt-2 max-w-prose text-sm text-gray-200">
               Fill out the quick form or{" "}
               <a
-                href="/quote"
+                href="/request-quote"
                 className="underline underline-offset-4 hover:text-white"
               >
                 get a detailed quote
@@ -179,7 +179,7 @@ const Contact = () => {
                   )}
                 </button>
                 <a
-                  href="/quote"
+                  href="/request-quote"
                   className="text-sm text-gray-300 underline underline-offset-4 hover:text-white"
                 >
                   Need a full quote? Click here.
