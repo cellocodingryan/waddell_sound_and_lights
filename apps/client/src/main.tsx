@@ -1,21 +1,27 @@
-import { StrictMode } from 'react';
+import { StrictMode, Suspense, lazy, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Navigate, createBrowserRouter, RouterProvider } from 'react-router-dom';
 import './index.css';
 import App from './App.tsx';
 import Home from './pages/Home';
-import PastWork from './pages/Pastwork';
-import Packages from './pages/Packages.tsx'
-import About from './pages/About.tsx';
-import RequestQuote from './pages/RequestQuote.tsx';
-import Contact from './pages/Contact.tsx';
-import ServicePage from './pages/ServicePage.tsx';
-import LoginPage from './pages/login.tsx';
-import RegisterPage from './pages/register.tsx';
-import NotFound from './pages/404.tsx';
 import { AuthProvider } from './AuthContext.tsx';
-import LogoutPage from './pages/Logout.tsx';
-import Messages from './pages/Messages.tsx';
+
+const PastWork = lazy(() => import('./pages/Pastwork'));
+const Packages = lazy(() => import('./pages/Packages.tsx'));
+const About = lazy(() => import('./pages/About.tsx'));
+const RequestQuote = lazy(() => import('./pages/RequestQuote.tsx'));
+const Contact = lazy(() => import('./pages/Contact.tsx'));
+const ServicePage = lazy(() => import('./pages/ServicePage.tsx'));
+const LoginPage = lazy(() => import('./pages/login.tsx'));
+const RegisterPage = lazy(() => import('./pages/register.tsx'));
+const NotFound = lazy(() => import('./pages/404.tsx'));
+const LogoutPage = lazy(() => import('./pages/Logout.tsx'));
+const Messages = lazy(() => import('./pages/Messages.tsx'));
+
+function withSuspense(element: ReactNode) {
+  return <Suspense fallback={null}>{element}</Suspense>;
+}
+
 // Define routes
 const router = createBrowserRouter([
   {
@@ -23,16 +29,16 @@ const router = createBrowserRouter([
     element: <App />, // layout that includes <Outlet />
     children: [
       { index: true, element: <Home /> },        // /
-      { path: 'pastwork', element: <PastWork /> }, // /pastwork
-      { path: 'packages', element: <Packages /> },
-      { path: 'about', element: <About /> },
-      { path: 'request-quote', element: <RequestQuote /> },
-      { path: 'services/:slug', element: <ServicePage /> },
-      { path: 'contact', element: <Contact /> },
-      { path: 'login', element: <LoginPage /> },
-      { path: 'register', element: <RegisterPage /> },
-      { path: 'logout', element: <LogoutPage /> },
-      { path: 'messages', element: <Messages /> },
+      { path: 'pastwork', element: withSuspense(<PastWork />) }, // /pastwork
+      { path: 'packages', element: withSuspense(<Packages />) },
+      { path: 'about', element: withSuspense(<About />) },
+      { path: 'request-quote', element: withSuspense(<RequestQuote />) },
+      { path: 'services/:slug', element: withSuspense(<ServicePage />) },
+      { path: 'contact', element: withSuspense(<Contact />) },
+      { path: 'login', element: withSuspense(<LoginPage />) },
+      { path: 'register', element: withSuspense(<RegisterPage />) },
+      { path: 'logout', element: withSuspense(<LogoutPage />) },
+      { path: 'messages', element: withSuspense(<Messages />) },
       { path: 'Packages', element: <Navigate to="/packages" replace /> },
       { path: 'About', element: <Navigate to="/about" replace /> },
       { path: 'RequestQuote', element: <Navigate to="/request-quote" replace /> },
@@ -42,7 +48,7 @@ const router = createBrowserRouter([
       { path: 'Logout', element: <Navigate to="/logout" replace /> },
       { path: 'Messages', element: <Navigate to="/messages" replace /> },
       { path: 'quote', element: <Navigate to="/request-quote" replace /> },
-      { path: '*', element: <NotFound /> },
+      { path: '*', element: withSuspense(<NotFound />) },
 
 
     ],

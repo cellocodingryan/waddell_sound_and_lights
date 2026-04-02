@@ -14,9 +14,8 @@ export default function About() {
             {/* Photo */}
             <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/5">
               <div className="aspect-[4/3]">
-                {/* Replace src with your image in /public/img/about.jpg */}
                 <img
-                  src="/img/about.jpg"
+                  src="/images/site/about.webp"
                   alt="XXXXX operating front-of-house audio for a live event"
                   className="h-full w-full object-cover"
                   loading="lazy"

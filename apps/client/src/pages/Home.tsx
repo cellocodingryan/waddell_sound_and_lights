@@ -6,7 +6,7 @@ import SEO from "../components/SEO";
 import StructuredData from "../components/StructuredData";
 import { SERVICES } from "../data/services";
 // Replace with your own hosted hero image
-const HERO_IMG = "./photos/hero.jpg";
+const HERO_IMG = "/images/site/hero.webp";
 
 import { ROLES, WORK_ITEMS } from "../data/past_work";
 
@@ -212,7 +212,7 @@ const About = () => (
         </div>
       </div>
       <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-white/5 p-1 backdrop-blur">
-        <img src="./img/about_zoomed_out.jpg" alt="Audio console and stage lighting setup for a live event" style={{ objectFit: "cover", objectPosition: "center 10%" }} className="h-80 w-full rounded-xl object-cover" />
+        <img src="/images/site/about-zoomed-out.webp" alt="Audio console and stage lighting setup for a live event" style={{ objectFit: "cover", objectPosition: "center 10%" }} className="h-80 w-full rounded-xl object-cover" />
       </div>
     </div>
   </section>

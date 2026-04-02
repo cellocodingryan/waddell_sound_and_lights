@@ -43,37 +43,37 @@ export default function PackagesPage() {
           <h3 className="mb-3 text-lg font-medium text-white/90">Featured Gear</h3>
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             <GearCard
-              imgSrc="/photos/console_pic.jpg"
+              imgSrc="/images/equipment/yamaha-ls9-32-console.webp"
               icon={<SlidersHorizontal className="h-6 w-6" />}
               title="Yamaha LS9-32 Mixing Console"
               points={["32 faders, scene recall", "Built-in FX/dynamics", "Fast changeovers"]}
             />
             <GearCard
-              imgSrc="/photos/small_truss.jpg"
+              imgSrc="/images/equipment/compact-lighting-truss.webp"
               icon={<Lightbulb className="h-6 w-6" />}
               title="Compact Lighting Truss"
               points={["Quick setup", "Safe load rating", "Clean cabling"]}
             />
             <GearCard
-              imgSrc="/photos/Genetix-GN10-RIGHT.png"
+              imgSrc="/images/equipment/chamsys-art-net-node.webp"
               icon={<Network className="h-6 w-6" />}
               title="Chamsys Console + Art-Net Node"
               points={["Reliable Art-Net", "Prebuilt show files", "Busking layouts"]}
             />
             <GearCard
-              imgSrc="/photos/19x15w.png"
+              imgSrc="/images/equipment/moving-head-wash-light.webp"
               icon={<Lightbulb className="h-6 w-6" />}
               title="Moving-Head Lights"
               points={["19×15W RGBW wash", "Tight beam options", "Quiet modes"]}
             />
             <GearCard
-              imgSrc="/photos/qsc_k2.png"
+              imgSrc="/images/equipment/qsc-powered-speaker.webp"
               icon={<Speaker className="h-6 w-6" />}
               title="Powered Speakers"
               points={["2 tops included", "Tuned EQ + limiters", "Subs optional"]}
             />
             <GearCard
-              imgSrc="/photos/sm58.jpeg"
+              imgSrc="/images/equipment/shure-sm58-microphone.webp"
               icon={<Mic className="h-6 w-6" />}
               title="Microphones"
               points={["Up to 8 total", "1 wireless handheld", "SM58/SM57 wired mix"]}

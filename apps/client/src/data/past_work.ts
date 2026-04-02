@@ -1,4 +1,4 @@
-// Image assets: place files under ./assets/photos/
+// Image assets live under /public/images/portfolio
 // Example filenames shown below; adjust to your actual set
 export type WorkItem = {
   title: string;
@@ -11,10 +11,10 @@ export type WorkItem = {
 };
 
 export const WORK_ITEMS: WorkItem[] = [
-  { title: "Festival At Gaithersburg", role: "A1", img: "./photos/festival_gaithersburg.jpg", tags: ["concert", "festival"], year: 2025, location: "Gaithersburg, MD" },
-  { title: "Howard University Graduation", role: "L1", img: "./photos/howard_grad.jpg", tags: [], year: 2024, location: "Capital One Arena" },
-  { title: "Howard University Step-Show", role: "L2", img: "./photos/howard_step.jpg", tags: [], year: 2024, location: "Howard University" },
-  { title: "Pre-Game Concert", role: "A1", img: "./photos/nationals_band.jpg", tags: ["concert"], year: 2025, location: "Nationals Field" },
+  { title: "Festival At Gaithersburg", role: "A1", img: "/images/portfolio/festival-at-gaithersburg.webp", tags: ["concert", "festival"], year: 2025, location: "Gaithersburg, MD" },
+  { title: "Howard University Graduation", role: "L1", img: "/images/portfolio/howard-university-graduation.webp", tags: [], year: 2024, location: "Capital One Arena" },
+  { title: "Howard University Step-Show", role: "L2", img: "/images/portfolio/howard-university-step-show.webp", tags: [], year: 2024, location: "Howard University" },
+  { title: "Pre-Game Concert", role: "A1", img: "/images/portfolio/pre-game-concert.webp", tags: ["concert"], year: 2025, location: "Nationals Field" },
 
 ];
 

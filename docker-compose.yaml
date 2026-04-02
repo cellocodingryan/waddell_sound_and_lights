@@ -52,9 +52,14 @@ services:
     build: .
     ports:
       - "3001:3000"
-      - "3002:3002"
     env_file: ./ops/.env
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token eyJhIjoiNTliMDVmNzM2ZjZlYTQ0ZmVjNDc3YjlmZDg3MDJkZGMiLCJ0IjoiZmFlZDE2NDYtMDQ0My00N2UwLWE0OTMtMWQwMzNmZmVlYWU3IiwicyI6Ik5XSXdZMk0zWmpBdE9Ea3dNeTAwTXpVeUxUZ3lNMkV0WmpKaU5qRXdNV0ZtWldKayJ9
