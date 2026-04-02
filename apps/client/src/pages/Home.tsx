@@ -245,7 +245,7 @@ export default function Home() {
     name: "Waddell Sound & Lights",
     url: "https://waddellsoundandlights.com",
     telephone: "+1-301-337-8307",
-    email: "hello@waddellsoundandlights.com",
+    email: "XXXXX",
     areaServed: [
       "Frederick, MD",
       "Maryland",

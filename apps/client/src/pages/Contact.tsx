@@ -87,7 +87,7 @@ export default function ContactPage() {
           name: "Waddell Sound & Lights",
           url: "https://waddellsoundandlights.com/contact",
           telephone: "+1-301-337-8307",
-          email: "hello@waddellsoundandlights.com",
+          email: "XXXXX",
           areaServed: ["Frederick, MD", "DC", "Maryland", "Virginia"],
         }}
       />
@@ -133,10 +133,10 @@ export default function ContactPage() {
               <p className="mt-1 text-sm text-white/80">Use this form to get in touch for questions, ideas, or collaborations.</p>
             </div>
             <a
-              href="mailto:hello@waddellsoundandlights.com"
+              href="mailto:XXXXX"
               className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/50 px-3 py-1.5 text-sm hover:bg-white/10"
             >
-              <Mail className="h-4 w-4" /> hello@waddellsoundandlights.com
+              <Mail className="h-4 w-4" /> XXXXX
             </a>
           </div>
 
