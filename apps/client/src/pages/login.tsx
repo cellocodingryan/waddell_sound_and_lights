@@ -7,6 +7,18 @@ import { useAuth } from "../AuthContext";
 
 const API_BASE = "/api/auth"; // adjust if your routes differ
 
+function hasSessionUser(user: unknown): user is { id: string; email: string } {
+  return Boolean(
+    user &&
+    typeof user === "object" &&
+    "id" in user &&
+    typeof user.id === "string" &&
+    user.id.length > 0 &&
+    "email" in user &&
+    typeof user.email === "string"
+  );
+}
+
 export default function LoginPage() {
   const navigate = useNavigate();
   const { user, setUser } = useAuth();
@@ -15,8 +27,7 @@ export default function LoginPage() {
 
   // If already logged in, redirect away from register page
   useEffect(() => {
-    console.log("user2",user);
-    if (user) {
+    if (user?.id) {
       navigate("/", { replace: true });
     }
   }, [user, navigate]);
@@ -52,10 +63,14 @@ export default function LoginPage() {
         return;
       }
 
-      // Logged in: backend has set the session cookie; we keep user in context
+      if (!hasSessionUser(data?.user)) {
+        setUser(null);
+        setError("Login response did not include a valid session. Please try again.");
+        return;
+      }
+
       setUser(data.user);
-      // redirect wherever makes sense
-      navigate("/"); // or "/request-quote"
+      navigate("/");
     } catch (err) {
       setError("Unable to reach the server. Please try again.");
     } finally {

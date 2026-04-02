@@ -7,6 +7,18 @@ import { useAuth } from "../AuthContext";
 
 const API_BASE = "/api/auth"; // same as login
 
+function hasSessionUser(user: unknown): user is { id: string; email: string } {
+  return Boolean(
+    user &&
+    typeof user === "object" &&
+    "id" in user &&
+    typeof user.id === "string" &&
+    user.id.length > 0 &&
+    "email" in user &&
+    typeof user.email === "string"
+  );
+}
+
 export default function RegisterPage() {
   const navigate = useNavigate();
   const { user, setUser } = useAuth();
@@ -14,12 +26,11 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
 
   // If already logged in, redirect away from register page
-    useEffect(() => {
-      if (user) {
-        console.log("test user");
-        navigate("/", { replace: true });
-      }
-    }, [user, navigate]);
+  useEffect(() => {
+    if (user?.id) {
+      navigate("/", { replace: true });
+    }
+  }, [user, navigate]);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -61,9 +72,14 @@ export default function RegisterPage() {
         return;
       }
 
-      // Registered and logged in (session is set on backend)
+      if (!hasSessionUser(data?.user)) {
+        setUser(null);
+        setError("Account was created, but no valid session was returned. Please log in.");
+        return;
+      }
+
       setUser(data.user);
-      navigate("/"); // or wherever you want new users to land
+      navigate("/");
     } catch (err) {
       setError("Unable to reach the server. Please try again.");
     } finally {

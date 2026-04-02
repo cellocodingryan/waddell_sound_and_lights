@@ -6,6 +6,18 @@ type User = {
   email: string;
 };
 
+function hasSessionUser(user: unknown): user is User {
+  return Boolean(
+    user &&
+    typeof user === "object" &&
+    "id" in user &&
+    typeof user.id === "string" &&
+    user.id.length > 0 &&
+    "email" in user &&
+    typeof user.email === "string"
+  );
+}
+
 type AuthContextType = {
   user: User | null;
   loading: boolean;
@@ -23,7 +35,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     fetch("/api/auth/me", { credentials: "include" })
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
-        if (data?.user) setUser(data.user);
+        if (hasSessionUser(data?.user)) {
+          setUser(data.user);
+          return;
+        }
+
+        setUser(null);
       })
       .finally(() => setLoading(false));
   }, []);
