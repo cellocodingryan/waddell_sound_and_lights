@@ -1,0 +1,39 @@
+import { defaultSender, mailTransport } from "./mailtrapClient.js";
+
+function normalizeRecipients(to) {
+  if (Array.isArray(to)) {
+    return to;
+  }
+
+  if (typeof to === "string" && to.trim().length > 0) {
+    return [to.trim()];
+  }
+
+  throw new Error("A recipient email address is required.");
+}
+
+export async function sendEmail({
+  to,
+  subject,
+  text,
+  html,
+  category,
+  from = defaultSender,
+}) {
+  if (!subject || typeof subject !== "string") {
+    throw new Error("Email subject is required.");
+  }
+
+  if (!text && !html) {
+    throw new Error("Email text or html content is required.");
+  }
+
+  return mailTransport.sendMail({
+    from,
+    to: normalizeRecipients(to),
+    subject,
+    text,
+    html,
+    category,
+  });
+}
