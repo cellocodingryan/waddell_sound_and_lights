@@ -1,8 +1,12 @@
 // src/api/quotes.controller.js
 import { pool } from "../db/pool.js"; // adjust to your pool export
 import { logRequestError } from "../utils/logging.js";
+import { createMessageFromEmail } from "../contact/createMessage.js";
+import { assessGarbageSpam } from "../contact/spamFilter.js";
+import { sendAdminNotification } from "../email/adminNotifications.js";
 
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
+const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
 const allowedService = new Set(["sound", "lighting", "both"]);
 const allowedPkg = new Set(["essentials", "lights-sound", "showcase", "custom"]);
@@ -25,6 +29,18 @@ export async function createQuoteRequest(req, res) {
   const audience = cleanText(body.audience);
   const notes = cleanText(body.notes);
   const company = cleanText(body.company); // honeypot
+  const quoteSummarySubject = `Quote request from ${name}`;
+  const quoteSummaryBody = [
+    `Name: ${name}`,
+    `Email: ${email}`,
+    `Phone: ${phone || "Not provided"}`,
+    `Date: ${date}`,
+    `Location: ${location}`,
+    `Service: ${service}`,
+    `Package: ${pkg}`,
+    `Audience: ${audience || "Not provided"}`,
+    `Notes: ${notes || "None"}`,
+  ].join("\n");
 
   // Honeypot (bot trap)
   if (company) return res.status(204).end();
@@ -39,7 +55,7 @@ export async function createQuoteRequest(req, res) {
     return res.status(400).json({ error: "invalid_input" });
   }
 
-  const client = pool;
+  const client = await pool.connect();
   try {
     await client.query("begin");
 
@@ -112,10 +128,54 @@ export async function createQuoteRequest(req, res) {
 
     await client.query("commit");
 
+    let quoteMessage = null;
+    if (MASTER_USER_ID) {
+      const spamAssessment = assessGarbageSpam({
+        fromEmail: email,
+        fromName: name,
+        subject: quoteSummarySubject,
+        body: quoteSummaryBody,
+      });
+
+      try {
+        quoteMessage = await createMessageFromEmail(
+          email,
+          name,
+          MASTER_USER_ID,
+          quoteSummarySubject,
+          quoteSummaryBody,
+          {
+            isFiltered: spamAssessment.blocked,
+            filterReasons: spamAssessment.reasons,
+          }
+        );
+
+        sendAdminNotification({
+          subject: `New quote request from ${name}`,
+          heading: "New quote request received",
+          lines: [
+            `From: ${name} <${email}>`,
+            `Date: ${date}`,
+            `Location: ${location}`,
+            `Service: ${service}`,
+            `Package: ${pkg}`,
+            `Filtered: ${spamAssessment.blocked ? "Yes" : "No"}`,
+          ],
+          messageId: quoteMessage.id,
+          showFiltered: spamAssessment.blocked,
+        }).catch((error) => {
+          logRequestError(req, error, "Sending quote notification failed");
+        });
+      } catch (messageError) {
+        logRequestError(req, messageError, "Creating quote summary message failed");
+      }
+    }
+
     return res.status(201).json({
       ok: true,
       show_id: showId,
       created_at: createdAt,
+      message_id: quoteMessage?.id ?? null,
     });
   } catch (err) {
     try {

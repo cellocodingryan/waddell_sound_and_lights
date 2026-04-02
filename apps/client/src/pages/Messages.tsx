@@ -1,6 +1,6 @@
 // src/pages/Messages.tsx
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Mail, MailOpen, Loader2 } from "lucide-react";
 import { useAuth } from "../AuthContext";
 
@@ -21,13 +21,14 @@ const API_BASE = "/api/email/messages"; // adjust to your backend route
 
 export default function MessagesPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user, loading: authLoading } = useAuth();
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const [messagesLoading, setMessagesLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [showFiltered, setShowFiltered] = useState(false);
+  const [showFiltered, setShowFiltered] = useState(searchParams.get("showFiltered") === "true");
   const [reclassifying, setReclassifying] = useState(false);
   const [reclassifyMessage, setReclassifyMessage] = useState<string | null>(null);
 
@@ -65,8 +66,18 @@ export default function MessagesPage() {
 
         const list: Message[] = data.messages ?? data;
         setMessages(list);
-        if (list.length > 0) {
+
+        const requestedMessageId = searchParams.get("message");
+        const matchingMessage = requestedMessageId
+          ? list.find((message) => String(message.id) === requestedMessageId)
+          : null;
+
+        if (matchingMessage) {
+          setSelectedId(matchingMessage.id);
+        } else if (list.length > 0) {
           setSelectedId(list[0].id);
+        } else {
+          setSelectedId(null);
         }
       } catch {
         if (!cancelled) setError("Unable to reach the server.");
@@ -80,7 +91,7 @@ export default function MessagesPage() {
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading, showFiltered]);
+  }, [user, authLoading, showFiltered, searchParams]);
 
   const selected = messages.find((m) => m.id === selectedId) ?? null;
 

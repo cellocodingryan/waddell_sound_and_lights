@@ -1,6 +1,7 @@
 import { createMessageFromEmail } from "./createMessage.js"; // adjust path
 import { logRequestError } from "../utils/logging.js";
 import { assessGarbageSpam } from "./spamFilter.js";
+import { sendAdminNotification } from "../email/adminNotifications.js";
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s || "");
@@ -52,6 +53,20 @@ export async function createQuickQuestion(req, res) {
         reasons: spamAssessment.reasons,
       });
     }
+
+    sendAdminNotification({
+      subject: `New quick message from ${name || email}`,
+      heading: "New quick message received",
+      lines: [
+        `From: ${name || "Unknown"} <${email}>`,
+        `Subject: ${cleanSubject || "(No subject)"}`,
+        `Filtered: ${spamAssessment.blocked ? "Yes" : "No"}`,
+      ],
+      messageId: result.id,
+      showFiltered: spamAssessment.blocked,
+    }).catch((error) => {
+      logRequestError(req, error, "Sending quick message notification failed");
+    });
 
     return res.status(201).json({
       ok: true,

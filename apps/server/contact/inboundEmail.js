@@ -4,6 +4,7 @@ import {
 } from "./createMessage.js"; // ← update path if needed
 import { logRequestError } from "../utils/logging.js";
 import { assessGarbageSpam } from "./spamFilter.js";
+import { sendAdminNotification } from "../email/adminNotifications.js";
 
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
@@ -56,6 +57,21 @@ export async function inboundEmail(req, res) {
         reasons: spamAssessment.reasons,
       });
     }
+
+    sendAdminNotification({
+      subject: `New inbound email from ${from_name || from_email}`,
+      heading: "New inbound email received",
+      lines: [
+        `From: ${from_name || "Unknown"} <${from_email}>`,
+        `To: ${to_email}`,
+        `Subject: ${subject || "(No subject)"}`,
+        `Filtered: ${spamAssessment.blocked ? "Yes" : "No"}`,
+      ],
+      messageId: msg.id,
+      showFiltered: spamAssessment.blocked,
+    }).catch((error) => {
+      logRequestError(req, error, "Sending inbound email notification failed");
+    });
 
     return res.status(201).json({
       ok: true,
