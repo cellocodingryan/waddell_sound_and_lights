@@ -1,5 +1,6 @@
 // src/api/quotes.controller.js
 import { pool } from "../db/pool.js"; // adjust to your pool export
+import { logRequestError } from "../utils/logging.js";
 
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
 
@@ -120,7 +121,7 @@ export async function createQuoteRequest(req, res) {
     try {
       await client.query("rollback");
     } catch {}
-    console.error(err);
+    logRequestError(req, err, "Quote request creation failed");
     return res.status(500).json({ error: "server_error" });
   } finally {
     client.release();

@@ -1,5 +1,6 @@
 import bcrypt from "bcrypt";
 import { pool } from "../db/pool.js";
+import { logRequestError } from "../utils/logging.js";
 
 export async function register(req, res) {
   try {
@@ -74,7 +75,7 @@ export async function register(req, res) {
     if (e.code === "23505") {
       return res.status(409).json({ error: "email_exists" });
     }
-    console.error(e);
+    logRequestError(req, e, "Register failed");
     return res.status(500).json({ error: "server_error" });
   }
 }
@@ -99,7 +100,7 @@ export async function login(req, res) {
     req.session.user = { id: user.id, email: user.email };
     res.json({ user: req.session.user });
   } catch (e) {
-    console.error(e);
+    logRequestError(req, e, "Login failed");
     res.status(500).json({ error: "server_error" });
   }
 }

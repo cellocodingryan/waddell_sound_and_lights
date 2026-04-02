@@ -1,4 +1,5 @@
 import { pool } from "../db/pool.js";
+import { logRequestError } from "../utils/logging.js";
 /**
  * Express handler: returns all messages sent TO the current user.
  *
@@ -36,7 +37,7 @@ export async function messagesInbox(req, res) {
     return res.json({ messages: rows });
 
   } catch (err) {
-    console.error(err);
+    logRequestError(req, err, "Fetching inbox messages failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

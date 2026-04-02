@@ -2,6 +2,7 @@ import {
   createMessageFromEmail,
   createMessageToEmail,
 } from "./createMessage.js"; // ← update path if needed
+import { logRequestError } from "../utils/logging.js";
 
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
@@ -43,7 +44,7 @@ export async function inboundEmail(req, res) {
     });
 
   } catch (e) {
-    console.error("Inbound email error:", e);
+    logRequestError(req, e, "Inbound email handling failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

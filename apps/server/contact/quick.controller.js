@@ -1,4 +1,5 @@
 import { createMessageFromEmail } from "./createMessage.js"; // adjust path
+import { logRequestError } from "../utils/logging.js";
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s || "");
@@ -39,7 +40,7 @@ export async function createQuickQuestion(req, res) {
     });
 
   } catch (err) {
-    console.error(err);
+    logRequestError(req, err, "Quick question creation failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

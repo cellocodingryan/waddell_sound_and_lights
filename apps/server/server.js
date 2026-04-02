@@ -1,8 +1,6 @@
 import express from 'express'; // or const express = require('express');
 import path from 'path';
 import "dotenv/config";
-import https from 'https';
-import fs from 'fs';
 import helmet from "helmet";
 import cors from "cors";
 import session from "express-session";
@@ -14,6 +12,11 @@ import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
 import { messagesRouter } from "./contact/messages.routes.js";
 import { quotesRouter } from "./quote/quotes.routes.js";
+import {
+  logProcessError,
+  logRequestError,
+  requestLoggingMiddleware,
+} from "./utils/logging.js";
 const app = express();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -24,7 +27,7 @@ const {
   NODE_ENV = "development",
   CLIENT_ORIGIN = "http://localhost:3000",
   PORT = 3000,
-  SESSION_SECRET
+  SESSION_SECRET,
 } = process.env;
 
 if (!SESSION_SECRET) {
@@ -37,9 +40,20 @@ if (!SESSION_SECRET) {
 
 const isProd = NODE_ENV === "production";
 
+process.on("uncaughtException", (error) => {
+  logProcessError("Uncaught exception", error);
+});
+
+process.on("unhandledRejection", (reason) => {
+  logProcessError("Unhandled promise rejection", reason);
+});
+
+app.set("trust proxy", 1);
+
 // security + parsers
 app.use(helmet());
 app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));
+app.use(requestLoggingMiddleware);
 app.use(express.json()); // parses application/json
 app.use(express.urlencoded({ extended: true })); // parses x-www-form-urlencoded
 
@@ -76,31 +90,19 @@ app.use("/api/quotes/",quotesRouter);
 app.use(express.static(dist, { index: false }));
 
 app.get('/{*splat}', (_req, res) => {
-  console.log("dirname",__dirname);
   res.sendFile(path.join(__dirname, 'client/dist', 'index.html'));
 });
 
-app.listen(3000, () => {
-  console.log('Listening on port 3000');
+app.use((err, req, res, next) => {
+  logRequestError(req, err, "Unhandled Express error");
+
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  return res.status(500).json({ error: "server_error" });
 });
 
-// === Cloudflare Origin certs ===
-// env or defaults
-if (isProd) {
-  const keyPath  = process.env.TLS_KEY  || '/app/apps/secrets/cf-origin/origin.key';
-  const certPath = process.env.TLS_CERT || '/app/apps/secrets/cf-origin/origin.pem';
-  // optional: Authenticated Origin Pulls (set TLS_CA to CF Origin Pull CA)
-  const caPath   = process.env.TLS_CA;
-
-  const httpsOpts = {
-    key:  fs.readFileSync(keyPath),
-    cert: fs.readFileSync(certPath),
-    ...(caPath ? { ca: fs.readFileSync(caPath), requestCert: true, rejectUnauthorized: true } : {})
-  };
-
-  // replace app.listen with HTTPS
-  const PORT = Number(process.env.HTTPS_PORT || 443);
-  https.createServer(httpsOpts, app).listen(PORT, () => {
-    console.log(`Listening on HTTPS port ${PORT}`);
-  });
-}
+app.listen(PORT, () => {
+  console.log(`Listening on port ${PORT}`);
+});
