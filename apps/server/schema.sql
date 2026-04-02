@@ -21,8 +21,16 @@ create table if not exists messages (
 
   body text not null,
   subject text,
+  is_filtered boolean not null default false,
+  filter_reasons text[] not null default '{}',
   created_at timestamptz not null default now()
 );
+
+alter table messages
+  add column if not exists is_filtered boolean not null default false;
+
+alter table messages
+  add column if not exists filter_reasons text[] not null default '{}';
 
 create table if not exists shows (
   id uuid primary key default gen_random_uuid(),
@@ -102,8 +110,6 @@ values
   ((select id from show_parameter_definitions where key = 'pkg'),     'pkg:custom',       'Custom',        null, null, false, 40);
 
 /* session table auto-created by connect-pg-simple if missing */
-/* docker exec -i waddell-sound-and-lights-db-1 \
-  psql -U postgres -d wsl -f - < apps/server/schema.sql */
+/* docker exec -i waddell-sound-and-lights-db-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
 
-/* docker exec -i waddell-sound-and-lights-db_dev-1 \
-  psql -U postgres -d wsl -f - < apps/server/schema.sql */
+/* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */

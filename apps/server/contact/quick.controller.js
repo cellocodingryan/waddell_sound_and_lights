@@ -1,5 +1,6 @@
 import { createMessageFromEmail } from "./createMessage.js"; // adjust path
 import { logRequestError } from "../utils/logging.js";
+import { assessGarbageSpam } from "./spamFilter.js";
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s || "");
@@ -24,19 +25,39 @@ export async function createQuickQuestion(req, res) {
     // If you want name stored, add it into user placeholder creation:
     // (createMessageFromEmail already handles placeholder user creation)
     const cleanSubject = subject?.trim() || null;
+    const cleanMessage = message.trim();
+    const spamAssessment = assessGarbageSpam({
+      fromEmail: email,
+      fromName: name,
+      subject: cleanSubject,
+      body: cleanMessage,
+    });
 
     const result = await createMessageFromEmail(
       email,
       name,
       MASTER_USER_ID,
       cleanSubject,
-      message.trim()
+      cleanMessage,
+      {
+        isFiltered: spamAssessment.blocked,
+        filterReasons: spamAssessment.reasons,
+      }
     );
+
+    if (spamAssessment.blocked) {
+      console.warn("Stored contact form submission as filtered spam", {
+        email,
+        subject: cleanSubject,
+        reasons: spamAssessment.reasons,
+      });
+    }
 
     return res.status(201).json({
       ok: true,
       id: result.id,
       created_at: result.created_at,
+      filtered: spamAssessment.blocked,
     });
 
   } catch (err) {

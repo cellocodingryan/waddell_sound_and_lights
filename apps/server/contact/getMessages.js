@@ -9,6 +9,7 @@ import { logRequestError } from "../utils/logging.js";
 export async function messagesInbox(req, res) {
   try {
     const user = req.session?.user;
+    const includeFiltered = req.query.includeFiltered === "true";
 
     console.log(user);
 
@@ -22,6 +23,8 @@ export async function messagesInbox(req, res) {
         m.id,
         m.subject,
         m.body,
+        m.is_filtered,
+        m.filter_reasons,
         m.created_at,
         u.email AS from_email,
         u.first_name as first_name,
@@ -29,6 +32,7 @@ export async function messagesInbox(req, res) {
       FROM messages m
       JOIN users u ON u.id = m.from_user_id
       WHERE m.to_user_id = $1
+      ${includeFiltered ? "" : "AND m.is_filtered = false"}
       ORDER BY m.created_at DESC
     `;
 

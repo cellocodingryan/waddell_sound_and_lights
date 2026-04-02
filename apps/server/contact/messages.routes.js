@@ -2,6 +2,8 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { inboundEmail } from "./inboundEmail.js";
 import { messagesInbox } from "./getMessages.js";
+import { requireAuth } from "../auth/requireAuth.js";
+import { reclassifyMessagesHandler } from "./reclassifyMessages.controller.js";
 export const messagesRouter = Router();
 
 messagesRouter.use(
@@ -17,4 +19,5 @@ messagesRouter.use(
 );
 
 messagesRouter.post("/inbound", inboundEmail);
-messagesRouter.get('/messages', messagesInbox);
+messagesRouter.get('/messages', requireAuth, messagesInbox);
+messagesRouter.post("/messages/reclassify", requireAuth, reclassifyMessagesHandler);

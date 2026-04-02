@@ -3,6 +3,7 @@ import {
   createMessageToEmail,
 } from "./createMessage.js"; // ← update path if needed
 import { logRequestError } from "../utils/logging.js";
+import { assessGarbageSpam } from "./spamFilter.js";
 
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
@@ -29,18 +30,37 @@ export async function inboundEmail(req, res) {
       return res.status(400).json({ error: "missing_required_fields" });
     }
 
+    const spamAssessment = assessGarbageSpam({
+      fromEmail: from_email,
+      fromName: from_name,
+      subject,
+      body,
+    });
 
     const msg = await createMessageFromEmail(
       from_email,
       from_name ?? null,
       MASTER_USER_ID,
       subject ?? null,
-      body
+      body,
+      {
+        isFiltered: spamAssessment.blocked,
+        filterReasons: spamAssessment.reasons,
+      }
     );
+
+    if (spamAssessment.blocked) {
+      console.warn("Stored inbound email as filtered spam", {
+        from_email,
+        subject,
+        reasons: spamAssessment.reasons,
+      });
+    }
 
     return res.status(201).json({
       ok: true,
       message: msg,
+      filtered: spamAssessment.blocked,
     });
 
   } catch (e) {

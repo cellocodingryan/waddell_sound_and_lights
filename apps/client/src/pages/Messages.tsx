@@ -13,6 +13,8 @@ type Message = {
   body: string;
   created_at: string;
   handled?: boolean;
+  is_filtered?: boolean;
+  filter_reasons?: string[];
 };
 
 const API_BASE = "/api/email/messages"; // adjust to your backend route
@@ -25,6 +27,9 @@ export default function MessagesPage() {
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const [messagesLoading, setMessagesLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showFiltered, setShowFiltered] = useState(false);
+  const [reclassifying, setReclassifying] = useState(false);
+  const [reclassifyMessage, setReclassifyMessage] = useState<string | null>(null);
 
   // redirect to login only after auth has finished checking
   useEffect(() => {
@@ -43,7 +48,12 @@ export default function MessagesPage() {
       setMessagesLoading(true);
       setError(null);
       try {
-        const res = await fetch(API_BASE, {
+        const url = new URL(API_BASE, window.location.origin);
+        if (showFiltered) {
+          url.searchParams.set("includeFiltered", "true");
+        }
+
+        const res = await fetch(url.toString(), {
           credentials: "include",
         });
         if (!res.ok) {
@@ -70,9 +80,58 @@ export default function MessagesPage() {
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading]);
+  }, [user, authLoading, showFiltered]);
 
   const selected = messages.find((m) => m.id === selectedId) ?? null;
+
+  async function handleReclassifyMessages() {
+    setReclassifying(true);
+    setReclassifyMessage(null);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/email/messages/reclassify", {
+        method: "POST",
+        credentials: "include",
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError("Failed to re-filter messages.");
+        return;
+      }
+
+      setReclassifyMessage(
+        `Re-filtered ${data.total} messages using the latest rules. ${data.filtered} marked as filtered.`
+      );
+
+      const url = new URL(API_BASE, window.location.origin);
+      if (showFiltered) {
+        url.searchParams.set("includeFiltered", "true");
+      }
+
+      const refreshed = await fetch(url.toString(), {
+        credentials: "include",
+      });
+
+      if (!refreshed.ok) {
+        setError("Messages were re-filtered, but the inbox did not refresh.");
+        return;
+      }
+
+      const refreshedData = await refreshed.json();
+      const list: Message[] = refreshedData.messages ?? refreshedData;
+      setMessages(list);
+      setSelectedId((current) => (
+        list.some((message) => message.id === current) ? current : (list[0]?.id ?? null)
+      ));
+    } catch {
+      setError("Unable to re-filter messages right now.");
+    } finally {
+      setReclassifying(false);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-black text-white">
@@ -103,6 +162,30 @@ export default function MessagesPage() {
               {messages.length} message{messages.length === 1 ? "" : "s"}
             </span>
           </div>
+
+          <div className="mb-4 flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleReclassifyMessages}
+              disabled={reclassifying || messagesLoading}
+              className="rounded-full border border-white/20 bg-black/30 px-3 py-1.5 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {reclassifying ? "Re-filtering…" : "Re-filter email based on new rules"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFiltered((current) => !current)}
+              className="rounded-full border border-white/20 bg-black/30 px-3 py-1.5 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50"
+            >
+              {showFiltered ? "Hide filtered messages" : "Show filtered messages"}
+            </button>
+          </div>
+
+          {reclassifyMessage && (
+            <div className="mb-4 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
+              {reclassifyMessage}
+            </div>
+          )}
 
           {messagesLoading && (
             <div className="flex items-center justify-center py-10">
@@ -156,6 +239,11 @@ export default function MessagesPage() {
                       <div className="text-xs text-white/60 truncate">
                         {m.from_email}
                       </div>
+                      {m.is_filtered && (
+                        <div className="mt-1 text-[11px] text-amber-300">
+                          Filtered
+                        </div>
+                      )}
                       <div className="mt-1 text-xs text-white/50 truncate">
                         {new Date(m.created_at).toLocaleString()}
                       </div>
@@ -179,6 +267,11 @@ export default function MessagesPage() {
                           </span>
                         )}
                       </div>
+                      {selected.is_filtered && (
+                        <div className="mt-2 inline-flex rounded-full border border-amber-300/40 bg-amber-300/10 px-2 py-0.5 text-xs text-amber-200">
+                          Filtered by inbox rules
+                        </div>
+                      )}
                       <div className="mt-1 text-xs text-white/60">
                         From:{" "}
                         <span className="font-mono">{selected.first_name} {selected.last_name} ({selected.from_email})</span>
@@ -186,6 +279,11 @@ export default function MessagesPage() {
                       <div className="mt-1 text-xs text-white/50">
                         {new Date(selected.created_at).toLocaleString()}
                       </div>
+                      {selected.is_filtered && selected.filter_reasons && selected.filter_reasons.length > 0 && (
+                        <div className="mt-2 text-xs text-white/60">
+                          Filter reasons: {selected.filter_reasons.join(", ")}
+                        </div>
+                      )}
                     </div>
                     <div className="whitespace-pre-wrap text-sm text-white/85">
                       {selected.body}
