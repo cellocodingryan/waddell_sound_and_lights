@@ -1,6 +1,6 @@
 // File: src/components/Contact.tsx
 import { useState } from "react";
-import { Phone, Mail, ArrowRight, Loader2 } from "lucide-react";
+import { Mail, ArrowRight, Loader2 } from "lucide-react";
 // import { Phone, Mail, Instagram, Facebook, ArrowRight, Loader2 } from "lucide-react";
 
 const Contact = () => {
@@ -77,7 +77,7 @@ const Contact = () => {
                 href="tel:+13013378307"
                 className="flex items-center gap-3 text-gray-200 hover:text-white"
               >
-                <Phone className="h-4 w-4" /> (301) 337-8307
+                {/* <Phone className="h-4 w-4" /> (301) 337-8307 */}
               </a>
               <a
                 href="mailto:ryan@waddellsoundlights.com"

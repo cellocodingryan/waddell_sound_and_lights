@@ -37,7 +37,7 @@ export default function ServicePage() {
             "@type": "ProfessionalService",
             name: "Waddell Sound & Lights",
             url: SITE_URL,
-            telephone: "+1-301-337-8307",
+            // telephone: "+1-301-337-8307",
             email: "XXXXX",
           },
           url: `${SITE_URL}${path}`,

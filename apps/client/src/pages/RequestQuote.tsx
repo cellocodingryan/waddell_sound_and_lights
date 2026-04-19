@@ -1,7 +1,7 @@
 // src/pages/RequestQuote.tsx
 import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Phone, Mail, MapPin, Info, Loader2, ArrowRight } from "lucide-react";
+import { Mail, MapPin, Info, Loader2, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PACKAGES } from "../data/packages";
 import SEO from "../components/SEO";
@@ -144,7 +144,7 @@ export default function RequestQuote() {
                 href="tel:+13013378307"
                 className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-sm hover:bg-white/20"
               >
-                <Phone className="h-4 w-4" /> (301) 337-8307
+                {/* <Phone className="h-4 w-4" /> (301) 337-8307 */}
               </a>
             </div>
           </div>

@@ -86,7 +86,7 @@ export default function ContactPage() {
           "@type": "ProfessionalService",
           name: "Waddell Sound & Lights",
           url: "https://waddellsoundandlights.com/contact",
-          telephone: "+1-301-337-8307",
+          // telephone: "+1-301-337-8307",
           email: "XXXXX",
           areaServed: ["Frederick, MD", "DC", "Maryland", "Virginia"],
         }}
