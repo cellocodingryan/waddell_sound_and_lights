@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="780" viewBox="0 0 930 780">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#d8f3ff" />
+    </marker>
+    <style>
+      .background { fill: #0a0a0a; }
+      .title { fill: #ffffff; font: 700 26px Arial, sans-serif; }
+      .subtitle { fill: rgba(255,255,255,0.68); font: 14px Arial, sans-serif; }
+      .table-card { fill: #151515; stroke: rgba(255,255,255,0.2); stroke-width: 1.2; }
+      .table-heading { fill: #263238; stroke: rgba(255,255,255,0.12); stroke-width: 1; }
+      .table-name { fill: #ffffff; font: 700 15px Arial, sans-serif; }
+      .column-name { fill: #ffffff; font: 600 13px Arial, sans-serif; }
+      .column-type { fill: rgba(255,255,255,0.72); font: 12px Arial, sans-serif; }
+      .column-badges { fill: #d8f3ff; font: 700 10px Arial, sans-serif; text-anchor: end; }
+      .relation { fill: none; stroke: #d8f3ff; stroke-width: 2; stroke-opacity: 0.7; }
+      .relation-label { fill: #d8f3ff; font: 11px Arial, sans-serif; text-anchor: middle; paint-order: stroke; stroke: #0a0a0a; stroke-width: 4px; stroke-linejoin: round; }
+      .legend { fill: rgba(255,255,255,0.7); font: 12px Arial, sans-serif; }
+    </style>
+  </defs>
+  <rect width="100%" height="100%" class="background" />
+  <text x="60" y="48" class="title">Database Schema</text>
+  <text x="60" y="74" class="subtitle">apps/server/schema.sql • 5 tables • 5 relations</text>
+  <text x="870" y="74" class="legend" text-anchor="end">PK primary key • FK foreign key • NN required • UQ unique</text>
+  
+    <path d="M 530 138 C 472 138, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="130" class="relation-label">from_user_id → id</text>
+  
+    <path d="M 530 164 C 472 164, 458 164, 400 164" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="156" class="relation-label">to_user_id → id</text>
+  
+    <path d="M 870 440 C 918 440, 918 510, 870 510" class="relation" marker-end="url(#arrow)" />
+    <text x="918" y="482" class="relation-label">parent_id → id</text>
+  
+    <path d="M 60 552 C 2 552, 458 410, 400 410" class="relation" marker-end="url(#arrow)" />
+    <text x="230" y="473" class="relation-label">show_id → id</text>
+  
+    <path d="M 400 552 C 458 552, 472 436, 530 436" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="486" class="relation-label">parameter_id → id</text>
+  
+  
+    <g class="table">
+      <rect x="60" y="110" width="340" height="238" rx="10" class="table-card" />
+      <rect x="60" y="110" width="340" height="38" rx="10" class="table-heading" />
+      <text x="78" y="135" class="table-name">users</text>
+      
+        <text x="78" y="164" class="column-name">id</text>
+        <text x="212" y="164" class="column-type">uuid</text>
+        <text x="352" y="164" class="column-badges">PK</text>
+      
+        <text x="78" y="190" class="column-name">email</text>
+        <text x="212" y="190" class="column-type">text</text>
+        <text x="352" y="190" class="column-badges">NN UQ</text>
+      
+        <text x="78" y="216" class="column-name">password_hash</text>
+        <text x="212" y="216" class="column-type">text</text>
+        <text x="352" y="216" class="column-badges"></text>
+      
+        <text x="78" y="242" class="column-name">first_name</text>
+        <text x="212" y="242" class="column-type">text</text>
+        <text x="352" y="242" class="column-badges"></text>
+      
+        <text x="78" y="268" class="column-name">last_name</text>
+        <text x="212" y="268" class="column-type">text</text>
+        <text x="352" y="268" class="column-badges"></text>
+      
+        <text x="78" y="294" class="column-name">is_created</text>
+        <text x="212" y="294" class="column-type">boolean</text>
+        <text x="352" y="294" class="column-badges">NN</text>
+      
+        <text x="78" y="320" class="column-name">created_at</text>
+        <text x="212" y="320" class="column-type">timestamptz</text>
+        <text x="352" y="320" class="column-badges"></text>
+      
+    </g>
+  
+    <g class="table">
+      <rect x="530" y="110" width="340" height="264" rx="10" class="table-card" />
+      <rect x="530" y="110" width="340" height="38" rx="10" class="table-heading" />
+      <text x="548" y="135" class="table-name">messages</text>
+      
+        <text x="548" y="164" class="column-name">id</text>
+        <text x="682" y="164" class="column-type">uuid</text>
+        <text x="822" y="164" class="column-badges">PK</text>
+      
+        <text x="548" y="190" class="column-name">from_user_id</text>
+        <text x="682" y="190" class="column-type">uuid</text>
+        <text x="822" y="190" class="column-badges">FK NN</text>
+      
+        <text x="548" y="216" class="column-name">to_user_id</text>
+        <text x="682" y="216" class="column-type">uuid</text>
+        <text x="822" y="216" class="column-badges">FK NN</text>
+      
+        <text x="548" y="242" class="column-name">body</text>
+        <text x="682" y="242" class="column-type">text</text>
+        <text x="822" y="242" class="column-badges">NN</text>
+      
+        <text x="548" y="268" class="column-name">subject</text>
+        <text x="682" y="268" class="column-type">text</text>
+        <text x="822" y="268" class="column-badges"></text>
+      
+        <text x="548" y="294" class="column-name">is_filtered</text>
+        <text x="682" y="294" class="column-type">boolean</text>
+        <text x="822" y="294" class="column-badges">NN</text>
+      
+        <text x="548" y="320" class="column-name">filter_reasons</text>
+        <text x="682" y="320" class="column-type">text[]</text>
+        <text x="822" y="320" class="column-badges">NN</text>
+      
+        <text x="548" y="346" class="column-name">created_at</text>
+        <text x="682" y="346" class="column-type">timestamptz</text>
+        <text x="822" y="346" class="column-badges">NN</text>
+      
+    </g>
+  
+    <g class="table">
+      <rect x="60" y="382" width="340" height="108" rx="10" class="table-card" />
+      <rect x="60" y="382" width="340" height="38" rx="10" class="table-heading" />
+      <text x="78" y="407" class="table-name">shows</text>
+      
+        <text x="78" y="436" class="column-name">id</text>
+        <text x="212" y="436" class="column-type">uuid</text>
+        <text x="352" y="436" class="column-badges">PK</text>
+      
+        <text x="78" y="462" class="column-name">created_at</text>
+        <text x="212" y="462" class="column-type">timestamptz</text>
+        <text x="352" y="462" class="column-badges">NN</text>
+      
+    </g>
+  
+    <g class="table">
+      <rect x="530" y="408" width="340" height="290" rx="10" class="table-card" />
+      <rect x="530" y="408" width="340" height="38" rx="10" class="table-heading" />
+      <text x="548" y="433" class="table-name">show_parameter_definitions</text>
+      
+        <text x="548" y="462" class="column-name">id</text>
+        <text x="682" y="462" class="column-type">bigserial</text>
+        <text x="822" y="462" class="column-badges">PK</text>
+      
+        <text x="548" y="488" class="column-name">parent_id</text>
+        <text x="682" y="488" class="column-type">bigint</text>
+        <text x="822" y="488" class="column-badges">FK</text>
+      
+        <text x="548" y="514" class="column-name">key</text>
+        <text x="682" y="514" class="column-type">text</text>
+        <text x="822" y="514" class="column-badges">NN</text>
+      
+        <text x="548" y="540" class="column-name">label</text>
+        <text x="682" y="540" class="column-type">text</text>
+        <text x="822" y="540" class="column-badges">NN</text>
+      
+        <text x="548" y="566" class="column-name">description</text>
+        <text x="682" y="566" class="column-type">text</text>
+        <text x="822" y="566" class="column-badges"></text>
+      
+        <text x="548" y="592" class="column-name">data_type</text>
+        <text x="682" y="592" class="column-type">text</text>
+        <text x="822" y="592" class="column-badges"></text>
+      
+        <text x="548" y="618" class="column-name">is_required</text>
+        <text x="682" y="618" class="column-type">boolean</text>
+        <text x="822" y="618" class="column-badges"></text>
+      
+        <text x="548" y="644" class="column-name">sort_order</text>
+        <text x="682" y="644" class="column-type">int</text>
+        <text x="822" y="644" class="column-badges">NN</text>
+      
+        <text x="548" y="670" class="column-name">created_at</text>
+        <text x="682" y="670" class="column-type">timestamptz</text>
+        <text x="822" y="670" class="column-badges">NN</text>
+      
+    </g>
+  
+    <g class="table">
+      <rect x="60" y="524" width="340" height="186" rx="10" class="table-card" />
+      <rect x="60" y="524" width="340" height="38" rx="10" class="table-heading" />
+      <text x="78" y="549" class="table-name">show_parameter_values</text>
+      
+        <text x="78" y="578" class="column-name">id</text>
+        <text x="212" y="578" class="column-type">bigserial</text>
+        <text x="352" y="578" class="column-badges">PK</text>
+      
+        <text x="78" y="604" class="column-name">show_id</text>
+        <text x="212" y="604" class="column-type">uuid</text>
+        <text x="352" y="604" class="column-badges">FK NN</text>
+      
+        <text x="78" y="630" class="column-name">parameter_id</text>
+        <text x="212" y="630" class="column-type">bigint</text>
+        <text x="352" y="630" class="column-badges">FK NN</text>
+      
+        <text x="78" y="656" class="column-name">value</text>
+        <text x="212" y="656" class="column-type">text</text>
+        <text x="352" y="656" class="column-badges">NN</text>
+      
+        <text x="78" y="682" class="column-name">created_at</text>
+        <text x="212" y="682" class="column-type">timestamptz</text>
+        <text x="352" y="682" class="column-badges">NN</text>
+      
+    </g>
+  
+</svg>
