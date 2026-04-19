@@ -12,6 +12,7 @@ const About = lazy(() => import('./pages/About.tsx'));
 const RequestQuote = lazy(() => import('./pages/RequestQuote.tsx'));
 const Contact = lazy(() => import('./pages/Contact.tsx'));
 const ServicePage = lazy(() => import('./pages/ServicePage.tsx'));
+const LearnMore = lazy(() => import('./pages/LearnMore.tsx'));
 const LoginPage = lazy(() => import('./pages/login.tsx'));
 const RegisterPage = lazy(() => import('./pages/register.tsx'));
 const NotFound = lazy(() => import('./pages/404.tsx'));
@@ -34,6 +35,8 @@ const router = createBrowserRouter([
       { path: 'about', element: withSuspense(<About />) },
       { path: 'request-quote', element: withSuspense(<RequestQuote />) },
       { path: 'services/:slug', element: withSuspense(<ServicePage />) },
+      { path: 'learn', element: withSuspense(<LearnMore />) },
+      { path: 'learn/:slug', element: withSuspense(<LearnMore />) },
       { path: 'contact', element: withSuspense(<Contact />) },
       { path: 'login', element: withSuspense(<LoginPage />) },
       { path: 'register', element: withSuspense(<RegisterPage />) },
@@ -42,6 +45,7 @@ const router = createBrowserRouter([
       { path: 'Packages', element: <Navigate to="/packages" replace /> },
       { path: 'About', element: <Navigate to="/about" replace /> },
       { path: 'RequestQuote', element: <Navigate to="/request-quote" replace /> },
+      { path: 'Learn', element: <Navigate to="/learn" replace /> },
       { path: 'Contact', element: <Navigate to="/contact" replace /> },
       { path: 'Login', element: <Navigate to="/login" replace /> },
       { path: 'Register', element: <Navigate to="/register" replace /> },

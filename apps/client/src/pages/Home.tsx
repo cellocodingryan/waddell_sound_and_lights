@@ -1,10 +1,12 @@
-import { motion } from "framer-motion";
-import { ArrowRight} from "lucide-react";
+import { useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowRight, ArrowUpRight, X } from "lucide-react";
 import { PACKAGES } from "../data/packages";
 import Contact from "../components/Contact";
 import SEO from "../components/SEO";
 import StructuredData from "../components/StructuredData";
 import { SERVICES } from "../data/services";
+import { LEARN_MORE_ARTICLES } from "../data/learnMore";
 // Replace with your own hosted hero image
 const HERO_IMG = "/images/site/hero.webp";
 
@@ -51,68 +53,131 @@ const Hero = () => (
   </section>
 );
 
-const WorkGrid = () => (
-  <section id="work" className="bg-black py-16 text-white">
-    <div className="mx-auto max-w-7xl px-4 md:px-6">
-      <div className="mb-8 flex items-end justify-between">
-        <h2 className="text-2xl font-semibold sm:text-3xl">Recent work</h2>
-        <a
-          href="/pastwork"
-          className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex"
-        >
-          See More <ArrowRight className="h-4 w-4" />
-        </a>
-      </div>
+const WorkGrid = () => {
+  const recentWork = WORK_ITEMS.slice(0, 6);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const activeWork = activeIndex === null ? null : recentWork[activeIndex];
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {WORK_ITEMS.slice(0, 6).map((item) => {
-          // Default role = "Setup"
-          const resolvedRole = item.role || "Setup";
+  return (
+    <section id="work" className="bg-black py-16 text-white">
+      <div className="mx-auto max-w-7xl px-4 md:px-6">
+        <div className="mb-8 flex items-end justify-between">
+          <h2 className="text-2xl font-semibold sm:text-3xl">Recent work</h2>
+          <a
+            href="/pastwork"
+            className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex"
+          >
+            See More <ArrowRight className="h-4 w-4" />
+          </a>
+        </div>
 
-          const roleData = ROLES[resolvedRole] || {};
-          const label = roleData.label || resolvedRole;
-          const description = item.roleDescription || roleData.description;
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {recentWork.map((item, idx) => {
+            const resolvedRole = item.role || "Setup";
+            const roleData = ROLES[resolvedRole] || {};
+            const label = roleData.label || resolvedRole;
 
-          return (
-            <figure
-              key={item.title}
-              className="group relative overflow-hidden rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur-lg"
-            >
-              <img
-                src={item.img}
-                alt={`${item.title}${item.location ? ` in ${item.location}` : ""} live event setup`}
-                className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105"
-              />
-
-              <figcaption className="absolute inset-0 rounded-xl bg-gradient-to-t from-black/70 to-transparent p-4 text-sm flex flex-col justify-end">
-                <span className="drop-shadow font-medium">{item.title}</span>
-
-                <div
-                  className="
-                    mt-1 transform transition-all duration-300 text-[10px] leading-tight
-                    text-gray-400
-                    group-hover:text-gray-200
-                  "
+            return (
+              <figure
+                key={item.title}
+                className="group overflow-hidden rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur-lg transition hover:border-white/30 hover:bg-white/10"
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveIndex(idx)}
+                  className="relative block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                  aria-label={`View details for ${item.title}`}
                 >
-                  <span className="drop-shadow font-semibold block">
-                    {label}
-                  </span>
-
-                  {description && (
-                    <span className="drop-shadow block">
-                      {description}
-                    </span>
-                  )}
-                </div>
-              </figcaption>
-
-            </figure>
-          );
-        })}
+                  <img
+                    src={item.img}
+                    alt={`${item.title}${item.location ? ` in ${item.location}` : ""} live event setup`}
+                    className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-x-0 top-0 h-24 rounded-t-xl bg-gradient-to-b from-black/75 via-black/30 to-transparent" />
+                  <div className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg border border-white/25 bg-black/75 px-2.5 py-1 text-xs font-medium text-white shadow-lg shadow-black/50 backdrop-blur-md">
+                    View details <ArrowUpRight className="h-3.5 w-3.5" />
+                  </div>
+                  <figcaption className="absolute inset-x-0 bottom-0 rounded-xl bg-gradient-to-t from-black/85 via-black/55 to-transparent p-4 text-sm">
+                    <span className="block font-medium drop-shadow">{item.title}</span>
+                    <span className="mt-1 block text-xs font-semibold text-white/80 drop-shadow">{label}</span>
+                    {item.location && (
+                      <span className="mt-1 block text-xs text-white/75 drop-shadow">{item.location}</span>
+                    )}
+                  </figcaption>
+                </button>
+              </figure>
+            );
+          })}
+        </div>
       </div>
-    </div>
-  </section>
-);
+
+      <AnimatePresence>
+        {activeWork && (
+          <motion.div
+            className="fixed inset-0 z-[70] grid place-items-center bg-black/80 p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setActiveIndex(null)}
+          >
+            <motion.div
+              className="relative max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-white/15 bg-neutral-950 shadow-2xl"
+              initial={{ scale: 0.98, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.98, y: 12 }}
+              onClick={(event) => event.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="home-work-title"
+            >
+              <button
+                type="button"
+                onClick={() => setActiveIndex(null)}
+                className="absolute right-3 top-3 z-10 rounded-lg border border-white/20 bg-black/70 p-2 text-white backdrop-blur transition hover:bg-black"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+              <img
+                src={activeWork.img}
+                alt={`${activeWork.title}${activeWork.location ? ` in ${activeWork.location}` : ""} event production photo`}
+                className="h-72 w-full object-cover sm:h-96"
+              />
+              <div className="p-5 md:p-6">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-white/65">
+                  <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">{activeWork.year}</span>
+                  {activeWork.location && (
+                    <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">{activeWork.location}</span>
+                  )}
+                  <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">
+                    {ROLES[activeWork.role || "Setup"].label}
+                  </span>
+                </div>
+                <h3 id="home-work-title" className="mt-4 text-2xl font-semibold sm:text-3xl">
+                  {activeWork.title}
+                </h3>
+                <section className="mt-5 rounded-lg border border-white/10 bg-white/10 p-4">
+                  <h4 className="text-lg font-semibold">What I did</h4>
+                  <p className="mt-2 text-base leading-7 text-white/88">
+                    {activeWork.roleDescription || ROLES[activeWork.role || "Setup"].description}
+                  </p>
+                </section>
+                <div className="mt-5 flex justify-end">
+                  <a
+                    href="/pastwork"
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/20"
+                  >
+                    See all past work <ArrowRight className="h-4 w-4" />
+                  </a>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+};
 
 const Services = () => (
   <section id="services" className="bg-neutral-950 py-16 text-white">
@@ -184,6 +249,49 @@ const Packages = () => (
               Get a Quote <ArrowRight className="h-4 w-4" />
             </a>
           </div>
+        ))}
+      </div>
+    </div>
+  </section>
+);
+
+const LearnMore = () => (
+  <section id="learn" className="bg-black py-16 text-white">
+    <div className="mx-auto max-w-7xl px-4 md:px-6">
+      <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="text-2xl font-semibold sm:text-3xl">Why professional sound matters</h2>
+          <p className="mt-2 max-w-2xl text-sm text-gray-300">
+            A better system is not just louder. It gives your guests clarity, fullness, coverage, and a calmer event.
+          </p>
+        </div>
+        <a href="/learn" className="inline-flex items-center gap-2 text-sm text-gray-300 hover:text-white">
+          View guides <ArrowRight className="h-4 w-4" />
+        </a>
+      </div>
+
+      <div className="grid gap-5 md:grid-cols-2">
+        {LEARN_MORE_ARTICLES.map((article) => (
+          <a
+            key={article.slug}
+            href={`/learn/${article.slug}`}
+            className="group overflow-hidden rounded-lg border border-white/15 bg-white/10 backdrop-blur-xl transition hover:bg-white/15"
+          >
+            <img
+              src={article.image}
+              alt={article.imageAlt}
+              className="h-56 w-full object-cover transition group-hover:scale-[1.02]"
+              loading="lazy"
+            />
+            <div className="p-5">
+              <p className="text-xs uppercase tracking-[0.2em] text-white/55">{article.eyebrow}</p>
+              <h3 className="mt-2 text-xl font-semibold">{article.title}</h3>
+              <p className="mt-3 text-sm leading-6 text-white/78">{article.description}</p>
+              <span className="mt-5 inline-flex items-center gap-2 text-sm text-white">
+                Learn more <ArrowRight className="h-4 w-4" />
+              </span>
+            </div>
+          </a>
         ))}
       </div>
     </div>
@@ -273,6 +381,7 @@ export default function Home() {
         <Services />
         <WorkGrid />
         <Packages />
+        <LearnMore />
         <About />
         <Contact />
       </main>

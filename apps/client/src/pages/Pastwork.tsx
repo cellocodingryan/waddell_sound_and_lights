@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Search, SlidersHorizontal } from "lucide-react";
-import { WORK_ITEMS, TAGS } from "../data/past_work";
+import { ArrowUpRight, X, Search, SlidersHorizontal } from "lucide-react";
+import { WORK_ITEMS, TAGS, ROLES } from "../data/past_work";
 
 export default function WorkPage() {
   const [query, setQuery] = useState("");
@@ -23,6 +23,8 @@ export default function WorkPage() {
       return matchesQ && matchesTag && matchesYear;
     });
   }, [query, tag, year]);
+
+  const activeWork = lightboxIdx === null ? null : filtered[lightboxIdx];
 
   return (
     <div className="min-h-screen bg-black text-white">
@@ -85,22 +87,28 @@ export default function WorkPage() {
                 <motion.figure
                   key={`${w.title}-${idx}`}
                   layout
-                  className="group relative overflow-hidden rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur"
+                  className="group overflow-hidden rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur transition hover:border-white/30 hover:bg-white/10"
                 >
                   <button
                     onClick={() => setLightboxIdx(idx)}
-                    className="block w-full"
-                    aria-label={`Open ${w.title}`}
+                    className="relative block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                    aria-label={`Open details for ${w.title}`}
                   >
                     <img src={w.img} alt={`${w.title}${w.location ? ` in ${w.location}` : ""} event production photo`} className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105" />
-                  </button>
-                  <figcaption className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 rounded-xl bg-gradient-to-t from-black/70 to-transparent p-3 text-sm">
-                    <div>
-                      <div className="font-medium drop-shadow">{w.title}</div>
-                      <div className="text-white/80 drop-shadow">{w.location ?? ""}</div>
+                    <div className="absolute inset-x-0 top-0 h-24 rounded-t-xl bg-gradient-to-b from-black/75 via-black/30 to-transparent" />
+                    <div className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg border border-white/25 bg-black/75 px-2.5 py-1 text-xs font-medium text-white shadow-lg shadow-black/50 backdrop-blur-md">
+                      View details <ArrowUpRight className="h-3.5 w-3.5" />
                     </div>
-                    <div className="rounded-full border border-white/20 bg-black/60 px-2 py-0.5 text-xs text-white/90 backdrop-blur">{w.year}</div>
-                  </figcaption>
+                    <figcaption className="absolute inset-x-0 bottom-0 rounded-xl bg-gradient-to-t from-black/85 via-black/55 to-transparent p-3 text-sm">
+                      <div className="flex items-end justify-between gap-3">
+                        <div>
+                          <div className="font-medium drop-shadow">{w.title}</div>
+                          <div className="text-white/80 drop-shadow">{w.location ?? ""}</div>
+                        </div>
+                        <div className="rounded-full border border-white/20 bg-black/70 px-2 py-0.5 text-xs text-white/90 backdrop-blur">{w.year}</div>
+                      </div>
+                    </figcaption>
+                  </button>
                 </motion.figure>
               ))}
             </div>
@@ -109,28 +117,47 @@ export default function WorkPage() {
       </main>
 
       <AnimatePresence>
-        {lightboxIdx !== null && (
+        {activeWork && (
           <motion.div
             className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            onClick={() => setLightboxIdx(null)}
           >
-            <div className="relative w-full max-w-5xl">
+            <div
+              className="relative max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-white/15 bg-neutral-950 shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
               <button
                 onClick={() => setLightboxIdx(null)}
-                className="absolute right-2 top-2 rounded-full border border-white/20 bg-black/60 p-2 text-white backdrop-blur"
+                className="absolute right-3 top-3 z-10 rounded-lg border border-white/20 bg-black/70 p-2 text-white backdrop-blur transition hover:bg-black"
                 aria-label="Close"
               >
                 <X className="h-5 w-5" />
               </button>
               <img
-                src={filtered[lightboxIdx!].img}
-                alt={`${filtered[lightboxIdx!].title}${filtered[lightboxIdx!].location ? ` in ${filtered[lightboxIdx!].location}` : ""} event production photo`}
-                className="max-h-[80vh] w-full rounded-2xl object-contain"
+                src={activeWork.img}
+                alt={`${activeWork.title}${activeWork.location ? ` in ${activeWork.location}` : ""} event production photo`}
+                className="h-72 w-full object-cover sm:h-96"
               />
-              <div className="mt-3 text-center text-sm text-white/90">
-                {filtered[lightboxIdx!].title} {filtered[lightboxIdx!].location ? `— ${filtered[lightboxIdx!].location}` : ""}
+              <div className="p-5 md:p-6">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-white/65">
+                  <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">{activeWork.year}</span>
+                  {activeWork.location && (
+                    <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">{activeWork.location}</span>
+                  )}
+                  <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">
+                    {ROLES[activeWork.role || "Setup"].label}
+                  </span>
+                </div>
+                <h2 className="mt-4 text-2xl font-semibold sm:text-3xl">{activeWork.title}</h2>
+                <section className="mt-5 rounded-lg border border-white/10 bg-white/10 p-4">
+                  <h3 className="text-lg font-semibold">What I did</h3>
+                  <p className="mt-2 text-base leading-7 text-white/88">
+                    {activeWork.roleDescription || ROLES[activeWork.role || "Setup"].description}
+                  </p>
+                </section>
               </div>
             </div>
           </motion.div>

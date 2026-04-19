@@ -11,10 +11,46 @@ export type WorkItem = {
 };
 
 export const WORK_ITEMS: WorkItem[] = [
-  { title: "Festival At Gaithersburg", role: "A1", img: "/images/portfolio/festival-at-gaithersburg.webp", tags: ["concert", "festival"], year: 2025, location: "Gaithersburg, MD" },
-  { title: "Howard University Graduation", role: "L1", img: "/images/portfolio/howard-university-graduation.webp", tags: [], year: 2024, location: "Capital One Arena" },
-  { title: "Howard University Step-Show", role: "L2", img: "/images/portfolio/howard-university-step-show.webp", tags: [], year: 2024, location: "Howard University" },
-  { title: "Pre-Game Concert", role: "A1", img: "/images/portfolio/pre-game-concert.webp", tags: ["concert"], year: 2025, location: "Nationals Field" },
+  {
+    title: "Festival At Gaithersburg",
+    role: "A1",
+    roleDescription:
+      "Mixed front-of-house audio for the festival stage, balancing vocals, playback, and live sources so the crowd had clear, full coverage throughout the event.",
+    img: "/images/portfolio/festival-at-gaithersburg.webp",
+    tags: ["concert", "festival"],
+    year: 2025,
+    location: "Gaithersburg, MD",
+  },
+  {
+    title: "Howard University Graduation",
+    role: "L1",
+    roleDescription:
+      "Operated and executed lighting looks for a large ceremony environment, keeping the stage, speakers, and key moments clean and visible for the audience.",
+    img: "/images/portfolio/howard-university-graduation.webp",
+    tags: [],
+    year: 2024,
+    location: "Capital One Arena",
+  },
+  {
+    title: "Howard University Step-Show",
+    role: "L2",
+    roleDescription:
+      "Supported the lighting system as a tech, helping with fixture setup, wiring, addressing, and show readiness so the performance lighting worked reliably.",
+    img: "/images/portfolio/howard-university-step-show.webp",
+    tags: [],
+    year: 2024,
+    location: "Howard University",
+  },
+  {
+    title: "Pre-Game Concert",
+    role: "A1",
+    roleDescription:
+      "Handled front-of-house audio for a concert setting, managing the mix and system feel so the performance stayed clear, energetic, and controlled in a high-traffic venue.",
+    img: "/images/portfolio/pre-game-concert.webp",
+    tags: ["concert"],
+    year: 2025,
+    location: "Nationals Field",
+  },
 
 ];
 

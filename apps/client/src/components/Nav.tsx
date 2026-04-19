@@ -14,6 +14,7 @@ export default function Nav() {
     { type: 'route', to: '/', label: 'Home', end: true },
     { type: 'route', to: '/pastwork', label: 'Past Work' },
     { type: 'route', to: '/packages', label: 'Packages' },
+    { type: 'route', to: '/learn', label: 'Learn' },
     { type: 'route', to: '/about', label: 'About' },
     { type: 'route', to: '/contact', label: 'Contact' },
   ];
