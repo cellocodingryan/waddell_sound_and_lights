@@ -9,8 +9,6 @@ type ShowRow = {
   id: string;
   title: string | null;
   status: string;
-  starts_at: string | null;
-  ends_at: string | null;
   location_text: string | null;
   created_at: string;
   venue_name: string | null;

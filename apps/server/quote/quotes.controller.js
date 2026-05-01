@@ -11,10 +11,60 @@ const MASTER_USER_ID = process.env.MASTER_USER_ID;
 const allowedService = new Set(["sound", "lighting", "both"]);
 const allowedPkg = new Set(["essentials", "lights-sound", "showcase", "custom"]);
 const allowedShowStatus = new Set(["QUOTE", "CONFIRMED", "CANCELLED"]);
+const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "prep"]);
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function cleanText(v) {
   if (v == null) return "";
   return String(v).trim();
+}
+
+function normalizeTimestamp(value) {
+  const text = cleanText(value);
+  if (!text) return null;
+
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
+}
+
+function normalizeScheduleItems(value) {
+  if (value == null) return { items: null };
+  if (!Array.isArray(value)) return { error: "invalid_schedule_items" };
+
+  const items = [];
+
+  for (const [index, rawItem] of value.entries()) {
+    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
+      return { error: "invalid_schedule_item" };
+    }
+
+    const id = cleanText(rawItem.id);
+    const itemType = cleanText(rawItem.item_type) || "show";
+    const startsAt = normalizeTimestamp(rawItem.starts_at);
+    const endsAt = normalizeTimestamp(rawItem.ends_at);
+    const laborRateId = cleanText(rawItem.labor_rate_id) || null;
+    const notes = cleanText(rawItem.notes) || null;
+
+    if (id && !uuidPattern.test(id)) return { error: "invalid_schedule_item_id" };
+    if (laborRateId && !uuidPattern.test(laborRateId)) return { error: "invalid_labor_rate_id" };
+    if (!allowedScheduleItemTypes.has(itemType)) return { error: "invalid_schedule_item_type" };
+    if (startsAt === undefined || endsAt === undefined) return { error: "invalid_schedule_item_time" };
+    if (startsAt && endsAt && new Date(endsAt) < new Date(startsAt)) {
+      return { error: "invalid_schedule_item_range" };
+    }
+
+    items.push({
+      id: id || null,
+      itemType,
+      startsAt,
+      endsAt,
+      laborRateId,
+      notes,
+      sortOrder: index,
+    });
+  }
+
+  return { items };
 }
 
 export async function createQuoteRequest(req, res) {
@@ -200,16 +250,16 @@ export async function listShows(req, res) {
   const whereByView = {
     quotes: `s.status = 'QUOTE'`,
     upcoming: `s.status = 'CONFIRMED'
-      and coalesce(params.event_date, s.starts_at::date) >= current_date`,
+      and coalesce(params.event_date, schedule.show_date) >= current_date`,
     past: `s.status = 'CONFIRMED'
-      and coalesce(params.event_date, s.starts_at::date) < current_date`,
+      and coalesce(params.event_date, schedule.show_date) < current_date`,
     cancelled: `s.status = 'CANCELLED'`,
   };
 
   const orderByView = {
     quotes: `s.created_at desc`,
-    upcoming: `coalesce(params.event_date, s.starts_at::date) asc nulls last, s.created_at desc`,
-    past: `coalesce(params.event_date, s.starts_at::date) desc nulls last, s.created_at desc`,
+    upcoming: `coalesce(params.event_date, schedule.show_date) asc nulls last, s.created_at desc`,
+    past: `coalesce(params.event_date, schedule.show_date) desc nulls last, s.created_at desc`,
     cancelled: `s.updated_at desc, s.created_at desc`,
   };
 
@@ -234,13 +284,18 @@ export async function listShows(req, res) {
           from show_parameter_values spv
           join show_parameter_definitions spd on spd.id = spv.parameter_id
           group by spv.show_id
+        ),
+        schedule as (
+          select
+            show_id,
+            min(starts_at::date) filter (where item_type = 'show' and starts_at is not null) as show_date
+          from show_schedule_items
+          group by show_id
         )
         select
           s.id,
           s.title,
           s.status,
-          s.starts_at,
-          s.ends_at,
           s.location_text,
           s.created_at,
           s.updated_at,
@@ -250,10 +305,11 @@ export async function listShows(req, res) {
           params.contact_phone,
           params.location,
           params.notes,
-          params.event_date
+          coalesce(params.event_date, schedule.show_date) as event_date
         from shows s
         left join venues v on v.id = s.venue_id
         left join params on params.show_id = s.id
+        left join schedule on schedule.show_id = s.id
         where ${whereByView[view]}
         order by ${orderByView[view]}
       `
@@ -267,7 +323,7 @@ export async function listShows(req, res) {
 }
 
 async function selectShowById(showId) {
-  const [showResult, parametersResult] = await Promise.all([
+  const [showResult, parametersResult, scheduleItemsResult, laborRatesResult] = await Promise.all([
     pool.query(
       `
         with params as (
@@ -288,13 +344,18 @@ async function selectShowById(showId) {
           from show_parameter_values spv
           join show_parameter_definitions spd on spd.id = spv.parameter_id
           group by spv.show_id
+        ),
+        schedule as (
+          select
+            show_id,
+            min(starts_at::date) filter (where item_type = 'show' and starts_at is not null) as show_date
+          from show_schedule_items
+          group by show_id
         )
         select
           s.id,
           s.title,
           s.status,
-          s.starts_at,
-          s.ends_at,
           s.location_text,
           s.created_at,
           s.updated_at,
@@ -304,10 +365,11 @@ async function selectShowById(showId) {
           params.contact_phone,
           params.location,
           params.notes,
-          params.event_date
+          coalesce(params.event_date, schedule.show_date) as event_date
         from shows s
         left join venues v on v.id = s.venue_id
         left join params on params.show_id = s.id
+        left join schedule on schedule.show_id = s.id
         where s.id = $1
       `,
       [showId]
@@ -347,6 +409,35 @@ async function selectShowById(showId) {
       `,
       [showId]
     ),
+    pool.query(
+      `
+        select
+          id,
+          item_type,
+          starts_at,
+          ends_at,
+          labor_rate_id,
+          notes,
+          sort_order,
+          created_at,
+          updated_at
+        from show_schedule_items
+        where show_id = $1
+        order by sort_order, starts_at nulls last, created_at
+      `,
+      [showId]
+    ),
+    pool.query(
+      `
+        select
+          id,
+          name,
+          rate_cents,
+          possible_minimum_hours
+        from labor_rates
+        order by name, rate_cents
+      `
+    ),
   ]);
 
   const show = showResult.rows[0] ?? null;
@@ -355,6 +446,8 @@ async function selectShowById(showId) {
   return {
     ...show,
     parameters: parametersResult.rows,
+    schedule_items: scheduleItemsResult.rows,
+    labor_rates: laborRatesResult.rows,
   };
 }
 
@@ -374,12 +467,15 @@ export async function updateShow(req, res) {
   const body = req.body ?? {};
   const title = cleanText(body.title) || null;
   const status = cleanText(body.status);
-  const startsAt = cleanText(body.starts_at) || null;
-  const endsAt = cleanText(body.ends_at) || null;
   const locationText = cleanText(body.location_text) || null;
 
   if (!allowedShowStatus.has(status)) {
     return res.status(400).json({ error: "invalid_status" });
+  }
+
+  const normalizedScheduleItems = normalizeScheduleItems(body.schedule_items);
+  if (normalizedScheduleItems.error) {
+    return res.status(400).json({ error: normalizedScheduleItems.error });
   }
 
   const parameterValues =
@@ -397,14 +493,12 @@ export async function updateShow(req, res) {
         set
           title = $2,
           status = $3,
-          starts_at = $4::timestamptz,
-          ends_at = $5::timestamptz,
-          location_text = $6,
+          location_text = $4,
           updated_at = now()
         where id = $1
         returning id
       `,
-      [showId, title, status, startsAt, endsAt, locationText]
+      [showId, title, status, locationText]
     );
 
     if (updateResult.rowCount === 0) {
@@ -433,6 +527,78 @@ export async function updateShow(req, res) {
           `delete from show_parameter_values where show_id = $1 and parameter_id = $2`,
           [showId, definition.id]
         );
+      }
+    }
+
+    const scheduleItems = normalizedScheduleItems.items;
+
+    if (scheduleItems) {
+      const existingScheduleItemIds = scheduleItems
+        .map((item) => item.id)
+        .filter(Boolean);
+
+      if (existingScheduleItemIds.length > 0) {
+        await client.query(
+          `
+            delete from show_schedule_items
+            where show_id = $1
+              and id <> all($2::uuid[])
+          `,
+          [showId, existingScheduleItemIds]
+        );
+      } else {
+        await client.query(
+          `delete from show_schedule_items where show_id = $1`,
+          [showId]
+        );
+      }
+
+      for (const item of scheduleItems) {
+        if (item.id) {
+          await client.query(
+            `
+              update show_schedule_items
+              set
+                item_type = $3,
+                starts_at = $4::timestamptz,
+                ends_at = $5::timestamptz,
+                labor_rate_id = $6,
+                notes = $7,
+                sort_order = $8,
+                updated_at = now()
+              where show_id = $1
+                and id = $2
+            `,
+            [
+              showId,
+              item.id,
+              item.itemType,
+              item.startsAt,
+              item.endsAt,
+              item.laborRateId,
+              item.notes,
+              item.sortOrder,
+            ]
+          );
+        } else {
+          await client.query(
+            `
+            insert into show_schedule_items
+              (show_id, item_type, starts_at, ends_at, labor_rate_id, notes, sort_order)
+            values
+              ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6, $7)
+            `,
+            [
+              showId,
+              item.itemType,
+              item.startsAt,
+              item.endsAt,
+              item.laborRateId,
+              item.notes,
+              item.sortOrder,
+            ]
+          );
+        }
       }
     }
 

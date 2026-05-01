@@ -103,14 +103,57 @@ create table if not exists show_schedule_items (
   show_id uuid not null references shows(id) on delete cascade,
   venue_id uuid references venues(id) on delete set null,
 
-  name text not null,
-  minimum_hours numeric(6,2) not null default 0,
+  item_type text not null default 'OTHER',
+  starts_at timestamptz,
+  ends_at timestamptz,
+  notes text,
+  sort_order int not null default 0,
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
 
-  check (minimum_hours >= 0)
+  check (ends_at is null or starts_at is null or ends_at >= starts_at)
 );
+
+alter table show_schedule_items
+  add column if not exists item_type text not null default 'OTHER';
+
+alter table show_schedule_items
+  add column if not exists starts_at timestamptz;
+
+alter table show_schedule_items
+  add column if not exists ends_at timestamptz;
+
+alter table show_schedule_items
+  add column if not exists notes text;
+
+alter table show_schedule_items
+  add column if not exists sort_order int not null default 0;
+
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'show_schedule_items_item_type_check'
+      and conrelid = 'show_schedule_items'::regclass
+  ) then
+    alter table show_schedule_items
+      add constraint show_schedule_items_item_type_check
+      check (item_type in ('LOAD_IN', 'SHOW_DAY', 'LOAD_OUT', 'SHOP_DAY', 'OTHER'));
+  end if;
+
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'show_schedule_items_time_check'
+      and conrelid = 'show_schedule_items'::regclass
+  ) then
+    alter table show_schedule_items
+      add constraint show_schedule_items_time_check
+      check (ends_at is null or starts_at is null or ends_at >= starts_at);
+  end if;
+end $$;
 
 create index if not exists show_schedule_items_show_idx
   on show_schedule_items(show_id);
@@ -120,12 +163,23 @@ create table if not exists labor_rates (
 
   name text not null,
   rate_cents int not null check (rate_cents >= 0),
-  unit text not null default 'hour'
-    check (unit in ('hour', 'day', 'flat')),
+  possible_minimum_hours numeric(6,2)[] not null default '{}'::numeric(6,2)[],
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table show_schedule_items
+  add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;
+
+create index if not exists show_schedule_items_labor_rate_idx
+  on show_schedule_items(labor_rate_id);
+
+alter table show_schedule_items
+  drop column if exists name;
+
+alter table labor_rates
+  drop column if exists unit;
 
 create table if not exists show_labor_entries (
   id uuid primary key default gen_random_uuid(),
@@ -309,3 +363,80 @@ alter table shows
 
 alter table shows
   alter column status set default 'QUOTE'::show_status;
+
+do $$
+begin
+  create type schedule_item_type as enum ('load in', 'load out', 'show', 'prep');
+exception
+  when duplicate_object then null;
+end
+$$;
+
+alter table show_schedule_items
+  drop constraint if exists show_schedule_items_item_type_check;
+
+alter table show_schedule_items
+  alter column item_type drop default;
+
+do $$
+begin
+  if exists (
+    select 1
+    from information_schema.columns
+    where table_name = 'show_schedule_items'
+      and column_name = 'item_type'
+      and udt_name = 'schedule_item_type'
+  ) then
+    update show_schedule_items
+    set item_type = (
+      case
+        when item_type::text in ('LOAD_IN', 'load in') then 'load in'
+        when item_type::text in ('LOAD_OUT', 'load out') then 'load out'
+        when item_type::text in ('SHOW_DAY', 'show day', 'SHOW', 'show') then 'show'
+        when item_type::text in ('SHOP_DAY', 'PREP', 'prep') then 'prep'
+        else 'show'
+      end
+    )::schedule_item_type;
+  else
+    update show_schedule_items
+    set item_type = case
+      when item_type::text in ('LOAD_IN', 'load in') then 'load in'
+      when item_type::text in ('LOAD_OUT', 'load out') then 'load out'
+      when item_type::text in ('SHOW_DAY', 'show day', 'SHOW', 'show') then 'show'
+      when item_type::text in ('SHOP_DAY', 'PREP', 'prep') then 'prep'
+      else 'show'
+    end;
+
+    alter table show_schedule_items
+      alter column item_type type schedule_item_type
+      using item_type::schedule_item_type;
+  end if;
+end
+$$;
+
+alter table show_schedule_items
+  alter column item_type set default 'show'::schedule_item_type;
+
+alter table shows
+  drop constraint if exists shows_check;
+
+alter table shows
+  drop column if exists starts_at;
+
+alter table shows
+  drop column if exists ends_at;
+
+alter table show_schedule_items
+  drop constraint if exists show_schedule_items_minimum_hours_check;
+
+alter table show_schedule_items
+  drop column if exists minimum_hours;
+
+alter table labor_rates
+  add column if not exists possible_minimum_hours numeric(6,2)[] not null default '{}'::numeric(6,2)[];
+
+alter table show_schedule_items
+  add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;
+
+create index if not exists show_schedule_items_labor_rate_idx
+  on show_schedule_items(labor_rate_id);

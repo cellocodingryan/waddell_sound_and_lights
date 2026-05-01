@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Loader2, Save } from "lucide-react";
+import { ArrowLeft, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { useAuth } from "../AuthContext";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
+type ScheduleItemType = "load in" | "load out" | "show" | "prep";
 
 type ParameterOption = {
   id: number;
@@ -27,33 +28,63 @@ type ShowParameter = {
 type ShowForm = {
   title: string;
   status: ShowStatus;
-  starts_at: string;
-  ends_at: string;
   location_text: string;
   parameters: Record<string, string>;
+  schedule_items: ScheduleItemForm[];
+};
+
+type ScheduleItemForm = {
+  id: string | null;
+  item_type: ScheduleItemType;
+  starts_at: string;
+  ends_at: string;
+  labor_rate_id: string;
+  notes: string;
+};
+
+type ScheduleItemResponse = {
+  id: string;
+  item_type: ScheduleItemType;
+  starts_at: string | null;
+  ends_at: string | null;
+  labor_rate_id: string | null;
+  notes: string | null;
+};
+
+type LaborRate = {
+  id: string;
+  name: string;
+  rate_cents: number;
+  possible_minimum_hours: Array<string | number> | null;
 };
 
 type ShowResponse = {
   id: string;
   title?: string | null;
   status?: ShowStatus;
-  starts_at?: string | null;
-  ends_at?: string | null;
   location_text?: string | null;
   created_at?: string;
   updated_at?: string;
   venue_name?: string | null;
   parameters?: ShowParameter[];
+  schedule_items?: ScheduleItemResponse[];
+  labor_rates?: LaborRate[];
 };
 
 const emptyForm: ShowForm = {
   title: "",
   status: "QUOTE",
-  starts_at: "",
-  ends_at: "",
   location_text: "",
   parameters: {},
+  schedule_items: [],
 };
+
+const scheduleItemTypeOptions: Array<{ value: ScheduleItemType; label: string }> = [
+  { value: "load in", label: "Load in" },
+  { value: "load out", label: "Load out" },
+  { value: "show", label: "Show" },
+  { value: "prep", label: "Prep" },
+];
 
 function toDatetimeLocal(value: string | null | undefined) {
   if (!value) return "";
@@ -73,6 +104,14 @@ function fieldClass() {
   return "mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45";
 }
 
+function formatLaborRate(rate: LaborRate) {
+  const amount = new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+  }).format(rate.rate_cents / 100);
+  return `${rate.name} - ${amount}`;
+}
+
 function optionValue(parameterKey: string, optionKey: string) {
   const prefix = `${parameterKey}:`;
   return optionKey.startsWith(prefix) ? optionKey.slice(prefix.length) : optionKey;
@@ -82,12 +121,18 @@ function formFromShow(show: ShowResponse): ShowForm {
   return {
     title: show.title ?? "",
     status: show.status ?? "QUOTE",
-    starts_at: toDatetimeLocal(show.starts_at),
-    ends_at: toDatetimeLocal(show.ends_at),
     location_text: show.location_text ?? "",
     parameters: Object.fromEntries(
       (show.parameters ?? []).map((parameter) => [parameter.key, parameter.value ?? ""])
     ),
+    schedule_items: (show.schedule_items ?? []).map((item) => ({
+      id: item.id,
+      item_type: item.item_type ?? "show",
+      starts_at: toDatetimeLocal(item.starts_at),
+      ends_at: toDatetimeLocal(item.ends_at),
+      labor_rate_id: item.labor_rate_id ?? "",
+      notes: item.notes ?? "",
+    })),
   };
 }
 
@@ -97,6 +142,7 @@ export default function ShowDetailPage() {
   const { user, loading: authLoading } = useAuth();
   const [form, setForm] = useState<ShowForm>(emptyForm);
   const [parameters, setParameters] = useState<ShowParameter[]>([]);
+  const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
   const [venueName, setVenueName] = useState("");
   const [createdAt, setCreatedAt] = useState("");
   const [loading, setLoading] = useState(true);
@@ -141,6 +187,7 @@ export default function ShowDetailPage() {
 
         setForm(formFromShow(show));
         setParameters(show.parameters ?? []);
+        setLaborRates(show.labor_rates ?? []);
         setVenueName(show.venue_name ?? "");
         setCreatedAt(show.created_at ?? "");
       } catch {
@@ -171,6 +218,39 @@ export default function ShowDetailPage() {
     }));
   }
 
+  function addScheduleItem(itemType: ScheduleItemType = "show") {
+    setForm((current) => ({
+      ...current,
+      schedule_items: [
+        ...current.schedule_items,
+        {
+          id: null,
+          item_type: itemType,
+          starts_at: "",
+          ends_at: "",
+          labor_rate_id: "",
+          notes: "",
+        },
+      ],
+    }));
+  }
+
+  function updateScheduleItem(index: number, updates: Partial<ScheduleItemForm>) {
+    setForm((current) => ({
+      ...current,
+      schedule_items: current.schedule_items.map((item, itemIndex) => (
+        itemIndex === index ? { ...item, ...updates } : item
+      )),
+    }));
+  }
+
+  function removeScheduleItem(index: number) {
+    setForm((current) => ({
+      ...current,
+      schedule_items: current.schedule_items.filter((_, itemIndex) => itemIndex !== index),
+    }));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!id) return;
@@ -188,8 +268,11 @@ export default function ShowDetailPage() {
         },
         body: JSON.stringify({
           ...form,
-          starts_at: fromDatetimeLocal(form.starts_at),
-          ends_at: fromDatetimeLocal(form.ends_at),
+          schedule_items: form.schedule_items.map((item) => ({
+            ...item,
+            starts_at: fromDatetimeLocal(item.starts_at),
+            ends_at: fromDatetimeLocal(item.ends_at),
+          })),
         }),
       });
 
@@ -202,6 +285,7 @@ export default function ShowDetailPage() {
       const show: ShowResponse = data.show;
       setForm(formFromShow(show));
       setParameters(show.parameters ?? []);
+      setLaborRates(show.labor_rates ?? []);
       setVenueName(show.venue_name ?? "");
       setSavedMessage("Show saved.");
     } catch {
@@ -388,25 +472,110 @@ export default function ShowDetailPage() {
                 />
               </label>
 
-              <label className="text-sm text-white/75">
-                Starts at
-                <input
-                  type="datetime-local"
-                  value={form.starts_at}
-                  onChange={(event) => updateField("starts_at", event.target.value)}
-                  className={fieldClass()}
-                />
-              </label>
+            </div>
 
-              <label className="text-sm text-white/75">
-                Ends at
-                <input
-                  type="datetime-local"
-                  value={form.ends_at}
-                  onChange={(event) => updateField("ends_at", event.target.value)}
-                  className={fieldClass()}
-                />
-              </label>
+            <div className="mt-6 border-t border-white/10 pt-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold">Scheduled Events</h2>
+                  <p className="mt-1 text-sm text-white/55">Track load in, show, prep, load out, and other work tied to this show.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => addScheduleItem()}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add event
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-4">
+                {form.schedule_items.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
+                    No scheduled events yet.
+                  </div>
+                )}
+
+                {form.schedule_items.map((item, index) => (
+                  <div key={item.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">
+                    <div className="grid gap-4 md:grid-cols-[12rem_minmax(14rem,1fr)_2.5rem] md:items-end">
+                      <label className="text-sm text-white/75">
+                        Type
+                        <select
+                          value={item.item_type}
+                          onChange={(event) => updateScheduleItem(index, { item_type: event.target.value as ScheduleItemType })}
+                          className={`${fieldClass()} h-10`}
+                        >
+                          {scheduleItemTypeOptions.map((option) => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="text-sm text-white/75">
+                        Labor rate
+                        <select
+                          value={item.labor_rate_id}
+                          onChange={(event) => updateScheduleItem(index, { labor_rate_id: event.target.value })}
+                          className={`${fieldClass()} h-10`}
+                        >
+                          <option value="">{laborRates.length === 0 ? "No labor rates available" : "No rate"}</option>
+                          {laborRates.map((rate) => (
+                            <option key={rate.id} value={rate.id}>
+                              {formatLaborRate(rate)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div className="flex items-end">
+                        <button
+                          type="button"
+                          onClick={() => removeScheduleItem(index)}
+                          aria-label={`Remove ${item.item_type} scheduled event`}
+                          title="Remove event"
+                          className="mt-1 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-red-300/25 bg-red-500/10 text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 grid gap-4 md:grid-cols-2">
+                      <label className="text-sm text-white/75">
+                        Starts at
+                        <input
+                          type="datetime-local"
+                          value={item.starts_at}
+                          onChange={(event) => updateScheduleItem(index, { starts_at: event.target.value })}
+                          className={fieldClass()}
+                        />
+                      </label>
+
+                      <label className="text-sm text-white/75">
+                        Ends at
+                        <input
+                          type="datetime-local"
+                          value={item.ends_at}
+                          onChange={(event) => updateScheduleItem(index, { ends_at: event.target.value })}
+                          className={fieldClass()}
+                        />
+                      </label>
+                    </div>
+
+                    <label className="mt-4 block text-sm text-white/75">
+                      Notes
+                      <textarea
+                        value={item.notes}
+                        onChange={(event) => updateScheduleItem(index, { notes: event.target.value })}
+                        rows={2}
+                        className={fieldClass()}
+                      />
+                    </label>
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="mt-6 border-t border-white/10 pt-6">
