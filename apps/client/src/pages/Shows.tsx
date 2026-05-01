@@ -1,0 +1,263 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, UserRound } from "lucide-react";
+import { useAuth } from "../AuthContext";
+
+type ShowView = "quotes" | "upcoming" | "past" | "cancelled";
+
+type ShowRow = {
+  id: string;
+  title: string | null;
+  status: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  location_text: string | null;
+  created_at: string;
+  venue_name: string | null;
+  contact_name: string | null;
+  contact_email: string | null;
+  contact_phone: string | null;
+  location: string | null;
+  notes: string | null;
+  event_date: string | null;
+};
+
+const viewConfig = {
+  quotes: {
+    title: "Quotes",
+    description: "Quote requests waiting for review or follow-up.",
+    icon: ClipboardList,
+    empty: "No quote requests found.",
+  },
+  upcoming: {
+    title: "Upcoming Shows",
+    description: "Shows and requests with event dates today or later.",
+    icon: CalendarDays,
+    empty: "No upcoming shows found.",
+  },
+  past: {
+    title: "Past Shows",
+    description: "Shows with event dates before today.",
+    icon: Clock,
+    empty: "No past shows found.",
+  },
+  cancelled: {
+    title: "Cancelled Shows",
+    description: "Shows that have been cancelled.",
+    icon: ClipboardList,
+    empty: "No cancelled shows found.",
+  },
+} satisfies Record<ShowView, {
+  title: string;
+  description: string;
+  icon: typeof ClipboardList;
+  empty: string;
+}>;
+
+const tabs: Array<{ view: ShowView; label: string; to: string }> = [
+  { view: "quotes", label: "Quotes", to: "/quotes" },
+  { view: "upcoming", label: "Upcoming", to: "/upcoming-shows" },
+  { view: "past", label: "Past", to: "/past-shows" },
+  { view: "cancelled", label: "Cancelled", to: "/cancelled-shows" },
+];
+
+function formatDate(value: string | null) {
+  if (!value) return "Date TBD";
+
+  const parsed = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return "Date TBD";
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(parsed);
+}
+
+export default function ShowsPage({ view }: { view: ShowView }) {
+  const navigate = useNavigate();
+  const { user, loading: authLoading } = useAuth();
+  const [shows, setShows] = useState<ShowRow[]>([]);
+  const [showsLoading, setShowsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const config = viewConfig[view];
+  const Icon = config.icon;
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      navigate("/login", { replace: true });
+    }
+  }, [user, authLoading, navigate]);
+
+  useEffect(() => {
+    if (!user || authLoading) return;
+
+    let cancelled = false;
+
+    async function loadShows() {
+      setShowsLoading(true);
+      setError(null);
+
+      try {
+        const url = new URL("/api/quotes/shows", window.location.origin);
+        url.searchParams.set("view", view);
+
+        const res = await fetch(url.toString(), {
+          credentials: "include",
+        });
+
+        if (!res.ok) {
+          setError("Failed to load shows.");
+          return;
+        }
+
+        const data = await res.json();
+        if (!cancelled) setShows(data.shows ?? []);
+      } catch {
+        if (!cancelled) setError("Unable to reach the server.");
+      } finally {
+        if (!cancelled) setShowsLoading(false);
+      }
+    }
+
+    loadShows();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading, view]);
+
+  const counts = useMemo(() => {
+    return shows.reduce(
+      (acc, show) => {
+        if (show.status === "QUOTE") acc.quotes += 1;
+        if (show.status === "CONFIRMED") acc.confirmed += 1;
+        return acc;
+      },
+      { quotes: 0, confirmed: 0 }
+    );
+  }, [shows]);
+
+  return (
+    <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
+      <main className="mx-auto max-w-7xl">
+        <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/10">
+              <Icon className="h-5 w-5" />
+            </div>
+            <h1 className="text-3xl font-semibold md:text-4xl">{config.title}</h1>
+            <p className="mt-2 max-w-2xl text-sm text-white/70">{config.description}</p>
+          </div>
+
+          <nav className="flex flex-wrap gap-2">
+            {tabs.map((tab) => (
+              <Link
+                key={tab.view}
+                to={tab.to}
+                className={`rounded-xl border px-3 py-2 text-sm transition ${
+                  tab.view === view
+                    ? "border-white/50 bg-white/20 text-white"
+                    : "border-white/15 bg-white/5 text-white/70 hover:border-white/35 hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </Link>
+            ))}
+          </nav>
+        </div>
+
+        <section className="mb-4 grid gap-3 md:grid-cols-3">
+          <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
+            <div className="text-2xl font-semibold">{shows.length}</div>
+            <div className="mt-1 text-xs uppercase tracking-wide text-white/50">Total</div>
+          </div>
+          <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
+            <div className="text-2xl font-semibold">{counts.quotes}</div>
+            <div className="mt-1 text-xs uppercase tracking-wide text-white/50">Open quotes</div>
+          </div>
+          <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
+            <div className="text-2xl font-semibold">{counts.confirmed}</div>
+            <div className="mt-1 text-xs uppercase tracking-wide text-white/50">Confirmed</div>
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-white/15 bg-white/10">
+          {showsLoading && (
+            <div className="flex items-center justify-center py-16">
+              <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/40 px-4 py-2 text-sm text-white/80">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Loading {config.title.toLowerCase()}...</span>
+              </div>
+            </div>
+          )}
+
+          {!showsLoading && error && (
+            <div className="m-4 rounded-xl border border-red-500/60 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+              {error}
+            </div>
+          )}
+
+          {!showsLoading && !error && shows.length === 0 && (
+            <p className="py-16 text-center text-sm text-white/70">{config.empty}</p>
+          )}
+
+          {!showsLoading && !error && shows.length > 0 && (
+            <div className="divide-y divide-white/10">
+              {shows.map((show) => {
+                const location = show.venue_name || show.location || show.location_text || "Location TBD";
+                const title = show.title || show.contact_name || "Untitled show";
+
+                return (
+                  <article key={show.id} className="grid gap-4 p-4 md:grid-cols-[12rem_minmax(0,1fr)_6rem] md:p-5">
+                    <div>
+                      <div className="text-sm font-medium text-white">{formatDate(show.event_date)}</div>
+                      <div className="mt-2 inline-flex rounded-full border border-white/15 bg-black/30 px-2 py-1 text-xs capitalize text-white/70">
+                        {show.status}
+                      </div>
+                      <div className="mt-2 text-xs text-white/45">
+                        Created {new Date(show.created_at).toLocaleDateString()}
+                      </div>
+                    </div>
+
+                    <div className="min-w-0">
+                      <h2 className="truncate text-lg font-semibold">{title}</h2>
+                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm text-white/65">
+                        <span className="inline-flex items-center gap-1.5">
+                          <MapPin className="h-4 w-4" />
+                          {location}
+                        </span>
+                        {show.contact_email && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <UserRound className="h-4 w-4" />
+                            {show.contact_email}
+                          </span>
+                        )}
+                        {show.contact_phone && (
+                          <span>{show.contact_phone}</span>
+                        )}
+                      </div>
+                      {show.notes && (
+                        <p className="mt-3 line-clamp-2 text-sm text-white/60">{show.notes}</p>
+                      )}
+                    </div>
+
+                    <div className="md:text-right">
+                      <Link
+                        to={`/shows/${show.id}`}
+                        className="inline-flex rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/40 hover:text-white"
+                      >
+                        Edit
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}

@@ -277,3 +277,35 @@ values
 /* docker exec -i waddell-sound-and-lights-db-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
 
 /* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
+
+do $$
+begin
+  create type show_status as enum ('QUOTE', 'CONFIRMED', 'CANCELLED');
+exception
+  when duplicate_object then null;
+end
+$$;
+
+alter table shows
+  alter column status drop default;
+
+alter table shows
+  drop constraint if exists shows_status_check;
+
+alter table shows
+  alter column status type show_status
+  using (
+    case upper(status::text)
+      when 'NEW' then 'QUOTE'
+      when 'QUOTED' then 'QUOTE'
+      when 'QUOTE' then 'QUOTE'
+      when 'CONFIRMED' then 'CONFIRMED'
+      when 'COMPLETED' then 'CONFIRMED'
+      when 'CANCELLED' then 'CANCELLED'
+      when 'CANCELED' then 'CANCELLED'
+      else 'QUOTE'
+    end
+  )::show_status;
+
+alter table shows
+  alter column status set default 'QUOTE'::show_status;

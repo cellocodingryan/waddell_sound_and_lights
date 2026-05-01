@@ -55,13 +55,43 @@ export default function Nav() {
         <div className="hidden md:flex md:max-w-[70%] md:flex-wrap md:items-center md:justify-end md:gap-x-6 md:gap-y-2 text-sm">
           {items.map(i => renderLink(i))}
           {user && (
-            <Link
-              to="/messages"
-              className="whitespace-nowrap text-gray-200 hover:text-white"
-              onClick={() => setOpen(false)}
-            >
-              Messages
-            </Link>
+            <>
+              <Link
+                to="/quotes"
+                className="whitespace-nowrap text-gray-200 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Quotes
+              </Link>
+              <Link
+                to="/upcoming-shows"
+                className="whitespace-nowrap text-gray-200 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Upcoming
+              </Link>
+              <Link
+                to="/past-shows"
+                className="whitespace-nowrap text-gray-200 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Past Shows
+              </Link>
+              <Link
+                to="/cancelled-shows"
+                className="whitespace-nowrap text-gray-200 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Cancelled
+              </Link>
+              <Link
+                to="/messages"
+                className="whitespace-nowrap text-gray-200 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Messages
+              </Link>
+            </>
           )}
           <Link
             to={{ pathname: '/request-quote', hash: '' }}
@@ -103,13 +133,43 @@ export default function Nav() {
           <div className="grid gap-2 rounded-2xl border border-white/10 bg-black/30 p-4 backdrop-blur">
             {items.map(i => renderLink(i, 'rounded-xl px-3 py-2'))}
             {user && (
-              <Link
-                to="/messages"
-                className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
-                onClick={() => setOpen(false)}
-              >
-                Messages
-              </Link>
+              <>
+                <Link
+                  to="/quotes"
+                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
+                  onClick={() => setOpen(false)}
+                >
+                  Quotes
+                </Link>
+                <Link
+                  to="/upcoming-shows"
+                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
+                  onClick={() => setOpen(false)}
+                >
+                  Upcoming
+                </Link>
+                <Link
+                  to="/past-shows"
+                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
+                  onClick={() => setOpen(false)}
+                >
+                  Past Shows
+                </Link>
+                <Link
+                  to="/cancelled-shows"
+                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
+                  onClick={() => setOpen(false)}
+                >
+                  Cancelled
+                </Link>
+                <Link
+                  to="/messages"
+                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
+                  onClick={() => setOpen(false)}
+                >
+                  Messages
+                </Link>
+              </>
             )}
             <Link
               to={{ pathname: '/request-quote', hash: '#contact' }}

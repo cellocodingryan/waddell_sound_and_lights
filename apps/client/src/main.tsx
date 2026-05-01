@@ -18,6 +18,8 @@ const RegisterPage = lazy(() => import('./pages/register.tsx'));
 const NotFound = lazy(() => import('./pages/404.tsx'));
 const LogoutPage = lazy(() => import('./pages/Logout.tsx'));
 const Messages = lazy(() => import('./pages/Messages.tsx'));
+const Shows = lazy(() => import('./pages/Shows.tsx'));
+const ShowDetail = lazy(() => import('./pages/ShowDetail.tsx'));
 
 function withSuspense(element: ReactNode) {
   return <Suspense fallback={null}>{element}</Suspense>;
@@ -42,6 +44,11 @@ const router = createBrowserRouter([
       { path: 'register', element: withSuspense(<RegisterPage />) },
       { path: 'logout', element: withSuspense(<LogoutPage />) },
       { path: 'messages', element: withSuspense(<Messages />) },
+      { path: 'quotes', element: withSuspense(<Shows view="quotes" />) },
+      { path: 'upcoming-shows', element: withSuspense(<Shows view="upcoming" />) },
+      { path: 'past-shows', element: withSuspense(<Shows view="past" />) },
+      { path: 'cancelled-shows', element: withSuspense(<Shows view="cancelled" />) },
+      { path: 'shows/:id', element: withSuspense(<ShowDetail />) },
       { path: 'Packages', element: <Navigate to="/packages" replace /> },
       { path: 'About', element: <Navigate to="/about" replace /> },
       { path: 'RequestQuote', element: <Navigate to="/request-quote" replace /> },
@@ -51,6 +58,10 @@ const router = createBrowserRouter([
       { path: 'Register', element: <Navigate to="/register" replace /> },
       { path: 'Logout', element: <Navigate to="/logout" replace /> },
       { path: 'Messages', element: <Navigate to="/messages" replace /> },
+      { path: 'Quotes', element: <Navigate to="/quotes" replace /> },
+      { path: 'UpcomingShows', element: <Navigate to="/upcoming-shows" replace /> },
+      { path: 'PastShows', element: <Navigate to="/past-shows" replace /> },
+      { path: 'CancelledShows', element: <Navigate to="/cancelled-shows" replace /> },
       { path: 'quote', element: <Navigate to="/request-quote" replace /> },
       { path: '*', element: withSuspense(<NotFound />) },
 
