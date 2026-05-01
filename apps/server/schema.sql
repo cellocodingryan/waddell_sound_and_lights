@@ -32,10 +32,174 @@ alter table messages
 alter table messages
   add column if not exists filter_reasons text[] not null default '{}';
 
+create table if not exists venues (
+  id uuid primary key default gen_random_uuid(),
+
+  name text not null,
+  address_line1 text,
+  address_line2 text,
+  city text,
+  state text,
+  postal_code text,
+
+  contact_name text,
+  contact_email text,
+  contact_phone text,
+
+  load_in_notes text,
+  parking_notes text,
+  power_notes text,
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists shows (
   id uuid primary key default gen_random_uuid(),
-  created_at timestamptz not null default now()
-); -- FIX: missing semicolon
+
+  client_user_id uuid references users(id) on delete set null,
+  venue_id uuid references venues(id) on delete set null,
+
+  title text,
+  status text not null default 'new'
+    check (status in ('new', 'quoted', 'confirmed', 'completed', 'cancelled')),
+
+  starts_at timestamptz,
+  ends_at timestamptz,
+  location_text text,
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  check (ends_at is null or starts_at is null or ends_at >= starts_at)
+);
+
+alter table shows
+  add column if not exists client_user_id uuid references users(id) on delete set null;
+
+alter table shows
+  add column if not exists venue_id uuid references venues(id) on delete set null;
+
+alter table shows
+  add column if not exists title text;
+
+alter table shows
+  add column if not exists status text not null default 'new';
+
+alter table shows
+  add column if not exists starts_at timestamptz;
+
+alter table shows
+  add column if not exists ends_at timestamptz;
+
+alter table shows
+  add column if not exists location_text text;
+
+alter table shows
+  add column if not exists updated_at timestamptz not null default now();
+
+create table if not exists show_schedule_items (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+  venue_id uuid references venues(id) on delete set null,
+
+  name text not null,
+  minimum_hours numeric(6,2) not null default 0,
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  check (minimum_hours >= 0)
+);
+
+create index if not exists show_schedule_items_show_idx
+  on show_schedule_items(show_id);
+
+create table if not exists labor_rates (
+  id uuid primary key default gen_random_uuid(),
+
+  name text not null,
+  rate_cents int not null check (rate_cents >= 0),
+  unit text not null default 'hour'
+    check (unit in ('hour', 'day', 'flat')),
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists show_labor_entries (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+  schedule_item_id uuid references show_schedule_items(id) on delete set null,
+  person_user_id uuid references users(id) on delete set null,
+  rate_id uuid references labor_rates(id) on delete set null,
+
+  clock_in_at timestamptz,
+  clock_out_at timestamptz,
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  check (clock_out_at is null or clock_in_at is null or clock_out_at >= clock_in_at)
+);
+
+create index if not exists show_labor_entries_show_idx
+  on show_labor_entries(show_id);
+
+create index if not exists show_labor_entries_schedule_item_idx
+  on show_labor_entries(schedule_item_id);
+
+create index if not exists show_labor_entries_rate_idx
+  on show_labor_entries(rate_id);
+
+create table if not exists custom_quotes (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+
+  total_cents int not null check (total_cents >= 0),
+  description text,
+  is_accepted boolean not null default false,
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists custom_quotes_show_idx
+  on custom_quotes(show_id);
+
+create table if not exists media_uploads (
+  id uuid primary key default gen_random_uuid(),
+
+  venue_id uuid references venues(id) on delete set null,
+  show_id uuid references shows(id) on delete set null,
+  uploaded_by_user_id uuid references users(id) on delete set null,
+  filename text not null
+);
+
+create index if not exists media_uploads_venue_idx
+  on media_uploads(venue_id);
+
+create index if not exists media_uploads_show_idx
+  on media_uploads(show_id);
+
+create table if not exists notes (
+  id uuid primary key default gen_random_uuid(),
+
+  venue_id uuid references venues(id) on delete set null,
+  show_id uuid references shows(id) on delete set null,
+  created_by_user_id uuid references users(id) on delete set null,
+
+  body text not null,
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists notes_venue_idx
+  on notes(venue_id);
+
+create index if not exists notes_show_idx
+  on notes(show_id);
 
 create table if not exists show_parameter_definitions (
   id bigserial primary key,

@@ -58,20 +58,20 @@ export async function inboundEmail(req, res) {
       });
     }
 
-    sendAdminNotification({
-      subject: `New inbound email from ${from_name || from_email}`,
-      heading: "New inbound email received",
-      lines: [
-        `From: ${from_name || "Unknown"} <${from_email}>`,
-        `To: ${to_email}`,
-        `Subject: ${subject || "(No subject)"}`,
-        `Filtered: ${spamAssessment.blocked ? "Yes" : "No"}`,
-      ],
-      messageId: msg.id,
-      showFiltered: spamAssessment.blocked,
-    }).catch((error) => {
-      logRequestError(req, error, "Sending inbound email notification failed");
-    });
+    // sendAdminNotification({
+    //   subject: `New inbound email from ${from_name || from_email}`,
+    //   heading: "New inbound email received",
+    //   lines: [
+    //     `From: ${from_name || "Unknown"} <${from_email}>`,
+    //     `To: ${to_email}`,
+    //     `Subject: ${subject || "(No subject)"}`,
+    //     `Filtered: ${spamAssessment.blocked ? "Yes" : "No"}`,
+    //   ],
+    //   messageId: msg.id,
+    //   showFiltered: spamAssessment.blocked,
+    // }).catch((error) => {
+    //   logRequestError(req, error, "Sending inbound email notification failed");
+    // });
 
     return res.status(201).json({
       ok: true,
