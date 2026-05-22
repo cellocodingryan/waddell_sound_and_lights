@@ -573,6 +573,7 @@ export default function ShowDetailPage() {
                         className={fieldClass()}
                       />
                     </label>
+
                   </div>
                 ))}
               </div>

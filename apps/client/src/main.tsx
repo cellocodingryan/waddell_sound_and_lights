@@ -20,6 +20,7 @@ const LogoutPage = lazy(() => import('./pages/Logout.tsx'));
 const Messages = lazy(() => import('./pages/Messages.tsx'));
 const Shows = lazy(() => import('./pages/Shows.tsx'));
 const ShowDetail = lazy(() => import('./pages/ShowDetail.tsx'));
+const Settings = lazy(() => import('./pages/Settings.tsx'));
 
 function withSuspense(element: ReactNode) {
   return <Suspense fallback={null}>{element}</Suspense>;
@@ -49,6 +50,7 @@ const router = createBrowserRouter([
       { path: 'past-shows', element: withSuspense(<Shows view="past" />) },
       { path: 'cancelled-shows', element: withSuspense(<Shows view="cancelled" />) },
       { path: 'shows/:id', element: withSuspense(<ShowDetail />) },
+      { path: 'settings', element: withSuspense(<Settings />) },
       { path: 'Packages', element: <Navigate to="/packages" replace /> },
       { path: 'About', element: <Navigate to="/about" replace /> },
       { path: 'RequestQuote', element: <Navigate to="/request-quote" replace /> },
@@ -62,6 +64,7 @@ const router = createBrowserRouter([
       { path: 'UpcomingShows', element: <Navigate to="/upcoming-shows" replace /> },
       { path: 'PastShows', element: <Navigate to="/past-shows" replace /> },
       { path: 'CancelledShows', element: <Navigate to="/cancelled-shows" replace /> },
+      { path: 'Settings', element: <Navigate to="/settings" replace /> },
       { path: 'quote', element: <Navigate to="/request-quote" replace /> },
       { path: '*', element: withSuspense(<NotFound />) },
 

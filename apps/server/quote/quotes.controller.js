@@ -4,6 +4,7 @@ import { logRequestError } from "../utils/logging.js";
 import { createMessageFromEmail } from "../contact/createMessage.js";
 import { assessGarbageSpam } from "../contact/spamFilter.js";
 import { sendAdminNotification } from "../email/adminNotifications.js";
+import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCalendar.sync.js";
 
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
@@ -273,6 +274,8 @@ export async function listShows(req, res) {
             max(spv.value) filter (where spd.key = 'email') as contact_email,
             max(spv.value) filter (where spd.key = 'phone') as contact_phone,
             max(spv.value) filter (where spd.key = 'location') as location,
+            max(spv.value) filter (where spd.key = 'service') as requested_service,
+            max(spv.value) filter (where spd.key = 'pkg') as requested_package,
             max(spv.value) filter (where spd.key = 'notes') as notes,
             max(
               case
@@ -304,6 +307,8 @@ export async function listShows(req, res) {
           params.contact_email,
           params.contact_phone,
           params.location,
+          params.requested_service,
+          params.requested_package,
           params.notes,
           coalesce(params.event_date, schedule.show_date) as event_date
         from shows s
@@ -333,6 +338,8 @@ async function selectShowById(showId) {
             max(spv.value) filter (where spd.key = 'email') as contact_email,
             max(spv.value) filter (where spd.key = 'phone') as contact_phone,
             max(spv.value) filter (where spd.key = 'location') as location,
+            max(spv.value) filter (where spd.key = 'service') as requested_service,
+            max(spv.value) filter (where spd.key = 'pkg') as requested_package,
             max(spv.value) filter (where spd.key = 'notes') as notes,
             max(
               case
@@ -364,6 +371,8 @@ async function selectShowById(showId) {
           params.contact_email,
           params.contact_phone,
           params.location,
+          params.requested_service,
+          params.requested_package,
           params.notes,
           coalesce(params.event_date, schedule.show_date) as event_date
         from shows s
@@ -418,6 +427,10 @@ async function selectShowById(showId) {
           ends_at,
           labor_rate_id,
           notes,
+          google_calendar_id,
+          google_event_id,
+          google_event_html_link,
+          google_synced_at,
           sort_order,
           created_at,
           updated_at
@@ -484,6 +497,9 @@ export async function updateShow(req, res) {
       : {};
 
   const client = await pool.connect();
+  let deletedScheduleItems = [];
+  let shouldSyncCalendar = false;
+
   try {
     await client.query("begin");
 
@@ -533,11 +549,27 @@ export async function updateShow(req, res) {
     const scheduleItems = normalizedScheduleItems.items;
 
     if (scheduleItems) {
+      shouldSyncCalendar = true;
       const existingScheduleItemIds = scheduleItems
         .map((item) => item.id)
         .filter(Boolean);
 
       if (existingScheduleItemIds.length > 0) {
+        const deletedScheduleItemsResult = await client.query(
+          `
+            select
+              id,
+              google_calendar_id,
+              google_event_id
+            from show_schedule_items
+            where show_id = $1
+              and id <> all($2::uuid[])
+              and google_event_id is not null
+          `,
+          [showId, existingScheduleItemIds]
+        );
+        deletedScheduleItems = deletedScheduleItemsResult.rows;
+
         await client.query(
           `
             delete from show_schedule_items
@@ -547,6 +579,20 @@ export async function updateShow(req, res) {
           [showId, existingScheduleItemIds]
         );
       } else {
+        const deletedScheduleItemsResult = await client.query(
+          `
+            select
+              id,
+              google_calendar_id,
+              google_event_id
+            from show_schedule_items
+            where show_id = $1
+              and google_event_id is not null
+          `,
+          [showId]
+        );
+        deletedScheduleItems = deletedScheduleItemsResult.rows;
+
         await client.query(
           `delete from show_schedule_items where show_id = $1`,
           [showId]
@@ -604,8 +650,28 @@ export async function updateShow(req, res) {
 
     await client.query("commit");
 
-    const show = await selectShowById(showId);
-    return res.json({ show });
+    let show = await selectShowById(showId);
+    let calendarSync = null;
+
+    if (shouldSyncCalendar) {
+      try {
+        calendarSync = await syncScheduleItemsToGoogleCalendar(req.session.user.id, show, {
+          deletedScheduleItems,
+        });
+
+        if (!calendarSync.skipped) {
+          show = await selectShowById(showId);
+        }
+      } catch (err) {
+        logRequestError(req, err, "Syncing updated show to Google Calendar failed");
+        return res.status(502).json({
+          error: "google_calendar_sync_failed",
+          show,
+        });
+      }
+    }
+
+    return res.json({ show, calendar_sync: calendarSync });
   } catch (err) {
     try {
       await client.query("rollback");

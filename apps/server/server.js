@@ -12,6 +12,7 @@ import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
 import { messagesRouter } from "./contact/messages.routes.js";
 import { quotesRouter } from "./quote/quotes.routes.js";
+import { googleCalendarRouter } from "./google-calendar/googleCalendar.routes.js";
 import {
   logProcessError,
   logRequestError,
@@ -86,6 +87,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/contact", quickRouter);
 app.use("/api/email/",messagesRouter);
 app.use("/api/quotes/",quotesRouter);
+app.use("/api/google-calendar", googleCalendarRouter);
 
 app.use(express.static(dist, { index: false }));
 

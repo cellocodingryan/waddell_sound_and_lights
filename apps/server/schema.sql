@@ -175,6 +175,35 @@ alter table show_schedule_items
 create index if not exists show_schedule_items_labor_rate_idx
   on show_schedule_items(labor_rate_id);
 
+create table if not exists user_google_calendar_tokens (
+  user_id uuid primary key references users(id) on delete cascade,
+  access_token text not null,
+  refresh_token text,
+  calendar_id text,
+  calendar_summary text,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table user_google_calendar_tokens
+  add column if not exists calendar_id text;
+
+alter table user_google_calendar_tokens
+  add column if not exists calendar_summary text;
+
+alter table show_schedule_items
+  add column if not exists google_calendar_id text;
+
+alter table show_schedule_items
+  add column if not exists google_event_id text;
+
+alter table show_schedule_items
+  add column if not exists google_event_html_link text;
+
+alter table show_schedule_items
+  add column if not exists google_synced_at timestamptz;
+
 alter table show_schedule_items
   drop column if exists name;
 
@@ -327,11 +356,6 @@ values
   ((select id from show_parameter_definitions where key = 'pkg'),     'pkg:showcase',     'Showcase',      null, null, false, 30),
   ((select id from show_parameter_definitions where key = 'pkg'),     'pkg:custom',       'Custom',        null, null, false, 40);
 
-/* session table auto-created by connect-pg-simple if missing */
-/* docker exec -i waddell-sound-and-lights-db-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
-
-/* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
-
 do $$
 begin
   create type show_status as enum ('QUOTE', 'CONFIRMED', 'CANCELLED');
@@ -440,3 +464,9 @@ alter table show_schedule_items
 
 create index if not exists show_schedule_items_labor_rate_idx
   on show_schedule_items(labor_rate_id);
+
+
+/* session table auto-created by connect-pg-simple if missing */
+/* docker exec -i waddell-sound-and-lights-db-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
+
+/* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */

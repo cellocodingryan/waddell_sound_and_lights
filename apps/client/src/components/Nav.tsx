@@ -57,32 +57,11 @@ export default function Nav() {
           {user && (
             <>
               <Link
-                to="/quotes"
-                className="whitespace-nowrap text-gray-200 hover:text-white"
-                onClick={() => setOpen(false)}
-              >
-                Quotes
-              </Link>
-              <Link
                 to="/upcoming-shows"
                 className="whitespace-nowrap text-gray-200 hover:text-white"
                 onClick={() => setOpen(false)}
               >
-                Upcoming
-              </Link>
-              <Link
-                to="/past-shows"
-                className="whitespace-nowrap text-gray-200 hover:text-white"
-                onClick={() => setOpen(false)}
-              >
-                Past Shows
-              </Link>
-              <Link
-                to="/cancelled-shows"
-                className="whitespace-nowrap text-gray-200 hover:text-white"
-                onClick={() => setOpen(false)}
-              >
-                Cancelled
+                Shows
               </Link>
               <Link
                 to="/messages"
@@ -90,6 +69,13 @@ export default function Nav() {
                 onClick={() => setOpen(false)}
               >
                 Messages
+              </Link>
+              <Link
+                to="/settings"
+                className="whitespace-nowrap text-gray-200 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Settings
               </Link>
             </>
           )}
@@ -135,32 +121,11 @@ export default function Nav() {
             {user && (
               <>
                 <Link
-                  to="/quotes"
-                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
-                  onClick={() => setOpen(false)}
-                >
-                  Quotes
-                </Link>
-                <Link
                   to="/upcoming-shows"
                   className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
                   onClick={() => setOpen(false)}
                 >
-                  Upcoming
-                </Link>
-                <Link
-                  to="/past-shows"
-                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
-                  onClick={() => setOpen(false)}
-                >
-                  Past Shows
-                </Link>
-                <Link
-                  to="/cancelled-shows"
-                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
-                  onClick={() => setOpen(false)}
-                >
-                  Cancelled
+                  Shows
                 </Link>
                 <Link
                   to="/messages"
@@ -168,6 +133,13 @@ export default function Nav() {
                   onClick={() => setOpen(false)}
                 >
                   Messages
+                </Link>
+                <Link
+                  to="/settings"
+                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
+                  onClick={() => setOpen(false)}
+                >
+                  Settings
                 </Link>
               </>
             )}
