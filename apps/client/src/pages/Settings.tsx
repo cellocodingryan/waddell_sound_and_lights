@@ -3,10 +3,12 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
+  Boxes,
   CalendarCheck,
   CheckCircle2,
   DollarSign,
   Loader2,
+  Package,
   Plus,
   Save,
   ShieldCheck,
@@ -23,7 +25,7 @@ type CalendarStatus = {
   calendar_summary?: string;
 };
 
-type SettingsTab = "integrations" | "labor-rates";
+type SettingsTab = "integrations" | "labor-rates" | "inventory" | "packages";
 
 type LaborRate = {
   id: string;
@@ -49,6 +51,48 @@ type LaborRateForm = {
   triple_time_after_hours: string;
 };
 
+type InventoryItem = {
+  id: string;
+  name: string;
+  total_quantity: number;
+  cost_cents: number;
+  default_rental_price_cents: number;
+};
+
+type InventoryItemForm = {
+  id: string | null;
+  name: string;
+  total_quantity: string;
+  cost: string;
+  default_rental_price: string;
+};
+
+type PackageItem = {
+  inventory_item_id: string;
+  quantity: number;
+  name: string;
+  default_rental_price_cents: number;
+};
+
+type PackageRecord = {
+  id: string;
+  package_name: string;
+  default_rental_price_cents: number;
+  items: PackageItem[];
+};
+
+type PackageItemForm = {
+  inventory_item_id: string;
+  quantity: string;
+};
+
+type PackageForm = {
+  id: string | null;
+  package_name: string;
+  default_rental_price: string;
+  items: PackageItemForm[];
+};
+
 const emptyLaborRateForm: LaborRateForm = {
   id: null,
   name: "",
@@ -59,6 +103,21 @@ const emptyLaborRateForm: LaborRateForm = {
   double_time_after_hours: "",
   two_point_five_time_after_hours: "",
   triple_time_after_hours: "",
+};
+
+const emptyInventoryItemForm: InventoryItemForm = {
+  id: null,
+  name: "",
+  total_quantity: "0",
+  cost: "",
+  default_rental_price: "",
+};
+
+const emptyPackageForm: PackageForm = {
+  id: null,
+  package_name: "",
+  default_rental_price: "",
+  items: [],
 };
 
 function joinValues(values: Array<string | number> | null | undefined) {
@@ -76,6 +135,28 @@ function laborRateToForm(rate: LaborRate): LaborRateForm {
     double_time_after_hours: rate.double_time_after_hours == null ? "" : String(rate.double_time_after_hours),
     two_point_five_time_after_hours: rate.two_point_five_time_after_hours == null ? "" : String(rate.two_point_five_time_after_hours),
     triple_time_after_hours: rate.triple_time_after_hours == null ? "" : String(rate.triple_time_after_hours),
+  };
+}
+
+function inventoryItemToForm(item: InventoryItem): InventoryItemForm {
+  return {
+    id: item.id,
+    name: item.name,
+    total_quantity: String(item.total_quantity),
+    cost: String((item.cost_cents / 100).toFixed(2)),
+    default_rental_price: String((item.default_rental_price_cents / 100).toFixed(2)),
+  };
+}
+
+function packageToForm(packageRecord: PackageRecord): PackageForm {
+  return {
+    id: packageRecord.id,
+    package_name: packageRecord.package_name,
+    default_rental_price: String((packageRecord.default_rental_price_cents / 100).toFixed(2)),
+    items: packageRecord.items.map((item) => ({
+      inventory_item_id: item.inventory_item_id,
+      quantity: String(item.quantity),
+    })),
   };
 }
 
@@ -110,8 +191,44 @@ function laborRatePayload(form: LaborRateForm) {
   };
 }
 
+function toCents(value: string) {
+  return Math.round(Number(value) * 100);
+}
+
+function inventoryItemPayload(form: InventoryItemForm) {
+  return {
+    name: form.name.trim(),
+    total_quantity: Number(form.total_quantity),
+    cost_cents: toCents(form.cost),
+    default_rental_price_cents: toCents(form.default_rental_price),
+  };
+}
+
+function packagePayload(form: PackageForm) {
+  const rentalPrice = form.default_rental_price.trim();
+
+  return {
+    package_name: form.package_name.trim(),
+    default_rental_price_cents: rentalPrice ? toCents(rentalPrice) : null,
+    items: form.items
+      .filter((item) => item.inventory_item_id)
+      .map((item) => ({
+        inventory_item_id: item.inventory_item_id,
+        quantity: Number(item.quantity),
+      })),
+  };
+}
+
 function laborRateFormKey(rate: LaborRateForm, index: number) {
   return rate.id ?? `new-${index}`;
+}
+
+function inventoryItemFormKey(item: InventoryItemForm, index: number) {
+  return item.id ?? `new-${index}`;
+}
+
+function packageFormKey(packageForm: PackageForm, index: number) {
+  return packageForm.id ?? `new-${index}`;
 }
 
 function formatBaseRate(value: string) {
@@ -122,6 +239,30 @@ function formatBaseRate(value: string) {
     style: "currency",
     currency: "USD",
   }).format(amount);
+}
+
+function formatCurrency(value: string) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return "$0.00";
+
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+  }).format(amount);
+}
+
+function calculatePackagePartsTotal(packageForm: PackageForm, inventoryItems: InventoryItemForm[]) {
+  const priceById = new Map(
+    inventoryItems
+      .filter((item): item is InventoryItemForm & { id: string } => Boolean(item.id))
+      .map((item) => [item.id, Number(item.default_rental_price) || 0])
+  );
+
+  return packageForm.items.reduce((total, item) => {
+    const quantity = Number(item.quantity);
+    if (!item.inventory_item_id || !Number.isFinite(quantity)) return total;
+    return total + (priceById.get(item.inventory_item_id) ?? 0) * quantity;
+  }, 0);
 }
 
 export default function SettingsPage() {
@@ -139,6 +280,16 @@ export default function SettingsPage() {
   const [laborRatesSavingId, setLaborRatesSavingId] = useState<string | null>(null);
   const [laborRatesMessage, setLaborRatesMessage] = useState<string | null>(null);
   const [expandedLaborRateId, setExpandedLaborRateId] = useState<string | null>(null);
+  const [inventoryItems, setInventoryItems] = useState<InventoryItemForm[]>([]);
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventorySavingId, setInventorySavingId] = useState<string | null>(null);
+  const [inventoryMessage, setInventoryMessage] = useState<string | null>(null);
+  const [expandedInventoryItemId, setExpandedInventoryItemId] = useState<string | null>(null);
+  const [packages, setPackages] = useState<PackageForm[]>([]);
+  const [packagesLoading, setPackagesLoading] = useState(false);
+  const [packagesSavingId, setPackagesSavingId] = useState<string | null>(null);
+  const [packagesMessage, setPackagesMessage] = useState<string | null>(null);
+  const [expandedPackageId, setExpandedPackageId] = useState<string | null>(null);
   const calendarConfigured = Boolean(calendarStatus?.configured);
   const calendarConnected = Boolean(calendarStatus?.connected);
 
@@ -184,6 +335,68 @@ export default function SettingsPage() {
     }
 
     loadCalendarStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  useEffect(() => {
+    if (!user || authLoading) return;
+
+    let cancelled = false;
+
+    async function loadPackages() {
+      setPackagesLoading(true);
+
+      try {
+        const res = await fetch("/api/quotes/packages", {
+          credentials: "include",
+        });
+        const data = await res.json();
+
+        if (!cancelled) {
+          setPackages((data.packages ?? []).map(packageToForm));
+        }
+      } catch {
+        if (!cancelled) setPackagesMessage("Unable to load packages.");
+      } finally {
+        if (!cancelled) setPackagesLoading(false);
+      }
+    }
+
+    loadPackages();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  useEffect(() => {
+    if (!user || authLoading) return;
+
+    let cancelled = false;
+
+    async function loadInventoryItems() {
+      setInventoryLoading(true);
+
+      try {
+        const res = await fetch("/api/quotes/inventory-items", {
+          credentials: "include",
+        });
+        const data = await res.json();
+
+        if (!cancelled) {
+          setInventoryItems((data.inventory_items ?? []).map(inventoryItemToForm));
+        }
+      } catch {
+        if (!cancelled) setInventoryMessage("Unable to load inventory.");
+      } finally {
+        if (!cancelled) setInventoryLoading(false);
+      }
+    }
+
+    loadInventoryItems();
 
     return () => {
       cancelled = true;
@@ -374,6 +587,206 @@ export default function SettingsPage() {
     }
   }
 
+  function updateInventoryItemForm(index: number, patch: Partial<InventoryItemForm>) {
+    setInventoryItems((current) => current.map((item, itemIndex) => (
+      itemIndex === index ? { ...item, ...patch } : item
+    )));
+  }
+
+  function addInventoryItem() {
+    setActiveTab("inventory");
+    setExpandedInventoryItemId("new-0");
+    setInventoryItems((current) => [{ ...emptyInventoryItemForm }, ...current]);
+  }
+
+  async function saveInventoryItem(index: number) {
+    const form = inventoryItems[index];
+    if (!form) return;
+
+    setInventorySavingId(form.id ?? `new-${index}`);
+    setInventoryMessage(null);
+
+    try {
+      const res = await fetch(form.id ? `/api/quotes/inventory-items/${form.id}` : "/api/quotes/inventory-items", {
+        method: form.id ? "PATCH" : "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(inventoryItemPayload(form)),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setInventoryMessage(data.error ? `Could not save inventory item: ${data.error}` : "Could not save inventory item.");
+        return;
+      }
+
+      setInventoryItems((current) => current.map((item, itemIndex) => (
+        itemIndex === index ? inventoryItemToForm(data.inventory_item) : item
+      )));
+      setExpandedInventoryItemId(data.inventory_item.id);
+      setInventoryMessage("Inventory item saved.");
+    } catch {
+      setInventoryMessage("Unable to reach the server.");
+    } finally {
+      setInventorySavingId(null);
+    }
+  }
+
+  async function deleteInventoryItem(index: number) {
+    const form = inventoryItems[index];
+    if (!form) return;
+
+    if (!form.id) {
+      setInventoryItems((current) => current.filter((_, itemIndex) => itemIndex !== index));
+      setExpandedInventoryItemId(null);
+      return;
+    }
+
+    setInventorySavingId(form.id);
+    setInventoryMessage(null);
+
+    try {
+      const res = await fetch(`/api/quotes/inventory-items/${form.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+
+      if (!res.ok) {
+        setInventoryMessage("Could not delete inventory item.");
+        return;
+      }
+
+      setInventoryItems((current) => current.filter((_, itemIndex) => itemIndex !== index));
+      setExpandedInventoryItemId(null);
+      setInventoryMessage("Inventory item deleted.");
+    } catch {
+      setInventoryMessage("Unable to reach the server.");
+    } finally {
+      setInventorySavingId(null);
+    }
+  }
+
+  function updatePackageForm(index: number, patch: Partial<PackageForm>) {
+    setPackages((current) => current.map((packageForm, packageIndex) => (
+      packageIndex === index ? { ...packageForm, ...patch } : packageForm
+    )));
+  }
+
+  function updatePackageItem(packageIndex: number, itemIndex: number, patch: Partial<PackageItemForm>) {
+    setPackages((current) => current.map((packageForm, currentPackageIndex) => {
+      if (currentPackageIndex !== packageIndex) return packageForm;
+
+      return {
+        ...packageForm,
+        items: packageForm.items.map((item, currentItemIndex) => (
+          currentItemIndex === itemIndex ? { ...item, ...patch } : item
+        )),
+      };
+    }));
+  }
+
+  function addPackage() {
+    setActiveTab("packages");
+    setExpandedPackageId("new-0");
+    setPackages((current) => [{ ...emptyPackageForm }, ...current]);
+  }
+
+  function addPackageItem(packageIndex: number) {
+    const firstInventoryItemId = inventoryItems.find((item) => item.id)?.id ?? "";
+
+    setPackages((current) => current.map((packageForm, currentPackageIndex) => (
+      currentPackageIndex === packageIndex
+        ? {
+            ...packageForm,
+            items: [
+              ...packageForm.items,
+              { inventory_item_id: firstInventoryItemId, quantity: "1" },
+            ],
+          }
+        : packageForm
+    )));
+  }
+
+  function deletePackageItem(packageIndex: number, itemIndex: number) {
+    setPackages((current) => current.map((packageForm, currentPackageIndex) => (
+      currentPackageIndex === packageIndex
+        ? {
+            ...packageForm,
+            items: packageForm.items.filter((_, currentItemIndex) => currentItemIndex !== itemIndex),
+          }
+        : packageForm
+    )));
+  }
+
+  async function savePackage(index: number) {
+    const form = packages[index];
+    if (!form) return;
+
+    setPackagesSavingId(form.id ?? `new-${index}`);
+    setPackagesMessage(null);
+
+    try {
+      const res = await fetch(form.id ? `/api/quotes/packages/${form.id}` : "/api/quotes/packages", {
+        method: form.id ? "PATCH" : "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(packagePayload(form)),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setPackagesMessage(data.error ? `Could not save package: ${data.error}` : "Could not save package.");
+        return;
+      }
+
+      setPackages((current) => current.map((packageForm, packageIndex) => (
+        packageIndex === index ? packageToForm(data.package) : packageForm
+      )));
+      setExpandedPackageId(null);
+      setPackagesMessage("Package saved.");
+    } catch {
+      setPackagesMessage("Unable to reach the server.");
+    } finally {
+      setPackagesSavingId(null);
+    }
+  }
+
+  async function deletePackage(index: number) {
+    const form = packages[index];
+    if (!form) return;
+
+    if (!form.id) {
+      setPackages((current) => current.filter((_, packageIndex) => packageIndex !== index));
+      setExpandedPackageId(null);
+      return;
+    }
+
+    setPackagesSavingId(form.id);
+    setPackagesMessage(null);
+
+    try {
+      const res = await fetch(`/api/quotes/packages/${form.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+
+      if (!res.ok) {
+        setPackagesMessage("Could not delete package.");
+        return;
+      }
+
+      setPackages((current) => current.filter((_, packageIndex) => packageIndex !== index));
+      setExpandedPackageId(null);
+      setPackagesMessage("Package deleted.");
+    } catch {
+      setPackagesMessage("Unable to reach the server.");
+    } finally {
+      setPackagesSavingId(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
       <main className="mx-auto max-w-5xl">
@@ -417,6 +830,30 @@ export default function SettingsPage() {
           >
             <DollarSign className="h-4 w-4" />
             Labor Rates
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("inventory")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+              activeTab === "inventory"
+                ? "border-white/30 bg-white text-black"
+                : "border-white/15 bg-white/10 text-white/75 hover:text-white"
+            }`}
+          >
+            <Package className="h-4 w-4" />
+            Inventory
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("packages")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+              activeTab === "packages"
+                ? "border-white/30 bg-white text-black"
+                : "border-white/15 bg-white/10 text-white/75 hover:text-white"
+            }`}
+          >
+            <Boxes className="h-4 w-4" />
+            Packages
           </button>
         </div>
 
@@ -745,6 +1182,358 @@ export default function SettingsPage() {
                             Save
                           </button>
                         </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeTab === "inventory" && (
+          <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 md:px-6">
+              <div>
+                <h2 className="text-lg font-semibold">Inventory</h2>
+                <p className="mt-1 text-sm text-white/60">
+                  Track rentable items by quantity, MSRP cost, and default rental price.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addInventoryItem}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+              >
+                <Plus className="h-4 w-4" />
+                Add item
+              </button>
+            </div>
+
+            <div className="p-4 md:p-6">
+              {inventoryMessage && (
+                <p className="mb-4 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/75">
+                  {inventoryMessage}
+                </p>
+              )}
+
+              {inventoryLoading ? (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading inventory
+                </div>
+              ) : inventoryItems.length === 0 ? (
+                <div className="rounded-xl border border-white/15 bg-black/25 px-4 py-6 text-sm text-white/60">
+                  No inventory items yet.
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-xl border border-white/15 bg-black/25">
+                  <div className="hidden grid-cols-[minmax(0,1fr)_7rem_9rem_11rem_5rem] gap-3 border-b border-white/10 px-4 py-3 text-xs uppercase tracking-wide text-white/45 md:grid">
+                    <div>Name</div>
+                    <div>Quantity</div>
+                    <div>MSRP cost</div>
+                    <div>Rental price</div>
+                    <div></div>
+                  </div>
+
+                  <div className="divide-y divide-white/10">
+                    {inventoryItems.map((item, index) => {
+                      const itemKey = inventoryItemFormKey(item, index);
+                      const saving = inventorySavingId === itemKey;
+                      const expanded = expandedInventoryItemId === itemKey;
+
+                      return (
+                        <div key={itemKey} className="px-4 py-4">
+                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_7rem_9rem_11rem_5rem] md:items-center">
+                            <div>
+                              <div className="text-sm font-semibold text-white">
+                                {item.name.trim() || "New inventory item"}
+                              </div>
+                              <div className="mt-1 text-xs text-white/45 md:hidden">
+                                Qty {item.total_quantity || "0"} / MSRP {formatCurrency(item.cost)} / Rental {formatCurrency(item.default_rental_price)}
+                              </div>
+                            </div>
+                            <div className="hidden text-sm text-white/70 md:block">{item.total_quantity || "0"}</div>
+                            <div className="hidden text-sm text-white/70 md:block">{formatCurrency(item.cost)}</div>
+                            <div className="hidden text-sm text-white/70 md:block">{formatCurrency(item.default_rental_price)}</div>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedInventoryItemId(expanded ? null : itemKey)}
+                              className="inline-flex w-fit items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                            >
+                              {expanded ? "Done" : "Edit"}
+                            </button>
+                          </div>
+
+                          {expanded && (
+                            <>
+                              <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_8rem_10rem_10rem]">
+                                <label className="text-sm text-white/75">
+                                  Name
+                                  <input
+                                    value={item.name}
+                                    onChange={(event) => updateInventoryItemForm(index, { name: event.target.value })}
+                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                    placeholder="QSC K12.2"
+                                  />
+                                </label>
+
+                                <label className="text-sm text-white/75">
+                                  Quantity
+                                  <input
+                                    value={item.total_quantity}
+                                    onChange={(event) => updateInventoryItemForm(index, { total_quantity: event.target.value })}
+                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                    inputMode="numeric"
+                                    placeholder="2"
+                                  />
+                                </label>
+
+                                <label className="text-sm text-white/75">
+                                  MSRP cost
+                                  <input
+                                    value={item.cost}
+                                    onChange={(event) => updateInventoryItemForm(index, { cost: event.target.value })}
+                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                    inputMode="decimal"
+                                    placeholder="999.00"
+                                  />
+                                </label>
+
+                                <label className="text-sm text-white/75">
+                                  Rental price
+                                  <input
+                                    value={item.default_rental_price}
+                                    onChange={(event) => updateInventoryItemForm(index, { default_rental_price: event.target.value })}
+                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                    inputMode="decimal"
+                                    placeholder="125.00"
+                                  />
+                                </label>
+                              </div>
+
+                              <div className="mt-4 flex flex-wrap justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => deleteInventoryItem(index)}
+                                  disabled={saving}
+                                  className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => saveInventoryItem(index)}
+                                  disabled={saving}
+                                  className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                                  Save
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeTab === "packages" && (
+          <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 md:px-6">
+              <div>
+                <h2 className="text-lg font-semibold">Packages</h2>
+                <p className="mt-1 text-sm text-white/60">
+                  Build rental packages from inventory items with quantities and package-level pricing.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addPackage}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+              >
+                <Plus className="h-4 w-4" />
+                Add package
+              </button>
+            </div>
+
+            <div className="p-4 md:p-6">
+              {packagesMessage && (
+                <p className="mb-4 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/75">
+                  {packagesMessage}
+                </p>
+              )}
+
+              {packagesLoading ? (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading packages
+                </div>
+              ) : packages.length === 0 ? (
+                <div className="rounded-xl border border-white/15 bg-black/25 px-4 py-6 text-sm text-white/60">
+                  No packages yet.
+                </div>
+              ) : (
+                <div className="grid gap-4">
+                  {packages.map((packageForm, packageIndex) => {
+                    const packageKey = packageFormKey(packageForm, packageIndex);
+                    const saving = packagesSavingId === packageKey;
+                    const expanded = expandedPackageId === packageKey;
+                    const partsTotal = calculatePackagePartsTotal(packageForm, inventoryItems);
+                    const itemCount = packageForm.items.reduce((total, item) => total + (Number(item.quantity) || 0), 0);
+
+                    return (
+                      <div key={packageKey} className="rounded-xl border border-white/15 bg-black/25 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {packageForm.package_name.trim() || "New package"}
+                            </div>
+                            <div className="mt-1 text-sm text-white/60">
+                              {itemCount} item{itemCount === 1 ? "" : "s"} / Price {formatCurrency(packageForm.default_rental_price || String(partsTotal.toFixed(2)))}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedPackageId(expanded ? null : packageKey)}
+                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                          >
+                            {expanded ? "Done" : "Edit"}
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <>
+                            <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_12rem_12rem]">
+                              <label className="text-sm text-white/75">
+                                Package name
+                                <input
+                                  value={packageForm.package_name}
+                                  onChange={(event) => updatePackageForm(packageIndex, { package_name: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  placeholder="Ceremony sound"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Package rental price
+                                <input
+                                  value={packageForm.default_rental_price}
+                                  onChange={(event) => updatePackageForm(packageIndex, { default_rental_price: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  inputMode="decimal"
+                                  placeholder={partsTotal.toFixed(2)}
+                                />
+                              </label>
+
+                              <div className="rounded-xl border border-white/15 bg-black/30 px-3 py-2">
+                                <div className="text-xs uppercase tracking-wide text-white/45">Parts total</div>
+                                <div className="mt-1 text-sm font-medium text-white">{formatCurrency(String(partsTotal.toFixed(2)))}</div>
+                              </div>
+                            </div>
+
+                            <div className="mt-4 rounded-xl border border-white/15 bg-black/20">
+                              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-3 py-3">
+                                <div className="text-sm font-medium text-white">Inventory items</div>
+                                <button
+                                  type="button"
+                                  onClick={() => addPackageItem(packageIndex)}
+                                  disabled={inventoryItems.every((item) => !item.id)}
+                                  className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <Plus className="h-4 w-4" />
+                                  Add item
+                                </button>
+                              </div>
+
+                              {packageForm.items.length === 0 ? (
+                                <div className="px-3 py-4 text-sm text-white/55">
+                                  No inventory items added.
+                                </div>
+                              ) : (
+                                <div className="divide-y divide-white/10">
+                                  {packageForm.items.map((packageItem, itemIndex) => {
+                                    const selectedInventoryItem = inventoryItems.find((item) => item.id === packageItem.inventory_item_id);
+                                    const lineTotal = (Number(selectedInventoryItem?.default_rental_price) || 0) * (Number(packageItem.quantity) || 0);
+
+                                    return (
+                                      <div key={`${packageKey}-${itemIndex}`} className="grid gap-3 px-3 py-3 md:grid-cols-[minmax(0,1fr)_8rem_8rem_auto] md:items-end">
+                                        <label className="text-sm text-white/75">
+                                          Item
+                                          <select
+                                            value={packageItem.inventory_item_id}
+                                            onChange={(event) => updatePackageItem(packageIndex, itemIndex, { inventory_item_id: event.target.value })}
+                                            className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition focus:border-white/45"
+                                          >
+                                            <option value="">Choose an item</option>
+                                            {inventoryItems.filter((item) => item.id).map((item) => (
+                                              <option key={item.id} value={item.id ?? ""}>
+                                                {item.name || "Unnamed item"}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </label>
+
+                                        <label className="text-sm text-white/75">
+                                          Quantity
+                                          <input
+                                            value={packageItem.quantity}
+                                            onChange={(event) => updatePackageItem(packageIndex, itemIndex, { quantity: event.target.value })}
+                                            className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                            inputMode="numeric"
+                                            placeholder="1"
+                                          />
+                                        </label>
+
+                                        <div className="rounded-xl border border-white/15 bg-black/30 px-3 py-2">
+                                          <div className="text-xs uppercase tracking-wide text-white/45">Line total</div>
+                                          <div className="mt-1 text-sm font-medium text-white">{formatCurrency(String(lineTotal.toFixed(2)))}</div>
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => deletePackageItem(packageIndex, itemIndex)}
+                                          className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100"
+                                        >
+                                          <Trash2 className="h-4 w-4" />
+                                          Remove
+                                        </button>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => deletePackage(packageIndex)}
+                                disabled={saving}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => savePackage(packageIndex)}
+                                disabled={saving}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                                Save
+                              </button>
+                            </div>
+                          </>
                         )}
                       </div>
                     );

@@ -142,6 +142,68 @@ function normalizeLaborRate(body) {
   };
 }
 
+function normalizeMoneyCents(value) {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0) return undefined;
+  return number;
+}
+
+function normalizeInventoryItem(body) {
+  const name = cleanText(body.name);
+  const totalQuantity = Number(body.total_quantity);
+  const costCents = normalizeMoneyCents(body.cost_cents);
+  const defaultRentalPriceCents = normalizeMoneyCents(body.default_rental_price_cents);
+
+  if (!name) return { error: "invalid_inventory_item" };
+  if (!Number.isInteger(totalQuantity) || totalQuantity < 0) return { error: "invalid_total_quantity" };
+  if (costCents === undefined) return { error: "invalid_cost" };
+  if (defaultRentalPriceCents === undefined) return { error: "invalid_default_rental_price" };
+
+  return {
+    inventoryItem: {
+      name,
+      totalQuantity,
+      costCents,
+      defaultRentalPriceCents,
+    },
+  };
+}
+
+function normalizePackage(body) {
+  const packageName = cleanText(body.package_name);
+  const rawItems = Array.isArray(body.items) ? body.items : undefined;
+  const defaultRentalPriceCents = body.default_rental_price_cents == null
+    ? null
+    : normalizeMoneyCents(body.default_rental_price_cents);
+
+  if (!packageName) return { error: "invalid_package" };
+  if (rawItems === undefined) return { error: "invalid_package_items" };
+  if (defaultRentalPriceCents === undefined) return { error: "invalid_default_rental_price" };
+
+  const items = [];
+  const seenItemIds = new Set();
+
+  for (const rawItem of rawItems) {
+    const inventoryItemId = cleanText(rawItem?.inventory_item_id);
+    const quantity = Number(rawItem?.quantity);
+
+    if (!uuidPattern.test(inventoryItemId)) return { error: "invalid_inventory_item_id" };
+    if (!Number.isInteger(quantity) || quantity <= 0) return { error: "invalid_quantity" };
+    if (seenItemIds.has(inventoryItemId)) return { error: "duplicate_inventory_item" };
+
+    seenItemIds.add(inventoryItemId);
+    items.push({ inventoryItemId, quantity });
+  }
+
+  return {
+    package: {
+      packageName,
+      defaultRentalPriceCents,
+      items,
+    },
+  };
+}
+
 const laborRateSelect = `
   select
     id,
@@ -157,6 +219,86 @@ const laborRateSelect = `
     updated_at
   from labor_rates
 `;
+
+const inventoryItemSelect = `
+  select
+    id,
+    name,
+    total_quantity,
+    cost_cents,
+    default_rental_price_cents,
+    created_at,
+    updated_at
+  from inventory_item
+`;
+
+const packageSelect = `
+  select
+    p.id,
+    p.package_name,
+    p.default_rental_price_cents,
+    p.created_at,
+    p.updated_at,
+    coalesce(
+      json_agg(
+        json_build_object(
+          'inventory_item_id', pii.inventory_item_id,
+          'quantity', pii.quantity,
+          'name', ii.name,
+          'default_rental_price_cents', ii.default_rental_price_cents
+        )
+        order by lower(ii.name), ii.name
+      ) filter (where pii.inventory_item_id is not null),
+      '[]'::json
+    ) as items
+  from packages p
+  left join package_inventory_items pii on pii.package_id = p.id
+  left join inventory_item ii on ii.id = pii.inventory_item_id
+`;
+
+async function getPackageItemPriceSum(client, items) {
+  if (items.length === 0) return 0;
+
+  const itemIds = items.map((item) => item.inventoryItemId);
+  const result = await client.query(
+    `
+      select id, default_rental_price_cents
+      from inventory_item
+      where id = any($1::uuid[])
+    `,
+    [itemIds]
+  );
+  const priceById = new Map(result.rows.map((row) => [row.id, row.default_rental_price_cents]));
+
+  if (priceById.size !== itemIds.length) return undefined;
+
+  return items.reduce((total, item) => (
+    total + priceById.get(item.inventoryItemId) * item.quantity
+  ), 0);
+}
+
+async function replacePackageItems(client, packageId, items) {
+  await client.query(`delete from package_inventory_items where package_id = $1`, [packageId]);
+
+  if (items.length === 0) return;
+
+  const params = [];
+  const placeholders = [];
+  let index = 1;
+
+  for (const item of items) {
+    params.push(packageId, item.inventoryItemId, item.quantity);
+    placeholders.push(`($${index++}, $${index++}, $${index++})`);
+  }
+
+  await client.query(
+    `
+      insert into package_inventory_items (package_id, inventory_item_id, quantity)
+      values ${placeholders.join(", ")}
+    `,
+    params
+  );
+}
 
 export async function listLaborRates(req, res) {
   try {
@@ -266,6 +408,251 @@ export async function deleteLaborRate(req, res) {
     return res.json({ ok: true });
   } catch (err) {
     logRequestError(req, err, "Deleting labor rate failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function listInventoryItems(req, res) {
+  try {
+    const result = await pool.query(`${inventoryItemSelect} order by lower(name), name`);
+    return res.json({ inventory_items: result.rows });
+  } catch (err) {
+    logRequestError(req, err, "Listing inventory items failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function createInventoryItem(req, res) {
+  const normalized = normalizeInventoryItem(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const item = normalized.inventoryItem;
+
+  try {
+    const result = await pool.query(
+      `
+        insert into inventory_item (
+          name,
+          total_quantity,
+          cost_cents,
+          default_rental_price_cents
+        )
+        values ($1, $2, $3, $4)
+        returning *
+      `,
+      [
+        item.name,
+        item.totalQuantity,
+        item.costCents,
+        item.defaultRentalPriceCents,
+      ]
+    );
+
+    return res.status(201).json({ inventory_item: result.rows[0] });
+  } catch (err) {
+    logRequestError(req, err, "Creating inventory item failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function updateInventoryItem(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_inventory_item_id" });
+
+  const normalized = normalizeInventoryItem(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const item = normalized.inventoryItem;
+
+  try {
+    const result = await pool.query(
+      `
+        update inventory_item
+        set
+          name = $2,
+          total_quantity = $3,
+          cost_cents = $4,
+          default_rental_price_cents = $5,
+          updated_at = now()
+        where id = $1
+        returning *
+      `,
+      [
+        id,
+        item.name,
+        item.totalQuantity,
+        item.costCents,
+        item.defaultRentalPriceCents,
+      ]
+    );
+
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ inventory_item: result.rows[0] });
+  } catch (err) {
+    logRequestError(req, err, "Updating inventory item failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function deleteInventoryItem(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_inventory_item_id" });
+
+  try {
+    const result = await pool.query(`delete from inventory_item where id = $1`, [id]);
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Deleting inventory item failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function listPackages(req, res) {
+  try {
+    const result = await pool.query(`
+      ${packageSelect}
+      group by p.id
+      order by lower(p.package_name), p.package_name
+    `);
+    return res.json({ packages: result.rows });
+  } catch (err) {
+    logRequestError(req, err, "Listing packages failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function createPackage(req, res) {
+  const normalized = normalizePackage(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const packageInput = normalized.package;
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+
+    const summedPriceCents = await getPackageItemPriceSum(client, packageInput.items);
+    if (summedPriceCents === undefined) {
+      await client.query("rollback");
+      return res.status(400).json({ error: "invalid_inventory_item_id" });
+    }
+
+    const result = await client.query(
+      `
+        insert into packages (
+          package_name,
+          default_rental_price_cents
+        )
+        values ($1, $2)
+        returning *
+      `,
+      [
+        packageInput.packageName,
+        packageInput.defaultRentalPriceCents ?? summedPriceCents,
+      ]
+    );
+
+    const packageId = result.rows[0].id;
+    await replacePackageItems(client, packageId, packageInput.items);
+
+    const packageResult = await client.query(
+      `
+        ${packageSelect}
+        where p.id = $1
+        group by p.id
+      `,
+      [packageId]
+    );
+
+    await client.query("commit");
+    return res.status(201).json({ package: packageResult.rows[0] });
+  } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
+    logRequestError(req, err, "Creating package failed");
+    return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
+  }
+}
+
+export async function updatePackage(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_package_id" });
+
+  const normalized = normalizePackage(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const packageInput = normalized.package;
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+
+    const summedPriceCents = await getPackageItemPriceSum(client, packageInput.items);
+    if (summedPriceCents === undefined) {
+      await client.query("rollback");
+      return res.status(400).json({ error: "invalid_inventory_item_id" });
+    }
+
+    const updateResult = await client.query(
+      `
+        update packages
+        set
+          package_name = $2,
+          default_rental_price_cents = $3,
+          updated_at = now()
+        where id = $1
+        returning *
+      `,
+      [
+        id,
+        packageInput.packageName,
+        packageInput.defaultRentalPriceCents ?? summedPriceCents,
+      ]
+    );
+
+    if (updateResult.rowCount === 0) {
+      await client.query("rollback");
+      return res.status(404).json({ error: "not_found" });
+    }
+
+    await replacePackageItems(client, id, packageInput.items);
+
+    const packageResult = await client.query(
+      `
+        ${packageSelect}
+        where p.id = $1
+        group by p.id
+      `,
+      [id]
+    );
+
+    await client.query("commit");
+    return res.json({ package: packageResult.rows[0] });
+  } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
+    logRequestError(req, err, "Updating package failed");
+    return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
+  }
+}
+
+export async function deletePackage(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_package_id" });
+
+  try {
+    const result = await pool.query(`delete from packages where id = $1`, [id]);
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Deleting package failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

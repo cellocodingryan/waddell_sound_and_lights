@@ -3,12 +3,20 @@ import { Router } from "express";
 import { requireAuth } from "../auth/requireAuth.js";
 import {
   createLaborRate,
+  createInventoryItem,
   createQuoteRequest,
+  createPackage,
+  deleteInventoryItem,
   deleteLaborRate,
+  deletePackage,
   getShow,
+  listInventoryItems,
   listLaborRates,
+  listPackages,
   listShows,
+  updateInventoryItem,
   updateLaborRate,
+  updatePackage,
   updateShow,
 } from "./quotes.controller.js";
 
@@ -21,6 +29,16 @@ quotesRouter.get("/labor-rates", requireAuth, listLaborRates);
 quotesRouter.post("/labor-rates", requireAuth, createLaborRate);
 quotesRouter.patch("/labor-rates/:id", requireAuth, updateLaborRate);
 quotesRouter.delete("/labor-rates/:id", requireAuth, deleteLaborRate);
+
+quotesRouter.get("/inventory-items", requireAuth, listInventoryItems);
+quotesRouter.post("/inventory-items", requireAuth, createInventoryItem);
+quotesRouter.patch("/inventory-items/:id", requireAuth, updateInventoryItem);
+quotesRouter.delete("/inventory-items/:id", requireAuth, deleteInventoryItem);
+
+quotesRouter.get("/packages", requireAuth, listPackages);
+quotesRouter.post("/packages", requireAuth, createPackage);
+quotesRouter.patch("/packages/:id", requireAuth, updatePackage);
+quotesRouter.delete("/packages/:id", requireAuth, deletePackage);
 
 quotesRouter.get("/shows", requireAuth, listShows);
 quotesRouter.get("/shows/:id", requireAuth, getShow);

@@ -213,6 +213,45 @@ alter table show_schedule_items
 create index if not exists show_schedule_items_labor_rate_idx
   on show_schedule_items(labor_rate_id);
 
+create table if not exists inventory_item (
+  id uuid primary key default gen_random_uuid(),
+
+  name text not null,
+  total_quantity int not null default 0 check (total_quantity >= 0),
+  cost_cents int not null default 0 check (cost_cents >= 0),
+  default_rental_price_cents int not null default 0 check (default_rental_price_cents >= 0),
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists inventory_item_name_idx
+  on inventory_item(lower(name));
+
+create table if not exists packages (
+  id uuid primary key default gen_random_uuid(),
+  package_name text not null,
+  default_rental_price_cents int not null default 0 check (default_rental_price_cents >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists package_inventory_items (
+  package_id uuid not null references packages(id) on delete cascade,
+  inventory_item_id uuid not null references inventory_item(id) on delete restrict,
+  quantity int not null check (quantity > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  primary key (package_id, inventory_item_id)
+);
+
+create index if not exists packages_package_name_idx
+  on packages(lower(package_name));
+
+create index if not exists package_inventory_items_inventory_item_idx
+  on package_inventory_items(inventory_item_id);
+
 create table if not exists user_google_calendar_tokens (
   user_id uuid primary key references users(id) on delete cascade,
   access_token text not null,
