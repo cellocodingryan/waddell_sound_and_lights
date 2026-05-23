@@ -1,2 +1,23 @@
 @import "tailwindcss";
 
+@keyframes saved-toast {
+  0% {
+    opacity: 0;
+    transform: translateY(-1rem);
+  }
+
+  12%,
+  88% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateY(-1rem);
+  }
+}
+
+.animate-saved-toast {
+  animation: saved-toast 3.5s ease-in-out forwards;
+}

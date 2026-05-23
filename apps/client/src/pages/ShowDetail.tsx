@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { useAuth } from "../AuthContext";
+import { SavedToast } from "../components/SavedToast";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
 type ScheduleItemType = "load in" | "load out" | "show" | "prep";
@@ -154,9 +155,24 @@ function formFromShow(show: ShowResponse): ShowForm {
   };
 }
 
+function getReturnTo(state: unknown) {
+  const returnTo = (state as { returnTo?: unknown } | null)?.returnTo;
+  return typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/upcoming-shows";
+}
+
+function withSavedParam(path: string) {
+  const [pathname, search = ""] = path.split("?");
+  const params = new URLSearchParams(search);
+  params.set("saved", "show");
+  const query = params.toString();
+
+  return query ? `${pathname}?${query}` : pathname;
+}
+
 export default function ShowDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, loading: authLoading } = useAuth();
   const [form, setForm] = useState<ShowForm>(emptyForm);
   const [parameters, setParameters] = useState<ShowParameter[]>([]);
@@ -167,12 +183,25 @@ export default function ShowDetailPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const returnTo = getReturnTo(location.state);
 
   useEffect(() => {
     if (!authLoading && !user) {
       navigate("/login", { replace: true });
     }
   }, [user, authLoading, navigate]);
+
+  useEffect(() => {
+    if (!savedMessage) return;
+
+    const timer = window.setTimeout(() => {
+      setSavedMessage(null);
+    }, 3500);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [savedMessage]);
 
   useEffect(() => {
     if (!user || authLoading || !id) return;
@@ -269,8 +298,7 @@ export default function ShowDetailPage() {
     }));
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function saveShow({ stayOnPage }: { stayOnPage: boolean }) {
     if (!id) return;
 
     setSaving(true);
@@ -305,12 +333,22 @@ export default function ShowDetailPage() {
       setParameters(show.parameters ?? []);
       setLaborRates(show.labor_rates ?? []);
       setVenueName(show.venue_name ?? "");
-      setSavedMessage("Show saved.");
+
+      if (stayOnPage) {
+        setSavedMessage("Show saved.");
+      } else {
+        navigate(withSavedParam(returnTo));
+      }
     } catch {
       setError("Unable to reach the server.");
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await saveShow({ stayOnPage: false });
   }
 
   function renderParameter(parameter: ShowParameter) {
@@ -417,9 +455,11 @@ export default function ShowDetailPage() {
   return (
     <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
       <main className="mx-auto max-w-5xl">
+        <SavedToast message={savedMessage} />
+
         <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
-            <Link to="/upcoming-shows" className="mb-4 inline-flex items-center gap-2 text-sm text-white/65 hover:text-white">
+            <Link to={returnTo} className="mb-4 inline-flex items-center gap-2 text-sm text-white/65 hover:text-white">
               <ArrowLeft className="h-4 w-4" />
               Shows
             </Link>
@@ -447,12 +487,6 @@ export default function ShowDetailPage() {
 
         {!loading && !error && (
           <form onSubmit={handleSubmit} className="rounded-2xl border border-white/15 bg-white/10 p-4 md:p-6">
-            {savedMessage && (
-              <div className="mb-4 rounded-xl border border-emerald-400/50 bg-emerald-400/10 px-3 py-2 text-sm text-emerald-100">
-                {savedMessage}
-              </div>
-            )}
-
             <div className="grid gap-4 md:grid-cols-2">
               <label className="text-sm text-white/75">
                 Title
@@ -604,14 +638,23 @@ export default function ShowDetailPage() {
               </div>
             </div>
 
-            <div className="mt-6 flex justify-end">
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => saveShow({ stayOnPage: true })}
+                disabled={saving}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white transition hover:border-white/40 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                Apply Changes
+              </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-4 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                Save
+                Save Show
               </button>
             </div>
           </form>

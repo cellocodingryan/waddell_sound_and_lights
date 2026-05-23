@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, UserRound } from "lucide-react";
 import { useAuth } from "../AuthContext";
+import { SavedToast } from "../components/SavedToast";
 
 type ShowView = "quotes" | "upcoming" | "past" | "cancelled";
 
@@ -74,19 +75,45 @@ function formatDate(value: string | null) {
 
 export default function ShowsPage({ view }: { view: ShowView }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user, loading: authLoading } = useAuth();
   const [shows, setShows] = useState<ShowRow[]>([]);
   const [showsLoading, setShowsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   const config = viewConfig[view];
   const Icon = config.icon;
+  const returnTo = `${location.pathname}${location.search}`;
 
   useEffect(() => {
     if (!authLoading && !user) {
       navigate("/login", { replace: true });
     }
   }, [user, authLoading, navigate]);
+
+  useEffect(() => {
+    if (searchParams.get("saved") !== "show") return;
+
+    setSavedMessage("Show saved.");
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("saved");
+    setSearchParams(nextParams, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!savedMessage) return;
+
+    const timer = window.setTimeout(() => {
+      setSavedMessage(null);
+    }, 3500);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [savedMessage]);
 
   useEffect(() => {
     if (!user || authLoading) return;
@@ -140,6 +167,8 @@ export default function ShowsPage({ view }: { view: ShowView }) {
   return (
     <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
       <main className="mx-auto max-w-7xl">
+        <SavedToast message={savedMessage} />
+
         <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
             <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/10">
@@ -244,6 +273,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                     <div className="md:text-right">
                       <Link
                         to={`/shows/${show.id}`}
+                        state={{ returnTo }}
                         className="inline-flex rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/40 hover:text-white"
                       >
                         Edit
