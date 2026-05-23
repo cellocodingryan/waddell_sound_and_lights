@@ -164,10 +164,48 @@ create table if not exists labor_rates (
   name text not null,
   rate_cents int not null check (rate_cents >= 0),
   possible_minimum_hours numeric(6,2)[] not null default '{}'::numeric(6,2)[],
+  overtime_days text[] not null default '{}'::text[],
+  overtime_after_hours numeric(6,2),
+  double_time_after_hours numeric(6,2),
+  two_point_five_time_after_hours numeric(6,2),
+  triple_time_after_hours numeric(6,2),
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table labor_rates
+  add column if not exists overtime_days text[] not null default '{}'::text[];
+
+alter table labor_rates
+  add column if not exists overtime_after_hours numeric(6,2);
+
+alter table labor_rates
+  add column if not exists double_time_after_hours numeric(6,2);
+
+alter table labor_rates
+  add column if not exists two_point_five_time_after_hours numeric(6,2);
+
+alter table labor_rates
+  add column if not exists triple_time_after_hours numeric(6,2);
+
+alter table labor_rates
+  drop constraint if exists labor_rates_overtime_after_hours_check;
+
+alter table labor_rates
+  add constraint labor_rates_overtime_after_hours_check
+  check (
+    (overtime_after_hours is null or overtime_after_hours >= 0)
+    and (double_time_after_hours is null or double_time_after_hours >= 0)
+    and (two_point_five_time_after_hours is null or two_point_five_time_after_hours >= 0)
+    and (triple_time_after_hours is null or triple_time_after_hours >= 0)
+  );
+
+alter table labor_rates
+  drop constraint if exists labor_rates_overtime_time_ranges_check;
+
+alter table labor_rates
+  drop column if exists overtime_time_ranges;
 
 alter table show_schedule_items
   add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;
@@ -458,6 +496,39 @@ alter table show_schedule_items
 
 alter table labor_rates
   add column if not exists possible_minimum_hours numeric(6,2)[] not null default '{}'::numeric(6,2)[];
+
+alter table labor_rates
+  add column if not exists overtime_days text[] not null default '{}'::text[];
+
+alter table labor_rates
+  add column if not exists overtime_after_hours numeric(6,2);
+
+alter table labor_rates
+  add column if not exists double_time_after_hours numeric(6,2);
+
+alter table labor_rates
+  add column if not exists two_point_five_time_after_hours numeric(6,2);
+
+alter table labor_rates
+  add column if not exists triple_time_after_hours numeric(6,2);
+
+alter table labor_rates
+  drop constraint if exists labor_rates_overtime_after_hours_check;
+
+alter table labor_rates
+  add constraint labor_rates_overtime_after_hours_check
+  check (
+    (overtime_after_hours is null or overtime_after_hours >= 0)
+    and (double_time_after_hours is null or double_time_after_hours >= 0)
+    and (two_point_five_time_after_hours is null or two_point_five_time_after_hours >= 0)
+    and (triple_time_after_hours is null or triple_time_after_hours >= 0)
+  );
+
+alter table labor_rates
+  drop constraint if exists labor_rates_overtime_time_ranges_check;
+
+alter table labor_rates
+  drop column if exists overtime_time_ranges;
 
 alter table show_schedule_items
   add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;

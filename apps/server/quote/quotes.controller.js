@@ -68,6 +68,208 @@ function normalizeScheduleItems(value) {
   return { items };
 }
 
+function normalizeHourValue(value) {
+  if (value === null || value === undefined || value === "") return null;
+
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return undefined;
+  return number;
+}
+
+function normalizeHourArray(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return undefined;
+
+  const hours = [];
+  for (const item of value) {
+    const hour = normalizeHourValue(item);
+    if (hour === null || hour === undefined) return undefined;
+    hours.push(hour);
+  }
+
+  return hours;
+}
+
+function normalizeOvertimeDays(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return undefined;
+
+  const dates = [];
+  for (const item of value) {
+    const date = cleanText(item);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
+
+    const parsed = new Date(`${date}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+      return undefined;
+    }
+
+    dates.push(date);
+  }
+
+  return [...new Set(dates)];
+}
+
+function normalizeLaborRate(body) {
+  const name = cleanText(body.name);
+  const rateCents = Number(body.rate_cents);
+  const possibleMinimumHours = normalizeHourArray(body.possible_minimum_hours);
+  const overtimeDays = normalizeOvertimeDays(body.overtime_days);
+  const overtimeAfterHours = normalizeHourValue(body.overtime_after_hours);
+  const doubleTimeAfterHours = normalizeHourValue(body.double_time_after_hours);
+  const twoPointFiveTimeAfterHours = normalizeHourValue(body.two_point_five_time_after_hours);
+  const tripleTimeAfterHours = normalizeHourValue(body.triple_time_after_hours);
+
+  if (!name || !Number.isInteger(rateCents) || rateCents < 0) return { error: "invalid_labor_rate" };
+  if (!possibleMinimumHours) return { error: "invalid_minimum_hours" };
+  if (!overtimeDays) return { error: "invalid_overtime_days" };
+  if (overtimeAfterHours === undefined) return { error: "invalid_overtime_after_hours" };
+  if (doubleTimeAfterHours === undefined) return { error: "invalid_double_time_after_hours" };
+  if (twoPointFiveTimeAfterHours === undefined) return { error: "invalid_two_point_five_time_after_hours" };
+  if (tripleTimeAfterHours === undefined) return { error: "invalid_triple_time_after_hours" };
+
+  return {
+    laborRate: {
+      name,
+      rateCents,
+      possibleMinimumHours,
+      overtimeDays,
+      overtimeAfterHours,
+      doubleTimeAfterHours,
+      twoPointFiveTimeAfterHours,
+      tripleTimeAfterHours,
+    },
+  };
+}
+
+const laborRateSelect = `
+  select
+    id,
+    name,
+    rate_cents,
+    possible_minimum_hours,
+    overtime_days,
+    overtime_after_hours,
+    double_time_after_hours,
+    two_point_five_time_after_hours,
+    triple_time_after_hours,
+    created_at,
+    updated_at
+  from labor_rates
+`;
+
+export async function listLaborRates(req, res) {
+  try {
+    const result = await pool.query(`${laborRateSelect} order by name, rate_cents`);
+    return res.json({ labor_rates: result.rows });
+  } catch (err) {
+    logRequestError(req, err, "Listing labor rates failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function createLaborRate(req, res) {
+  const normalized = normalizeLaborRate(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const rate = normalized.laborRate;
+
+  try {
+    const result = await pool.query(
+      `
+        insert into labor_rates (
+          name,
+          rate_cents,
+          possible_minimum_hours,
+          overtime_days,
+          overtime_after_hours,
+          double_time_after_hours,
+          two_point_five_time_after_hours,
+          triple_time_after_hours
+        )
+        values ($1, $2, $3::numeric(6,2)[], $4::text[], $5, $6, $7, $8)
+        returning *
+      `,
+      [
+        rate.name,
+        rate.rateCents,
+        rate.possibleMinimumHours,
+        rate.overtimeDays,
+        rate.overtimeAfterHours,
+        rate.doubleTimeAfterHours,
+        rate.twoPointFiveTimeAfterHours,
+        rate.tripleTimeAfterHours,
+      ]
+    );
+
+    return res.status(201).json({ labor_rate: result.rows[0] });
+  } catch (err) {
+    logRequestError(req, err, "Creating labor rate failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function updateLaborRate(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_labor_rate_id" });
+
+  const normalized = normalizeLaborRate(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const rate = normalized.laborRate;
+
+  try {
+    const result = await pool.query(
+      `
+        update labor_rates
+        set
+          name = $2,
+          rate_cents = $3,
+          possible_minimum_hours = $4::numeric(6,2)[],
+          overtime_days = $5::text[],
+          overtime_after_hours = $6,
+          double_time_after_hours = $7,
+          two_point_five_time_after_hours = $8,
+          triple_time_after_hours = $9,
+          updated_at = now()
+        where id = $1
+        returning *
+      `,
+      [
+        id,
+        rate.name,
+        rate.rateCents,
+        rate.possibleMinimumHours,
+        rate.overtimeDays,
+        rate.overtimeAfterHours,
+        rate.doubleTimeAfterHours,
+        rate.twoPointFiveTimeAfterHours,
+        rate.tripleTimeAfterHours,
+      ]
+    );
+
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ labor_rate: result.rows[0] });
+  } catch (err) {
+    logRequestError(req, err, "Updating labor rate failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function deleteLaborRate(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_labor_rate_id" });
+
+  try {
+    const result = await pool.query(`delete from labor_rates where id = $1`, [id]);
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Deleting labor rate failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
 export async function createQuoteRequest(req, res) {
   const body = req.body ?? {};
 
@@ -251,16 +453,16 @@ export async function listShows(req, res) {
   const whereByView = {
     quotes: `s.status = 'QUOTE'`,
     upcoming: `s.status = 'CONFIRMED'
-      and coalesce(params.event_date, schedule.show_date) >= current_date`,
+      and coalesce(schedule.latest_schedule_date, params.event_date) >= current_date`,
     past: `s.status = 'CONFIRMED'
-      and coalesce(params.event_date, schedule.show_date) < current_date`,
+      and coalesce(schedule.latest_schedule_date, params.event_date) < current_date`,
     cancelled: `s.status = 'CANCELLED'`,
   };
 
   const orderByView = {
     quotes: `s.created_at desc`,
-    upcoming: `coalesce(params.event_date, schedule.show_date) asc nulls last, s.created_at desc`,
-    past: `coalesce(params.event_date, schedule.show_date) desc nulls last, s.created_at desc`,
+    upcoming: `coalesce(schedule.latest_schedule_date, params.event_date) asc nulls last, s.created_at desc`,
+    past: `coalesce(schedule.latest_schedule_date, params.event_date) desc nulls last, s.created_at desc`,
     cancelled: `s.updated_at desc, s.created_at desc`,
   };
 
@@ -291,7 +493,7 @@ export async function listShows(req, res) {
         schedule as (
           select
             show_id,
-            min(starts_at::date) filter (where item_type = 'show' and starts_at is not null) as show_date
+            max(starts_at::date) filter (where starts_at is not null) as latest_schedule_date
           from show_schedule_items
           group by show_id
         )
@@ -310,7 +512,7 @@ export async function listShows(req, res) {
           params.requested_service,
           params.requested_package,
           params.notes,
-          coalesce(params.event_date, schedule.show_date) as event_date
+          coalesce(schedule.latest_schedule_date, params.event_date) as event_date
         from shows s
         left join venues v on v.id = s.venue_id
         left join params on params.show_id = s.id
@@ -355,7 +557,7 @@ async function selectShowById(showId) {
         schedule as (
           select
             show_id,
-            min(starts_at::date) filter (where item_type = 'show' and starts_at is not null) as show_date
+            max(starts_at::date) filter (where starts_at is not null) as latest_schedule_date
           from show_schedule_items
           group by show_id
         )
@@ -374,7 +576,7 @@ async function selectShowById(showId) {
           params.requested_service,
           params.requested_package,
           params.notes,
-          coalesce(params.event_date, schedule.show_date) as event_date
+          coalesce(schedule.latest_schedule_date, params.event_date) as event_date
         from shows s
         left join venues v on v.id = s.venue_id
         left join params on params.show_id = s.id
@@ -446,7 +648,12 @@ async function selectShowById(showId) {
           id,
           name,
           rate_cents,
-          possible_minimum_hours
+          possible_minimum_hours,
+          overtime_days,
+          overtime_after_hours,
+          double_time_after_hours,
+          two_point_five_time_after_hours,
+          triple_time_after_hours
         from labor_rates
         order by name, rate_cents
       `

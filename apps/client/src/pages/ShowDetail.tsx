@@ -56,6 +56,11 @@ type LaborRate = {
   name: string;
   rate_cents: number;
   possible_minimum_hours: Array<string | number> | null;
+  overtime_days: string[] | null;
+  overtime_after_hours: string | number | null;
+  double_time_after_hours: string | number | null;
+  two_point_five_time_after_hours: string | number | null;
+  triple_time_after_hours: string | number | null;
 };
 
 type ShowResponse = {
@@ -109,7 +114,20 @@ function formatLaborRate(rate: LaborRate) {
     style: "currency",
     currency: "USD",
   }).format(rate.rate_cents / 100);
-  return `${rate.name} - ${amount}`;
+  const details = [];
+
+  if (rate.overtime_after_hours != null) {
+    details.push(`OT after ${rate.overtime_after_hours}h`);
+  } else if ((rate.possible_minimum_hours ?? []).length > 0) {
+    details.push("OT after minimum");
+  }
+
+  if (rate.double_time_after_hours != null) details.push(`2x after ${rate.double_time_after_hours}h`);
+  if (rate.two_point_five_time_after_hours != null) details.push(`2.5x after ${rate.two_point_five_time_after_hours}h`);
+  if (rate.triple_time_after_hours != null) details.push(`3x after ${rate.triple_time_after_hours}h`);
+  if ((rate.overtime_days ?? []).length > 0) details.push(`OT dates: ${(rate.overtime_days ?? []).join(", ")}`);
+
+  return `${rate.name} - ${amount}${details.length ? ` (${details.join("; ")})` : ""}`;
 }
 
 function optionValue(parameterKey: string, optionKey: string) {
