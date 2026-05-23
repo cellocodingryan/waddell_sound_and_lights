@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="930" height="2660" viewBox="0 0 930 2660">
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="2828" viewBox="0 0 930 2828">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#d8f3ff" />
@@ -21,7 +21,7 @@
   </defs>
   <rect width="100%" height="100%" class="background" />
   <text x="60" y="48" class="title">Database Schema</text>
-  <text x="60" y="74" class="subtitle">apps/server/schema.sql • 16 tables • 23 relations</text>
+  <text x="60" y="74" class="subtitle">apps/server/schema.sql • 17 tables • 26 relations</text>
   <text x="870" y="74" class="legend" text-anchor="end">PK primary key • FK foreign key • NN required • UQ unique</text>
   
     <path d="M 530 138 C 472 138, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
@@ -48,50 +48,59 @@
     <path d="M 60 1538 C 2 1538, 458 1266, 400 1266" class="relation" marker-end="url(#arrow)" />
     <text x="230" y="1394" class="relation-label">inventory_item_id → id</text>
   
-    <path d="M 530 1408 C 472 1408, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
-    <text x="465" y="765" class="relation-label">user_id → id</text>
+    <path d="M 530 1408 C 472 1408, 928 436, 870 436" class="relation" marker-end="url(#arrow)" />
+    <text x="700" y="914" class="relation-label">show_id → id</text>
   
-    <path d="M 400 1758 C 458 1758, 472 436, 530 436" class="relation" marker-end="url(#arrow)" />
-    <text x="465" y="1089" class="relation-label">show_id → id</text>
+    <path d="M 530 1408 C 472 1408, 928 1188, 870 1188" class="relation" marker-end="url(#arrow)" />
+    <text x="700" y="1290" class="relation-label">package_id → id</text>
   
-    <path d="M 60 1758 C 2 1758, 458 890, 400 890" class="relation" marker-end="url(#arrow)" />
-    <text x="230" y="1316" class="relation-label">schedule_item_id → id</text>
+    <path d="M 530 1408 C 472 1408, 458 1266, 400 1266" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="1329" class="relation-label">equipment_id → id</text>
   
     <path d="M 60 1758 C 2 1758, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
-    <text x="230" y="940" class="relation-label">person_user_id → id</text>
+    <text x="230" y="940" class="relation-label">user_id → id</text>
   
-    <path d="M 400 1758 C 458 1758, 472 812, 530 812" class="relation" marker-end="url(#arrow)" />
-    <text x="465" y="1277" class="relation-label">rate_id → id</text>
+    <path d="M 530 1732 C 472 1732, 928 436, 870 436" class="relation" marker-end="url(#arrow)" />
+    <text x="700" y="1076" class="relation-label">show_id → id</text>
   
-    <path d="M 530 1706 C 472 1706, 928 436, 870 436" class="relation" marker-end="url(#arrow)" />
-    <text x="700" y="1063" class="relation-label">show_id → id</text>
+    <path d="M 530 1732 C 472 1732, 458 890, 400 890" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="1303" class="relation-label">schedule_item_id → id</text>
   
-    <path d="M 60 2108 C 2 2108, 458 410, 400 410" class="relation" marker-end="url(#arrow)" />
-    <text x="230" y="1251" class="relation-label">venue_id → id</text>
+    <path d="M 530 1732 C 472 1732, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="927" class="relation-label">person_user_id → id</text>
   
-    <path d="M 400 2108 C 458 2108, 472 436, 530 436" class="relation" marker-end="url(#arrow)" />
-    <text x="465" y="1264" class="relation-label">show_id → id</text>
+    <path d="M 530 1732 C 472 1732, 928 812, 870 812" class="relation" marker-end="url(#arrow)" />
+    <text x="700" y="1264" class="relation-label">rate_id → id</text>
   
-    <path d="M 60 2108 C 2 2108, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
-    <text x="230" y="1115" class="relation-label">uploaded_by_user_id → id</text>
+    <path d="M 400 2056 C 458 2056, 472 436, 530 436" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="1238" class="relation-label">show_id → id</text>
   
-    <path d="M 530 1978 C 472 1978, 458 410, 400 410" class="relation" marker-end="url(#arrow)" />
-    <text x="465" y="1186" class="relation-label">venue_id → id</text>
+    <path d="M 530 2082 C 472 2082, 458 410, 400 410" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="1238" class="relation-label">venue_id → id</text>
   
-    <path d="M 530 1978 C 472 1978, 928 436, 870 436" class="relation" marker-end="url(#arrow)" />
-    <text x="700" y="1199" class="relation-label">show_id → id</text>
+    <path d="M 530 2082 C 472 2082, 928 436, 870 436" class="relation" marker-end="url(#arrow)" />
+    <text x="700" y="1251" class="relation-label">show_id → id</text>
   
-    <path d="M 530 1978 C 472 1978, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
-    <text x="465" y="1050" class="relation-label">created_by_user_id → id</text>
+    <path d="M 530 2082 C 472 2082, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="1102" class="relation-label">uploaded_by_user_id → id</text>
   
-    <path d="M 400 2368 C 448 2368, 448 2438, 400 2438" class="relation" marker-end="url(#arrow)" />
-    <text x="448" y="2410" class="relation-label">parent_id → id</text>
+    <path d="M 60 2328 C 2 2328, 458 410, 400 410" class="relation" marker-end="url(#arrow)" />
+    <text x="230" y="1361" class="relation-label">venue_id → id</text>
   
-    <path d="M 530 2250 C 472 2250, 928 436, 870 436" class="relation" marker-end="url(#arrow)" />
-    <text x="700" y="1335" class="relation-label">show_id → id</text>
+    <path d="M 400 2328 C 458 2328, 472 436, 530 436" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="1374" class="relation-label">show_id → id</text>
   
-    <path d="M 530 2250 C 472 2250, 458 2328, 400 2328" class="relation" marker-end="url(#arrow)" />
-    <text x="465" y="2281" class="relation-label">parameter_id → id</text>
+    <path d="M 60 2328 C 2 2328, 458 138, 400 138" class="relation" marker-end="url(#arrow)" />
+    <text x="230" y="1225" class="relation-label">created_by_user_id → id</text>
+  
+    <path d="M 870 2348 C 918 2348, 918 2418, 870 2418" class="relation" marker-end="url(#arrow)" />
+    <text x="918" y="2390" class="relation-label">parent_id → id</text>
+  
+    <path d="M 400 2600 C 458 2600, 472 436, 530 436" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="1510" class="relation-label">show_id → id</text>
+  
+    <path d="M 400 2600 C 458 2600, 472 2302, 530 2302" class="relation" marker-end="url(#arrow)" />
+    <text x="465" y="2443" class="relation-label">parameter_id → id</text>
   
   
     <g class="table">
@@ -478,33 +487,33 @@
     </g>
   
     <g class="table">
-      <rect x="530" y="1380" width="340" height="264" rx="10" class="table-card" />
+      <rect x="530" y="1380" width="340" height="290" rx="10" class="table-card" />
       <rect x="530" y="1380" width="340" height="38" rx="10" class="table-heading" />
-      <text x="548" y="1405" class="table-name">user_google_calendar_tokens</text>
+      <text x="548" y="1405" class="table-name">show_equipment_items</text>
       
-        <text x="548" y="1434" class="column-name">user_id</text>
+        <text x="548" y="1434" class="column-name">id</text>
         <text x="682" y="1434" class="column-type">uuid</text>
-        <text x="822" y="1434" class="column-badges">PK FK</text>
+        <text x="822" y="1434" class="column-badges">PK</text>
       
-        <text x="548" y="1460" class="column-name">access_token</text>
-        <text x="682" y="1460" class="column-type">text</text>
-        <text x="822" y="1460" class="column-badges">NN</text>
+        <text x="548" y="1460" class="column-name">show_id</text>
+        <text x="682" y="1460" class="column-type">uuid</text>
+        <text x="822" y="1460" class="column-badges">FK NN</text>
       
-        <text x="548" y="1486" class="column-name">refresh_token</text>
-        <text x="682" y="1486" class="column-type">text</text>
-        <text x="822" y="1486" class="column-badges"></text>
+        <text x="548" y="1486" class="column-name">package_id</text>
+        <text x="682" y="1486" class="column-type">uuid</text>
+        <text x="822" y="1486" class="column-badges">FK</text>
       
-        <text x="548" y="1512" class="column-name">calendar_id</text>
-        <text x="682" y="1512" class="column-type">text</text>
-        <text x="822" y="1512" class="column-badges"></text>
+        <text x="548" y="1512" class="column-name">equipment_id</text>
+        <text x="682" y="1512" class="column-type">uuid</text>
+        <text x="822" y="1512" class="column-badges">FK</text>
       
-        <text x="548" y="1538" class="column-name">calendar_summary</text>
-        <text x="682" y="1538" class="column-type">text</text>
-        <text x="822" y="1538" class="column-badges"></text>
+        <text x="548" y="1538" class="column-name">quantity</text>
+        <text x="682" y="1538" class="column-type">int</text>
+        <text x="822" y="1538" class="column-badges">NN</text>
       
-        <text x="548" y="1564" class="column-name">expires_at</text>
-        <text x="682" y="1564" class="column-type">timestamptz</text>
-        <text x="822" y="1564" class="column-badges">NN</text>
+        <text x="548" y="1564" class="column-name">price_cents</text>
+        <text x="682" y="1564" class="column-type">int</text>
+        <text x="822" y="1564" class="column-badges"></text>
       
         <text x="548" y="1590" class="column-name">created_at</text>
         <text x="682" y="1590" class="column-type">timestamptz</text>
@@ -514,219 +523,262 @@
         <text x="682" y="1616" class="column-type">timestamptz</text>
         <text x="822" y="1616" class="column-badges">NN</text>
       
+        <text x="548" y="1642" class="column-name">check</text>
+        <text x="682" y="1642" class="column-type">( (package_id is</text>
+        <text x="822" y="1642" class="column-badges">NN</text>
+      
     </g>
   
     <g class="table">
-      <rect x="60" y="1730" width="340" height="316" rx="10" class="table-card" />
+      <rect x="60" y="1730" width="340" height="264" rx="10" class="table-card" />
       <rect x="60" y="1730" width="340" height="38" rx="10" class="table-heading" />
-      <text x="78" y="1755" class="table-name">show_labor_entries</text>
+      <text x="78" y="1755" class="table-name">user_google_calendar_tokens</text>
       
-        <text x="78" y="1784" class="column-name">id</text>
+        <text x="78" y="1784" class="column-name">user_id</text>
         <text x="212" y="1784" class="column-type">uuid</text>
-        <text x="352" y="1784" class="column-badges">PK</text>
+        <text x="352" y="1784" class="column-badges">PK FK</text>
       
-        <text x="78" y="1810" class="column-name">show_id</text>
-        <text x="212" y="1810" class="column-type">uuid</text>
-        <text x="352" y="1810" class="column-badges">FK NN</text>
+        <text x="78" y="1810" class="column-name">access_token</text>
+        <text x="212" y="1810" class="column-type">text</text>
+        <text x="352" y="1810" class="column-badges">NN</text>
       
-        <text x="78" y="1836" class="column-name">schedule_item_id</text>
-        <text x="212" y="1836" class="column-type">uuid</text>
-        <text x="352" y="1836" class="column-badges">FK</text>
+        <text x="78" y="1836" class="column-name">refresh_token</text>
+        <text x="212" y="1836" class="column-type">text</text>
+        <text x="352" y="1836" class="column-badges"></text>
       
-        <text x="78" y="1862" class="column-name">person_user_id</text>
-        <text x="212" y="1862" class="column-type">uuid</text>
-        <text x="352" y="1862" class="column-badges">FK</text>
+        <text x="78" y="1862" class="column-name">calendar_id</text>
+        <text x="212" y="1862" class="column-type">text</text>
+        <text x="352" y="1862" class="column-badges"></text>
       
-        <text x="78" y="1888" class="column-name">rate_id</text>
-        <text x="212" y="1888" class="column-type">uuid</text>
-        <text x="352" y="1888" class="column-badges">FK</text>
+        <text x="78" y="1888" class="column-name">calendar_summary</text>
+        <text x="212" y="1888" class="column-type">text</text>
+        <text x="352" y="1888" class="column-badges"></text>
       
-        <text x="78" y="1914" class="column-name">clock_in_at</text>
+        <text x="78" y="1914" class="column-name">expires_at</text>
         <text x="212" y="1914" class="column-type">timestamptz</text>
-        <text x="352" y="1914" class="column-badges"></text>
+        <text x="352" y="1914" class="column-badges">NN</text>
       
-        <text x="78" y="1940" class="column-name">clock_out_at</text>
+        <text x="78" y="1940" class="column-name">created_at</text>
         <text x="212" y="1940" class="column-type">timestamptz</text>
-        <text x="352" y="1940" class="column-badges"></text>
+        <text x="352" y="1940" class="column-badges">NN</text>
       
-        <text x="78" y="1966" class="column-name">created_at</text>
+        <text x="78" y="1966" class="column-name">updated_at</text>
         <text x="212" y="1966" class="column-type">timestamptz</text>
         <text x="352" y="1966" class="column-badges">NN</text>
       
-        <text x="78" y="1992" class="column-name">updated_at</text>
-        <text x="212" y="1992" class="column-type">timestamptz</text>
-        <text x="352" y="1992" class="column-badges">NN</text>
-      
-        <text x="78" y="2018" class="column-name">check</text>
-        <text x="212" y="2018" class="column-type">(clock_out_at is</text>
-        <text x="352" y="2018" class="column-badges"></text>
-      
     </g>
   
     <g class="table">
-      <rect x="530" y="1678" width="340" height="238" rx="10" class="table-card" />
-      <rect x="530" y="1678" width="340" height="38" rx="10" class="table-heading" />
-      <text x="548" y="1703" class="table-name">custom_quotes</text>
+      <rect x="530" y="1704" width="340" height="316" rx="10" class="table-card" />
+      <rect x="530" y="1704" width="340" height="38" rx="10" class="table-heading" />
+      <text x="548" y="1729" class="table-name">show_labor_entries</text>
       
-        <text x="548" y="1732" class="column-name">id</text>
-        <text x="682" y="1732" class="column-type">uuid</text>
-        <text x="822" y="1732" class="column-badges">PK</text>
-      
-        <text x="548" y="1758" class="column-name">show_id</text>
+        <text x="548" y="1758" class="column-name">id</text>
         <text x="682" y="1758" class="column-type">uuid</text>
-        <text x="822" y="1758" class="column-badges">FK NN</text>
+        <text x="822" y="1758" class="column-badges">PK</text>
       
-        <text x="548" y="1784" class="column-name">total_cents</text>
-        <text x="682" y="1784" class="column-type">int</text>
-        <text x="822" y="1784" class="column-badges">NN</text>
+        <text x="548" y="1784" class="column-name">show_id</text>
+        <text x="682" y="1784" class="column-type">uuid</text>
+        <text x="822" y="1784" class="column-badges">FK NN</text>
       
-        <text x="548" y="1810" class="column-name">description</text>
-        <text x="682" y="1810" class="column-type">text</text>
-        <text x="822" y="1810" class="column-badges"></text>
+        <text x="548" y="1810" class="column-name">schedule_item_id</text>
+        <text x="682" y="1810" class="column-type">uuid</text>
+        <text x="822" y="1810" class="column-badges">FK</text>
       
-        <text x="548" y="1836" class="column-name">is_accepted</text>
-        <text x="682" y="1836" class="column-type">boolean</text>
-        <text x="822" y="1836" class="column-badges">NN</text>
+        <text x="548" y="1836" class="column-name">person_user_id</text>
+        <text x="682" y="1836" class="column-type">uuid</text>
+        <text x="822" y="1836" class="column-badges">FK</text>
       
-        <text x="548" y="1862" class="column-name">created_at</text>
-        <text x="682" y="1862" class="column-type">timestamptz</text>
-        <text x="822" y="1862" class="column-badges">NN</text>
+        <text x="548" y="1862" class="column-name">rate_id</text>
+        <text x="682" y="1862" class="column-type">uuid</text>
+        <text x="822" y="1862" class="column-badges">FK</text>
       
-        <text x="548" y="1888" class="column-name">updated_at</text>
+        <text x="548" y="1888" class="column-name">clock_in_at</text>
         <text x="682" y="1888" class="column-type">timestamptz</text>
-        <text x="822" y="1888" class="column-badges">NN</text>
+        <text x="822" y="1888" class="column-badges"></text>
+      
+        <text x="548" y="1914" class="column-name">clock_out_at</text>
+        <text x="682" y="1914" class="column-type">timestamptz</text>
+        <text x="822" y="1914" class="column-badges"></text>
+      
+        <text x="548" y="1940" class="column-name">created_at</text>
+        <text x="682" y="1940" class="column-type">timestamptz</text>
+        <text x="822" y="1940" class="column-badges">NN</text>
+      
+        <text x="548" y="1966" class="column-name">updated_at</text>
+        <text x="682" y="1966" class="column-type">timestamptz</text>
+        <text x="822" y="1966" class="column-badges">NN</text>
+      
+        <text x="548" y="1992" class="column-name">check</text>
+        <text x="682" y="1992" class="column-type">(clock_out_at is</text>
+        <text x="822" y="1992" class="column-badges"></text>
       
     </g>
   
     <g class="table">
-      <rect x="60" y="2080" width="340" height="186" rx="10" class="table-card" />
-      <rect x="60" y="2080" width="340" height="38" rx="10" class="table-heading" />
-      <text x="78" y="2105" class="table-name">media_uploads</text>
+      <rect x="60" y="2028" width="340" height="238" rx="10" class="table-card" />
+      <rect x="60" y="2028" width="340" height="38" rx="10" class="table-heading" />
+      <text x="78" y="2053" class="table-name">custom_quotes</text>
       
-        <text x="78" y="2134" class="column-name">id</text>
-        <text x="212" y="2134" class="column-type">uuid</text>
-        <text x="352" y="2134" class="column-badges">PK</text>
+        <text x="78" y="2082" class="column-name">id</text>
+        <text x="212" y="2082" class="column-type">uuid</text>
+        <text x="352" y="2082" class="column-badges">PK</text>
       
-        <text x="78" y="2160" class="column-name">venue_id</text>
-        <text x="212" y="2160" class="column-type">uuid</text>
-        <text x="352" y="2160" class="column-badges">FK</text>
+        <text x="78" y="2108" class="column-name">show_id</text>
+        <text x="212" y="2108" class="column-type">uuid</text>
+        <text x="352" y="2108" class="column-badges">FK NN</text>
       
-        <text x="78" y="2186" class="column-name">show_id</text>
-        <text x="212" y="2186" class="column-type">uuid</text>
-        <text x="352" y="2186" class="column-badges">FK</text>
+        <text x="78" y="2134" class="column-name">total_cents</text>
+        <text x="212" y="2134" class="column-type">int</text>
+        <text x="352" y="2134" class="column-badges">NN</text>
       
-        <text x="78" y="2212" class="column-name">uploaded_by_user_id</text>
-        <text x="212" y="2212" class="column-type">uuid</text>
-        <text x="352" y="2212" class="column-badges">FK</text>
+        <text x="78" y="2160" class="column-name">description</text>
+        <text x="212" y="2160" class="column-type">text</text>
+        <text x="352" y="2160" class="column-badges"></text>
       
-        <text x="78" y="2238" class="column-name">filename</text>
-        <text x="212" y="2238" class="column-type">text</text>
+        <text x="78" y="2186" class="column-name">is_accepted</text>
+        <text x="212" y="2186" class="column-type">boolean</text>
+        <text x="352" y="2186" class="column-badges">NN</text>
+      
+        <text x="78" y="2212" class="column-name">created_at</text>
+        <text x="212" y="2212" class="column-type">timestamptz</text>
+        <text x="352" y="2212" class="column-badges">NN</text>
+      
+        <text x="78" y="2238" class="column-name">updated_at</text>
+        <text x="212" y="2238" class="column-type">timestamptz</text>
         <text x="352" y="2238" class="column-badges">NN</text>
       
     </g>
   
     <g class="table">
-      <rect x="530" y="1950" width="340" height="238" rx="10" class="table-card" />
-      <rect x="530" y="1950" width="340" height="38" rx="10" class="table-heading" />
-      <text x="548" y="1975" class="table-name">notes</text>
+      <rect x="530" y="2054" width="340" height="186" rx="10" class="table-card" />
+      <rect x="530" y="2054" width="340" height="38" rx="10" class="table-heading" />
+      <text x="548" y="2079" class="table-name">media_uploads</text>
       
-        <text x="548" y="2004" class="column-name">id</text>
-        <text x="682" y="2004" class="column-type">uuid</text>
-        <text x="822" y="2004" class="column-badges">PK</text>
+        <text x="548" y="2108" class="column-name">id</text>
+        <text x="682" y="2108" class="column-type">uuid</text>
+        <text x="822" y="2108" class="column-badges">PK</text>
       
-        <text x="548" y="2030" class="column-name">venue_id</text>
-        <text x="682" y="2030" class="column-type">uuid</text>
-        <text x="822" y="2030" class="column-badges">FK</text>
+        <text x="548" y="2134" class="column-name">venue_id</text>
+        <text x="682" y="2134" class="column-type">uuid</text>
+        <text x="822" y="2134" class="column-badges">FK</text>
       
-        <text x="548" y="2056" class="column-name">show_id</text>
-        <text x="682" y="2056" class="column-type">uuid</text>
-        <text x="822" y="2056" class="column-badges">FK</text>
+        <text x="548" y="2160" class="column-name">show_id</text>
+        <text x="682" y="2160" class="column-type">uuid</text>
+        <text x="822" y="2160" class="column-badges">FK</text>
       
-        <text x="548" y="2082" class="column-name">created_by_user_id</text>
-        <text x="682" y="2082" class="column-type">uuid</text>
-        <text x="822" y="2082" class="column-badges">FK</text>
+        <text x="548" y="2186" class="column-name">uploaded_by_user_id</text>
+        <text x="682" y="2186" class="column-type">uuid</text>
+        <text x="822" y="2186" class="column-badges">FK</text>
       
-        <text x="548" y="2108" class="column-name">body</text>
-        <text x="682" y="2108" class="column-type">text</text>
-        <text x="822" y="2108" class="column-badges">NN</text>
-      
-        <text x="548" y="2134" class="column-name">created_at</text>
-        <text x="682" y="2134" class="column-type">timestamptz</text>
-        <text x="822" y="2134" class="column-badges">NN</text>
-      
-        <text x="548" y="2160" class="column-name">updated_at</text>
-        <text x="682" y="2160" class="column-type">timestamptz</text>
-        <text x="822" y="2160" class="column-badges">NN</text>
+        <text x="548" y="2212" class="column-name">filename</text>
+        <text x="682" y="2212" class="column-type">text</text>
+        <text x="822" y="2212" class="column-badges">NN</text>
       
     </g>
   
     <g class="table">
-      <rect x="60" y="2300" width="340" height="290" rx="10" class="table-card" />
+      <rect x="60" y="2300" width="340" height="238" rx="10" class="table-card" />
       <rect x="60" y="2300" width="340" height="38" rx="10" class="table-heading" />
-      <text x="78" y="2325" class="table-name">show_parameter_definitions</text>
+      <text x="78" y="2325" class="table-name">notes</text>
       
         <text x="78" y="2354" class="column-name">id</text>
-        <text x="212" y="2354" class="column-type">bigserial</text>
+        <text x="212" y="2354" class="column-type">uuid</text>
         <text x="352" y="2354" class="column-badges">PK</text>
       
-        <text x="78" y="2380" class="column-name">parent_id</text>
-        <text x="212" y="2380" class="column-type">bigint</text>
+        <text x="78" y="2380" class="column-name">venue_id</text>
+        <text x="212" y="2380" class="column-type">uuid</text>
         <text x="352" y="2380" class="column-badges">FK</text>
       
-        <text x="78" y="2406" class="column-name">key</text>
-        <text x="212" y="2406" class="column-type">text</text>
-        <text x="352" y="2406" class="column-badges">NN</text>
+        <text x="78" y="2406" class="column-name">show_id</text>
+        <text x="212" y="2406" class="column-type">uuid</text>
+        <text x="352" y="2406" class="column-badges">FK</text>
       
-        <text x="78" y="2432" class="column-name">label</text>
-        <text x="212" y="2432" class="column-type">text</text>
-        <text x="352" y="2432" class="column-badges">NN</text>
+        <text x="78" y="2432" class="column-name">created_by_user_id</text>
+        <text x="212" y="2432" class="column-type">uuid</text>
+        <text x="352" y="2432" class="column-badges">FK</text>
       
-        <text x="78" y="2458" class="column-name">description</text>
+        <text x="78" y="2458" class="column-name">body</text>
         <text x="212" y="2458" class="column-type">text</text>
-        <text x="352" y="2458" class="column-badges"></text>
+        <text x="352" y="2458" class="column-badges">NN</text>
       
-        <text x="78" y="2484" class="column-name">data_type</text>
-        <text x="212" y="2484" class="column-type">text</text>
-        <text x="352" y="2484" class="column-badges"></text>
+        <text x="78" y="2484" class="column-name">created_at</text>
+        <text x="212" y="2484" class="column-type">timestamptz</text>
+        <text x="352" y="2484" class="column-badges">NN</text>
       
-        <text x="78" y="2510" class="column-name">is_required</text>
-        <text x="212" y="2510" class="column-type">boolean</text>
-        <text x="352" y="2510" class="column-badges"></text>
-      
-        <text x="78" y="2536" class="column-name">sort_order</text>
-        <text x="212" y="2536" class="column-type">int</text>
-        <text x="352" y="2536" class="column-badges">NN</text>
-      
-        <text x="78" y="2562" class="column-name">created_at</text>
-        <text x="212" y="2562" class="column-type">timestamptz</text>
-        <text x="352" y="2562" class="column-badges">NN</text>
+        <text x="78" y="2510" class="column-name">updated_at</text>
+        <text x="212" y="2510" class="column-type">timestamptz</text>
+        <text x="352" y="2510" class="column-badges">NN</text>
       
     </g>
   
     <g class="table">
-      <rect x="530" y="2222" width="340" height="186" rx="10" class="table-card" />
-      <rect x="530" y="2222" width="340" height="38" rx="10" class="table-heading" />
-      <text x="548" y="2247" class="table-name">show_parameter_values</text>
+      <rect x="530" y="2274" width="340" height="290" rx="10" class="table-card" />
+      <rect x="530" y="2274" width="340" height="38" rx="10" class="table-heading" />
+      <text x="548" y="2299" class="table-name">show_parameter_definitions</text>
       
-        <text x="548" y="2276" class="column-name">id</text>
-        <text x="682" y="2276" class="column-type">bigserial</text>
-        <text x="822" y="2276" class="column-badges">PK</text>
+        <text x="548" y="2328" class="column-name">id</text>
+        <text x="682" y="2328" class="column-type">bigserial</text>
+        <text x="822" y="2328" class="column-badges">PK</text>
       
-        <text x="548" y="2302" class="column-name">show_id</text>
-        <text x="682" y="2302" class="column-type">uuid</text>
-        <text x="822" y="2302" class="column-badges">FK NN</text>
+        <text x="548" y="2354" class="column-name">parent_id</text>
+        <text x="682" y="2354" class="column-type">bigint</text>
+        <text x="822" y="2354" class="column-badges">FK</text>
       
-        <text x="548" y="2328" class="column-name">parameter_id</text>
-        <text x="682" y="2328" class="column-type">bigint</text>
-        <text x="822" y="2328" class="column-badges">FK NN</text>
-      
-        <text x="548" y="2354" class="column-name">value</text>
-        <text x="682" y="2354" class="column-type">text</text>
-        <text x="822" y="2354" class="column-badges">NN</text>
-      
-        <text x="548" y="2380" class="column-name">created_at</text>
-        <text x="682" y="2380" class="column-type">timestamptz</text>
+        <text x="548" y="2380" class="column-name">key</text>
+        <text x="682" y="2380" class="column-type">text</text>
         <text x="822" y="2380" class="column-badges">NN</text>
+      
+        <text x="548" y="2406" class="column-name">label</text>
+        <text x="682" y="2406" class="column-type">text</text>
+        <text x="822" y="2406" class="column-badges">NN</text>
+      
+        <text x="548" y="2432" class="column-name">description</text>
+        <text x="682" y="2432" class="column-type">text</text>
+        <text x="822" y="2432" class="column-badges"></text>
+      
+        <text x="548" y="2458" class="column-name">data_type</text>
+        <text x="682" y="2458" class="column-type">text</text>
+        <text x="822" y="2458" class="column-badges"></text>
+      
+        <text x="548" y="2484" class="column-name">is_required</text>
+        <text x="682" y="2484" class="column-type">boolean</text>
+        <text x="822" y="2484" class="column-badges"></text>
+      
+        <text x="548" y="2510" class="column-name">sort_order</text>
+        <text x="682" y="2510" class="column-type">int</text>
+        <text x="822" y="2510" class="column-badges">NN</text>
+      
+        <text x="548" y="2536" class="column-name">created_at</text>
+        <text x="682" y="2536" class="column-type">timestamptz</text>
+        <text x="822" y="2536" class="column-badges">NN</text>
+      
+    </g>
+  
+    <g class="table">
+      <rect x="60" y="2572" width="340" height="186" rx="10" class="table-card" />
+      <rect x="60" y="2572" width="340" height="38" rx="10" class="table-heading" />
+      <text x="78" y="2597" class="table-name">show_parameter_values</text>
+      
+        <text x="78" y="2626" class="column-name">id</text>
+        <text x="212" y="2626" class="column-type">bigserial</text>
+        <text x="352" y="2626" class="column-badges">PK</text>
+      
+        <text x="78" y="2652" class="column-name">show_id</text>
+        <text x="212" y="2652" class="column-type">uuid</text>
+        <text x="352" y="2652" class="column-badges">FK NN</text>
+      
+        <text x="78" y="2678" class="column-name">parameter_id</text>
+        <text x="212" y="2678" class="column-type">bigint</text>
+        <text x="352" y="2678" class="column-badges">FK NN</text>
+      
+        <text x="78" y="2704" class="column-name">value</text>
+        <text x="212" y="2704" class="column-type">text</text>
+        <text x="352" y="2704" class="column-badges">NN</text>
+      
+        <text x="78" y="2730" class="column-name">created_at</text>
+        <text x="212" y="2730" class="column-type">timestamptz</text>
+        <text x="352" y="2730" class="column-badges">NN</text>
       
     </g>
   

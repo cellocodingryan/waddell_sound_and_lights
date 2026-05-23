@@ -252,6 +252,32 @@ create index if not exists packages_package_name_idx
 create index if not exists package_inventory_items_inventory_item_idx
   on package_inventory_items(inventory_item_id);
 
+create table if not exists show_equipment_items (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+  package_id uuid references packages(id) on delete restrict,
+  equipment_id uuid references inventory_item(id) on delete restrict,
+  quantity int not null check (quantity > 0),
+  price_cents int check (price_cents is null or price_cents >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  check (
+    (package_id is null and equipment_id is not null)
+    or
+    (package_id is not null and equipment_id is null)
+  )
+);
+
+create index if not exists show_equipment_items_show_idx
+  on show_equipment_items(show_id);
+
+create index if not exists show_equipment_items_package_idx
+  on show_equipment_items(package_id);
+
+create index if not exists show_equipment_items_equipment_idx
+  on show_equipment_items(equipment_id);
+
 create table if not exists user_google_calendar_tokens (
   user_id uuid primary key references users(id) on delete cascade,
   access_token text not null,

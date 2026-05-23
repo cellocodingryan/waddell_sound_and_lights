@@ -68,6 +68,42 @@ function normalizeScheduleItems(value) {
   return { items };
 }
 
+function normalizeShowEquipmentItems(value) {
+  if (value == null) return { items: null };
+  if (!Array.isArray(value)) return { error: "invalid_show_equipment_items" };
+
+  const items = [];
+
+  for (const [index, rawItem] of value.entries()) {
+    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
+      return { error: "invalid_show_equipment_item" };
+    }
+
+    const packageId = cleanText(rawItem.package_id) || null;
+    const equipmentId = cleanText(rawItem.equipment_id) || null;
+    const quantity = Number(rawItem.quantity);
+    const priceCents = rawItem.price_cents == null || rawItem.price_cents === ""
+      ? null
+      : normalizeMoneyCents(rawItem.price_cents);
+
+    if (Boolean(packageId) === Boolean(equipmentId)) return { error: "invalid_show_equipment_target" };
+    if (packageId && !uuidPattern.test(packageId)) return { error: "invalid_package_id" };
+    if (equipmentId && !uuidPattern.test(equipmentId)) return { error: "invalid_inventory_item_id" };
+    if (!Number.isInteger(quantity) || quantity <= 0) return { error: "invalid_quantity" };
+    if (priceCents === undefined) return { error: "invalid_price" };
+
+    items.push({
+      packageId,
+      equipmentId,
+      quantity,
+      priceCents,
+      sortOrder: index,
+    });
+  }
+
+  return { items };
+}
+
 function normalizeHourValue(value) {
   if (value === null || value === undefined || value === "") return null;
 
@@ -917,7 +953,15 @@ export async function listShows(req, res) {
 }
 
 async function selectShowById(showId) {
-  const [showResult, parametersResult, scheduleItemsResult, laborRatesResult] = await Promise.all([
+  const [
+    showResult,
+    parametersResult,
+    scheduleItemsResult,
+    laborRatesResult,
+    showEquipmentItemsResult,
+    inventoryItemsResult,
+    packagesResult,
+  ] = await Promise.all([
     pool.query(
       `
         with params as (
@@ -1045,6 +1089,48 @@ async function selectShowById(showId) {
         order by name, rate_cents
       `
     ),
+    pool.query(
+      `
+        select
+          sei.id,
+          sei.package_id,
+          sei.equipment_id,
+          sei.quantity,
+          sei.price_cents,
+          p.package_name,
+          p.default_rental_price_cents as package_default_rental_price_cents,
+          ii.name as equipment_name,
+          ii.default_rental_price_cents as equipment_default_rental_price_cents,
+          sei.created_at,
+          sei.updated_at
+        from show_equipment_items sei
+        left join packages p on p.id = sei.package_id
+        left join inventory_item ii on ii.id = sei.equipment_id
+        where sei.show_id = $1
+        order by sei.created_at
+      `,
+      [showId]
+    ),
+    pool.query(
+      `
+        select
+          id,
+          name,
+          default_rental_price_cents
+        from inventory_item
+        order by lower(name), name
+      `
+    ),
+    pool.query(
+      `
+        select
+          id,
+          package_name,
+          default_rental_price_cents
+        from packages
+        order by lower(package_name), package_name
+      `
+    ),
   ]);
 
   const show = showResult.rows[0] ?? null;
@@ -1055,6 +1141,9 @@ async function selectShowById(showId) {
     parameters: parametersResult.rows,
     schedule_items: scheduleItemsResult.rows,
     labor_rates: laborRatesResult.rows,
+    show_equipment_items: showEquipmentItemsResult.rows,
+    inventory_items: inventoryItemsResult.rows,
+    packages: packagesResult.rows,
   };
 }
 
@@ -1083,6 +1172,11 @@ export async function updateShow(req, res) {
   const normalizedScheduleItems = normalizeScheduleItems(body.schedule_items);
   if (normalizedScheduleItems.error) {
     return res.status(400).json({ error: normalizedScheduleItems.error });
+  }
+
+  const normalizedShowEquipmentItems = normalizeShowEquipmentItems(body.show_equipment_items);
+  if (normalizedShowEquipmentItems.error) {
+    return res.status(400).json({ error: normalizedShowEquipmentItems.error });
   }
 
   const parameterValues =
@@ -1239,6 +1333,34 @@ export async function updateShow(req, res) {
             ]
           );
         }
+      }
+    }
+
+    const showEquipmentItems = normalizedShowEquipmentItems.items;
+
+    if (showEquipmentItems) {
+      await client.query(`delete from show_equipment_items where show_id = $1`, [showId]);
+
+      for (const item of showEquipmentItems) {
+        await client.query(
+          `
+            insert into show_equipment_items (
+              show_id,
+              package_id,
+              equipment_id,
+              quantity,
+              price_cents
+            )
+            values ($1, $2, $3, $4, $5)
+          `,
+          [
+            showId,
+            item.packageId,
+            item.equipmentId,
+            item.quantity,
+            item.priceCents,
+          ]
+        );
       }
     }
 

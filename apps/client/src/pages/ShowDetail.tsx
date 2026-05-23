@@ -32,6 +32,7 @@ type ShowForm = {
   location_text: string;
   parameters: Record<string, string>;
   schedule_items: ScheduleItemForm[];
+  show_equipment_items: ShowEquipmentItemForm[];
 };
 
 type ScheduleItemForm = {
@@ -52,6 +53,24 @@ type ScheduleItemResponse = {
   notes: string | null;
 };
 
+type ShowEquipmentTargetType = "equipment" | "package";
+
+type ShowEquipmentItemForm = {
+  id: string | null;
+  target_type: ShowEquipmentTargetType;
+  target_id: string;
+  quantity: string;
+  price: string;
+};
+
+type ShowEquipmentItemResponse = {
+  id: string;
+  package_id: string | null;
+  equipment_id: string | null;
+  quantity: number;
+  price_cents: number | null;
+};
+
 type LaborRate = {
   id: string;
   name: string;
@@ -64,6 +83,18 @@ type LaborRate = {
   triple_time_after_hours: string | number | null;
 };
 
+type InventoryItemOption = {
+  id: string;
+  name: string;
+  default_rental_price_cents: number;
+};
+
+type PackageOption = {
+  id: string;
+  package_name: string;
+  default_rental_price_cents: number;
+};
+
 type ShowResponse = {
   id: string;
   title?: string | null;
@@ -74,7 +105,10 @@ type ShowResponse = {
   venue_name?: string | null;
   parameters?: ShowParameter[];
   schedule_items?: ScheduleItemResponse[];
+  show_equipment_items?: ShowEquipmentItemResponse[];
   labor_rates?: LaborRate[];
+  inventory_items?: InventoryItemOption[];
+  packages?: PackageOption[];
 };
 
 const emptyForm: ShowForm = {
@@ -83,6 +117,7 @@ const emptyForm: ShowForm = {
   location_text: "",
   parameters: {},
   schedule_items: [],
+  show_equipment_items: [],
 };
 
 const scheduleItemTypeOptions: Array<{ value: ScheduleItemType; label: string }> = [
@@ -131,6 +166,25 @@ function formatLaborRate(rate: LaborRate) {
   return `${rate.name} - ${amount}${details.length ? ` (${details.join("; ")})` : ""}`;
 }
 
+function formatCurrencyFromCents(cents: number | null | undefined) {
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+  }).format((cents ?? 0) / 100);
+}
+
+function dollarsFromCents(cents: number | null | undefined) {
+  return cents == null ? "" : String((cents / 100).toFixed(2));
+}
+
+function centsFromDollars(value: string) {
+  const text = value.trim();
+  if (!text) return null;
+
+  const amount = Number(text);
+  return Number.isFinite(amount) ? Math.round(amount * 100) : null;
+}
+
 function optionValue(parameterKey: string, optionKey: string) {
   const prefix = `${parameterKey}:`;
   return optionKey.startsWith(prefix) ? optionKey.slice(prefix.length) : optionKey;
@@ -151,6 +205,13 @@ function formFromShow(show: ShowResponse): ShowForm {
       ends_at: toDatetimeLocal(item.ends_at),
       labor_rate_id: item.labor_rate_id ?? "",
       notes: item.notes ?? "",
+    })),
+    show_equipment_items: (show.show_equipment_items ?? []).map((item) => ({
+      id: item.id,
+      target_type: item.package_id ? "package" : "equipment",
+      target_id: item.package_id ?? item.equipment_id ?? "",
+      quantity: String(item.quantity),
+      price: dollarsFromCents(item.price_cents),
     })),
   };
 }
@@ -177,6 +238,8 @@ export default function ShowDetailPage() {
   const [form, setForm] = useState<ShowForm>(emptyForm);
   const [parameters, setParameters] = useState<ShowParameter[]>([]);
   const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
+  const [inventoryItems, setInventoryItems] = useState<InventoryItemOption[]>([]);
+  const [packages, setPackages] = useState<PackageOption[]>([]);
   const [venueName, setVenueName] = useState("");
   const [createdAt, setCreatedAt] = useState("");
   const [loading, setLoading] = useState(true);
@@ -235,6 +298,8 @@ export default function ShowDetailPage() {
         setForm(formFromShow(show));
         setParameters(show.parameters ?? []);
         setLaborRates(show.labor_rates ?? []);
+        setInventoryItems(show.inventory_items ?? []);
+        setPackages(show.packages ?? []);
         setVenueName(show.venue_name ?? "");
         setCreatedAt(show.created_at ?? "");
       } catch {
@@ -298,6 +363,53 @@ export default function ShowDetailPage() {
     }));
   }
 
+  function addShowEquipmentItem(targetType: ShowEquipmentTargetType = "equipment") {
+    const targetId = targetType === "package" ? packages[0]?.id ?? "" : inventoryItems[0]?.id ?? "";
+
+    setForm((current) => ({
+      ...current,
+      show_equipment_items: [
+        ...current.show_equipment_items,
+        {
+          id: null,
+          target_type: targetType,
+          target_id: targetId,
+          quantity: "1",
+          price: "",
+        },
+      ],
+    }));
+  }
+
+  function updateShowEquipmentItem(index: number, updates: Partial<ShowEquipmentItemForm>) {
+    setForm((current) => ({
+      ...current,
+      show_equipment_items: current.show_equipment_items.map((item, itemIndex) => (
+        itemIndex === index ? { ...item, ...updates } : item
+      )),
+    }));
+  }
+
+  function updateShowEquipmentTargetType(index: number, targetType: ShowEquipmentTargetType) {
+    const targetId = targetType === "package" ? packages[0]?.id ?? "" : inventoryItems[0]?.id ?? "";
+    updateShowEquipmentItem(index, { target_type: targetType, target_id: targetId });
+  }
+
+  function removeShowEquipmentItem(index: number) {
+    setForm((current) => ({
+      ...current,
+      show_equipment_items: current.show_equipment_items.filter((_, itemIndex) => itemIndex !== index),
+    }));
+  }
+
+  function showEquipmentDefaultPrice(item: ShowEquipmentItemForm) {
+    if (item.target_type === "package") {
+      return packages.find((pkg) => pkg.id === item.target_id)?.default_rental_price_cents ?? 0;
+    }
+
+    return inventoryItems.find((equipment) => equipment.id === item.target_id)?.default_rental_price_cents ?? 0;
+  }
+
   async function saveShow({ stayOnPage }: { stayOnPage: boolean }) {
     if (!id) return;
 
@@ -319,6 +431,12 @@ export default function ShowDetailPage() {
             starts_at: fromDatetimeLocal(item.starts_at),
             ends_at: fromDatetimeLocal(item.ends_at),
           })),
+          show_equipment_items: form.show_equipment_items.map((item) => ({
+            package_id: item.target_type === "package" ? item.target_id : null,
+            equipment_id: item.target_type === "equipment" ? item.target_id : null,
+            quantity: Number(item.quantity),
+            price_cents: centsFromDollars(item.price),
+          })),
         }),
       });
 
@@ -332,6 +450,8 @@ export default function ShowDetailPage() {
       setForm(formFromShow(show));
       setParameters(show.parameters ?? []);
       setLaborRates(show.labor_rates ?? []);
+      setInventoryItems(show.inventory_items ?? []);
+      setPackages(show.packages ?? []);
       setVenueName(show.venue_name ?? "");
 
       if (stayOnPage) {
@@ -628,6 +748,135 @@ export default function ShowDetailPage() {
 
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <div className="mt-6 border-t border-white/10 pt-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold">Equipment & Packages</h2>
+                  <p className="mt-1 text-sm text-white/55">Add rental equipment or packages with quantity and optional custom pricing.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => addShowEquipmentItem("equipment")}
+                    disabled={inventoryItems.length === 0}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add equipment
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addShowEquipmentItem("package")}
+                    disabled={packages.length === 0}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add package
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-4">
+                {form.show_equipment_items.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
+                    No equipment or packages added yet.
+                  </div>
+                )}
+
+                {form.show_equipment_items.map((item, index) => {
+                  const options = item.target_type === "package" ? packages : inventoryItems;
+                  const defaultPriceCents = showEquipmentDefaultPrice(item);
+                  const quantity = Number(item.quantity) || 0;
+                  const effectivePriceCents = centsFromDollars(item.price) ?? defaultPriceCents;
+                  const lineTotalCents = effectivePriceCents * quantity;
+
+                  return (
+                    <div key={item.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">
+                      <div className="grid gap-4 md:grid-cols-[10rem_minmax(14rem,1fr)_7rem_9rem_8rem_2.5rem] md:items-end">
+                        <label className="text-sm text-white/75">
+                          Type
+                          <select
+                            value={item.target_type}
+                            onChange={(event) => updateShowEquipmentTargetType(index, event.target.value as ShowEquipmentTargetType)}
+                            className={`${fieldClass()} h-10`}
+                          >
+                            <option value="equipment">Equipment</option>
+                            <option value="package">Package</option>
+                          </select>
+                        </label>
+
+                        <label className="text-sm text-white/75">
+                          Item
+                          <select
+                            value={item.target_id}
+                            onChange={(event) => updateShowEquipmentItem(index, { target_id: event.target.value })}
+                            className={`${fieldClass()} h-10`}
+                          >
+                            <option value="">
+                              {options.length === 0 ? `No ${item.target_type === "package" ? "packages" : "equipment"} available` : "Select item"}
+                            </option>
+                            {item.target_type === "package"
+                              ? packages.map((pkg) => (
+                                  <option key={pkg.id} value={pkg.id}>
+                                    {pkg.package_name}
+                                  </option>
+                                ))
+                              : inventoryItems.map((equipment) => (
+                                  <option key={equipment.id} value={equipment.id}>
+                                    {equipment.name}
+                                  </option>
+                                ))}
+                          </select>
+                        </label>
+
+                        <label className="text-sm text-white/75">
+                          Quantity
+                          <input
+                            value={item.quantity}
+                            onChange={(event) => updateShowEquipmentItem(index, { quantity: event.target.value })}
+                            className={`${fieldClass()} h-10`}
+                            inputMode="numeric"
+                          />
+                        </label>
+
+                        <label className="text-sm text-white/75">
+                          Price
+                          <input
+                            value={item.price}
+                            onChange={(event) => updateShowEquipmentItem(index, { price: event.target.value })}
+                            className={`${fieldClass()} h-10`}
+                            inputMode="decimal"
+                            placeholder={formatCurrencyFromCents(defaultPriceCents)}
+                          />
+                        </label>
+
+                        <div className="rounded-xl border border-white/15 bg-black/30 px-3 py-2">
+                          <div className="text-xs uppercase tracking-wide text-white/45">Line</div>
+                          <div className="mt-1 text-sm font-medium text-white">{formatCurrencyFromCents(lineTotalCents)}</div>
+                        </div>
+
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            onClick={() => removeShowEquipmentItem(index)}
+                            aria-label="Remove equipment line"
+                            title="Remove line"
+                            className="mt-1 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-red-300/25 bg-red-500/10 text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className="mt-2 text-xs text-white/45">
+                        Blank price uses default {formatCurrencyFromCents(defaultPriceCents)}.
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
