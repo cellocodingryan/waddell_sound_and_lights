@@ -10,6 +10,7 @@ import {
   createPackage,
   deleteInventoryItem,
   createVenue,
+  deleteClient,
   deleteLaborRate,
   deletePackage,
   deleteShow,
@@ -23,6 +24,7 @@ import {
   listVenues,
   permanentlyDeleteShow,
   restoreShow,
+  updateClient,
   updateVenue,
   updateInventoryItem,
   updateLaborRate,
@@ -47,6 +49,8 @@ quotesRouter.delete("/inventory-items/:id", requireAuth, deleteInventoryItem);
 
 quotesRouter.get("/clients", requireAuth, listClients);
 quotesRouter.post("/clients", requireAuth, createClient);
+quotesRouter.patch("/clients/:id", requireAuth, updateClient);
+quotesRouter.delete("/clients/:id", requireAuth, deleteClient);
 
 quotesRouter.get("/venues", requireAuth, listVenues);
 quotesRouter.post("/venues", requireAuth, createVenue);

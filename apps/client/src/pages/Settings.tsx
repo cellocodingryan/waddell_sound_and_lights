@@ -16,6 +16,7 @@ import {
   Settings as SettingsIcon,
   Trash2,
   Unlink,
+  UserRound,
 } from "lucide-react";
 import { useAuth } from "../AuthContext";
 
@@ -26,7 +27,7 @@ type CalendarStatus = {
   calendar_summary?: string;
 };
 
-type SettingsTab = "integrations" | "labor-rates" | "inventory" | "packages" | "venues";
+type SettingsTab = "integrations" | "labor-rates" | "inventory" | "packages" | "venues" | "clients";
 
 type LaborRate = {
   id: string;
@@ -151,6 +152,23 @@ type VenueForm = {
   power_notes: string;
 };
 
+type Client = {
+  id: string;
+  email: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  is_created: boolean;
+  created_at: string | null;
+};
+
+type ClientForm = {
+  id: string | null;
+  email: string;
+  first_name: string;
+  last_name: string;
+  is_created: boolean;
+};
+
 const emptyLaborRateForm: LaborRateForm = {
   id: null,
   name: "",
@@ -194,6 +212,14 @@ const emptyVenueForm: VenueForm = {
   load_in_notes: "",
   parking_notes: "",
   power_notes: "",
+};
+
+const emptyClientForm: ClientForm = {
+  id: null,
+  email: "",
+  first_name: "",
+  last_name: "",
+  is_created: false,
 };
 
 function joinValues(values: Array<string | number> | null | undefined) {
@@ -259,6 +285,16 @@ function venueToForm(venue: Venue): VenueForm {
     load_in_notes: venue.load_in_notes ?? "",
     parking_notes: venue.parking_notes ?? "",
     power_notes: venue.power_notes ?? "",
+  };
+}
+
+function clientToForm(client: Client): ClientForm {
+  return {
+    id: client.id,
+    email: client.email ?? "",
+    first_name: client.first_name ?? "",
+    last_name: client.last_name ?? "",
+    is_created: client.is_created,
   };
 }
 
@@ -339,6 +375,14 @@ function venuePayload(form: VenueForm) {
   };
 }
 
+function clientPayload(form: ClientForm) {
+  return {
+    first_name: form.first_name.trim(),
+    last_name: form.last_name.trim(),
+    email: form.email.trim(),
+  };
+}
+
 function laborRateFormKey(rate: LaborRateForm, index: number) {
   return rate.id ?? `new-${index}`;
 }
@@ -353,6 +397,16 @@ function packageFormKey(packageForm: PackageForm, index: number) {
 
 function venueFormKey(venue: VenueForm, index: number) {
   return venue.id ?? `new-${index}`;
+}
+
+function clientFormKey(client: ClientForm, index: number) {
+  return client.id ?? `new-${index}`;
+}
+
+function formatClientLabel(client: ClientForm) {
+  const name = [client.first_name, client.last_name].filter(Boolean).join(" ").trim();
+  if (name && client.email) return `${name} (${client.email})`;
+  return name || client.email || "New client";
 }
 
 function formatBaseRate(value: string) {
@@ -419,6 +473,11 @@ export default function SettingsPage() {
   const [venuesSavingId, setVenuesSavingId] = useState<string | null>(null);
   const [venuesMessage, setVenuesMessage] = useState<string | null>(null);
   const [expandedVenueId, setExpandedVenueId] = useState<string | null>(null);
+  const [clients, setClients] = useState<ClientForm[]>([]);
+  const [clientsLoading, setClientsLoading] = useState(false);
+  const [clientsSavingId, setClientsSavingId] = useState<string | null>(null);
+  const [clientsMessage, setClientsMessage] = useState<string | null>(null);
+  const [expandedClientId, setExpandedClientId] = useState<string | null>(null);
   const calendarConfigured = Boolean(calendarStatus?.configured);
   const calendarConnected = Boolean(calendarStatus?.connected);
 
@@ -464,6 +523,37 @@ export default function SettingsPage() {
     }
 
     loadCalendarStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  useEffect(() => {
+    if (!user || authLoading) return;
+
+    let cancelled = false;
+
+    async function loadClients() {
+      setClientsLoading(true);
+
+      try {
+        const res = await fetch("/api/quotes/clients", {
+          credentials: "include",
+        });
+        const data = await res.json();
+
+        if (!cancelled) {
+          setClients((data.clients ?? []).map(clientToForm));
+        }
+      } catch {
+        if (!cancelled) setClientsMessage("Unable to load clients.");
+      } finally {
+        if (!cancelled) setClientsLoading(false);
+      }
+    }
+
+    loadClients();
 
     return () => {
       cancelled = true;
@@ -1128,6 +1218,87 @@ export default function SettingsPage() {
     }
   }
 
+  function updateClientForm(index: number, patch: Partial<ClientForm>) {
+    setClients((current) => current.map((client, clientIndex) => (
+      clientIndex === index ? { ...client, ...patch } : client
+    )));
+  }
+
+  function addClient() {
+    setActiveTab("clients");
+    setExpandedClientId("new-0");
+    setClients((current) => [{ ...emptyClientForm }, ...current]);
+  }
+
+  async function saveClient(index: number) {
+    const form = clients[index];
+    if (!form) return;
+
+    setClientsSavingId(form.id ?? `new-${index}`);
+    setClientsMessage(null);
+
+    try {
+      const res = await fetch(form.id ? `/api/quotes/clients/${form.id}` : "/api/quotes/clients", {
+        method: form.id ? "PATCH" : "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(clientPayload(form)),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setClientsMessage(data.error ? `Could not save client: ${data.error}` : "Could not save client.");
+        return;
+      }
+
+      setClients((current) => current.map((client, clientIndex) => (
+        clientIndex === index ? clientToForm(data.client) : client
+      )));
+      setExpandedClientId(data.client.id);
+      setClientsMessage("Client saved.");
+    } catch {
+      setClientsMessage("Unable to reach the server.");
+    } finally {
+      setClientsSavingId(null);
+    }
+  }
+
+  async function deleteClient(index: number) {
+    const form = clients[index];
+    if (!form) return;
+
+    if (!form.id) {
+      setClients((current) => current.filter((_, clientIndex) => clientIndex !== index));
+      setExpandedClientId(null);
+      return;
+    }
+
+    setClientsSavingId(form.id);
+    setClientsMessage(null);
+
+    try {
+      const res = await fetch(`/api/quotes/clients/${form.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setClientsMessage(data.error ? `Could not delete client: ${data.error}` : "Could not delete client.");
+        return;
+      }
+
+      setClients((current) => current.filter((_, clientIndex) => clientIndex !== index));
+      setExpandedClientId(null);
+      setClientsMessage("Client deleted.");
+    } catch {
+      setClientsMessage("Unable to reach the server.");
+    } finally {
+      setClientsSavingId(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
       <main className="mx-auto max-w-5xl">
@@ -1207,6 +1378,18 @@ export default function SettingsPage() {
           >
             <MapPin className="h-4 w-4" />
             Venues
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("clients")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+              activeTab === "clients"
+                ? "border-white/30 bg-white text-black"
+                : "border-white/15 bg-white/10 text-white/75 hover:text-white"
+            }`}
+          >
+            <UserRound className="h-4 w-4" />
+            Clients
           </button>
         </div>
 
@@ -2242,6 +2425,133 @@ export default function SettingsPage() {
                                 type="button"
                                 onClick={() => saveVenue(index)}
                                 disabled={saving}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                                Save
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeTab === "clients" && (
+          <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 md:px-6">
+              <div>
+                <h2 className="text-lg font-semibold">Clients</h2>
+                <p className="mt-1 text-sm text-white/60">
+                  Manage users and possible clients that can be attached to shows.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addClient}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+              >
+                <Plus className="h-4 w-4" />
+                Add client
+              </button>
+            </div>
+
+            <div className="p-4 md:p-6">
+              {clientsMessage && (
+                <p className="mb-4 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/75">
+                  {clientsMessage}
+                </p>
+              )}
+
+              {clientsLoading ? (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading clients
+                </div>
+              ) : clients.length === 0 ? (
+                <div className="rounded-xl border border-white/15 bg-black/25 px-4 py-6 text-sm text-white/60">
+                  No clients yet.
+                </div>
+              ) : (
+                <div className="grid gap-4">
+                  {clients.map((client, index) => {
+                    const clientKey = clientFormKey(client, index);
+                    const saving = clientsSavingId === clientKey;
+                    const expanded = expandedClientId === clientKey;
+
+                    return (
+                      <div key={clientKey} className="rounded-xl border border-white/15 bg-black/25 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {formatClientLabel(client)}
+                            </div>
+                            <div className="mt-1 text-sm text-white/60">
+                              {client.is_created ? "Registered user" : "Possible client"}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedClientId(expanded ? null : clientKey)}
+                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                          >
+                            {expanded ? "Done" : "Edit"}
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <>
+                            <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
+                              <label className="text-sm text-white/75">
+                                First name
+                                <input
+                                  value={client.first_name}
+                                  onChange={(event) => updateClientForm(index, { first_name: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Last name
+                                <input
+                                  value={client.last_name}
+                                  onChange={(event) => updateClientForm(index, { last_name: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Email
+                                <input
+                                  value={client.email}
+                                  onChange={(event) => updateClientForm(index, { email: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  inputMode="email"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => deleteClient(index)}
+                                disabled={saving || client.is_created}
+                                title={client.is_created ? "Registered users cannot be deleted here" : "Delete client"}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveClient(index)}
+                                disabled={saving || !client.first_name.trim()}
                                 className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

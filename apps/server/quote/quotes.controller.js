@@ -476,6 +476,67 @@ export async function createClient(req, res) {
   }
 }
 
+export async function updateClient(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_client_id" });
+
+  const normalized = normalizeClientInput(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const input = normalized.client;
+
+  try {
+    const existing = await pool.query(
+      `select id from users where id = $1`,
+      [id]
+    );
+    if (existing.rowCount === 0) return res.status(404).json({ error: "not_found" });
+
+    const result = await pool.query(
+      `
+        update users
+        set
+          email = $2,
+          first_name = $3,
+          last_name = $4
+        where id = $1
+        returning id, email, first_name, last_name, is_created, created_at
+      `,
+      [id, input.email, input.firstName, input.lastName]
+    );
+
+    return res.json({ client: result.rows[0] });
+  } catch (err) {
+    if (err.code === "23505") {
+      return res.status(409).json({ error: "email_exists" });
+    }
+    logRequestError(req, err, "Updating client failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function deleteClient(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_client_id" });
+  if (id === req.session?.user?.id) return res.status(400).json({ error: "cannot_delete_current_user" });
+
+  try {
+    const existing = await pool.query(
+      `select is_created from users where id = $1`,
+      [id]
+    );
+    const user = existing.rows[0];
+    if (!user) return res.status(404).json({ error: "not_found" });
+    if (user.is_created) return res.status(400).json({ error: "cannot_delete_registered_user" });
+
+    await pool.query(`delete from users where id = $1`, [id]);
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Deleting client failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
 export async function listVenues(req, res) {
   try {
     const result = await pool.query(
