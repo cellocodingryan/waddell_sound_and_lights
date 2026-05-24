@@ -205,6 +205,19 @@ function normalizeMoneyCents(value) {
   return number;
 }
 
+function normalizeOptionalMoneyCents(value) {
+  if (value == null || value === "") return null;
+  return normalizeMoneyCents(value);
+}
+
+function normalizeDiscountPercent(value) {
+  if (value == null || value === "") return 0;
+
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || number > 100) return undefined;
+  return Math.round(number * 100) / 100;
+}
+
 function normalizeInventoryItem(body) {
   const name = cleanText(body.name);
   const totalQuantity = Number(body.total_quantity);
@@ -1031,6 +1044,8 @@ export async function listShows(req, res) {
           s.title,
           s.status,
           s.location_text,
+          s.subtotal_override_cents,
+          s.discount_percent,
           s.created_at,
           s.updated_at,
           v.name as venue_name,
@@ -1103,6 +1118,8 @@ async function selectShowById(showId) {
           s.title,
           s.status,
           s.location_text,
+          s.subtotal_override_cents,
+          s.discount_percent,
           s.created_at,
           s.updated_at,
           v.name as venue_name,
@@ -1270,9 +1287,19 @@ export async function updateShow(req, res) {
   const title = cleanText(body.title) || null;
   const status = cleanText(body.status);
   const locationText = cleanText(body.location_text) || null;
+  const subtotalOverrideCents = normalizeOptionalMoneyCents(body.subtotal_override_cents);
+  const discountPercent = normalizeDiscountPercent(body.discount_percent);
 
   if (!allowedShowStatus.has(status)) {
     return res.status(400).json({ error: "invalid_status" });
+  }
+
+  if (subtotalOverrideCents === undefined) {
+    return res.status(400).json({ error: "invalid_subtotal_override" });
+  }
+
+  if (discountPercent === undefined) {
+    return res.status(400).json({ error: "invalid_discount_percent" });
   }
 
   const normalizedScheduleItems = normalizeScheduleItems(body.schedule_items);
@@ -1304,11 +1331,13 @@ export async function updateShow(req, res) {
           title = $2,
           status = $3,
           location_text = $4,
+          subtotal_override_cents = $5,
+          discount_percent = $6,
           updated_at = now()
         where id = $1
         returning id
       `,
-      [showId, title, status, locationText]
+      [showId, title, status, locationText, subtotalOverrideCents, discountPercent]
     );
 
     if (updateResult.rowCount === 0) {

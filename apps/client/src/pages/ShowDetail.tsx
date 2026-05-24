@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { useAuth } from "../AuthContext";
@@ -30,6 +30,8 @@ type ShowForm = {
   title: string;
   status: ShowStatus;
   location_text: string;
+  subtotal_override: string;
+  discount_percent: string;
   parameters: Record<string, string>;
   schedule_items: ScheduleItemForm[];
   show_equipment_items: ShowEquipmentItemForm[];
@@ -100,6 +102,8 @@ type ShowResponse = {
   title?: string | null;
   status?: ShowStatus;
   location_text?: string | null;
+  subtotal_override_cents?: number | null;
+  discount_percent?: string | number | null;
   created_at?: string;
   updated_at?: string;
   venue_name?: string | null;
@@ -115,6 +119,8 @@ const emptyForm: ShowForm = {
   title: "",
   status: "QUOTE",
   location_text: "",
+  subtotal_override: "",
+  discount_percent: "0",
   parameters: {},
   schedule_items: [],
   show_equipment_items: [],
@@ -185,6 +191,55 @@ function centsFromDollars(value: string) {
   return Number.isFinite(amount) ? Math.round(amount * 100) : null;
 }
 
+function numberFromInput(value: string | number | null | undefined) {
+  if (value == null || value === "") return 0;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function hoursBetween(startValue: string, endValue: string) {
+  if (!startValue || !endValue) return 0;
+
+  const start = new Date(startValue);
+  const end = new Date(endValue);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return 0;
+
+  return (end.getTime() - start.getTime()) / 36e5;
+}
+
+function minimumBillableHours(rate: LaborRate) {
+  const minimums = (rate.possible_minimum_hours ?? [])
+    .map((value) => numberFromInput(value))
+    .filter((value) => value > 0)
+    .sort((a, b) => a - b);
+
+  return minimums[0] ?? 0;
+}
+
+function billableHours(hours: number, rate: LaborRate) {
+  if (hours <= 0) return 0;
+  return Math.max(hours, minimumBillableHours(rate));
+}
+
+function laborCostForScheduleItem(item: ScheduleItemForm, laborRates: LaborRate[]) {
+  const rate = laborRates.find((candidate) => candidate.id === item.labor_rate_id);
+  if (!rate) return 0;
+
+  const hours = billableHours(hoursBetween(item.starts_at, item.ends_at), rate);
+  const overtimeAfterHours = rate.overtime_after_hours == null
+    ? minimumBillableHours(rate)
+    : numberFromInput(rate.overtime_after_hours);
+
+  if (overtimeAfterHours <= 0) {
+    return Math.round(hours * rate.rate_cents * 1.5);
+  }
+
+  const regularHours = Math.min(hours, overtimeAfterHours);
+  const overtimeHours = Math.max(hours - overtimeAfterHours, 0);
+
+  return Math.round((regularHours * rate.rate_cents) + (overtimeHours * rate.rate_cents * 1.5));
+}
+
 function optionValue(parameterKey: string, optionKey: string) {
   const prefix = `${parameterKey}:`;
   return optionKey.startsWith(prefix) ? optionKey.slice(prefix.length) : optionKey;
@@ -195,6 +250,8 @@ function formFromShow(show: ShowResponse): ShowForm {
     title: show.title ?? "",
     status: show.status ?? "QUOTE",
     location_text: show.location_text ?? "",
+    subtotal_override: dollarsFromCents(show.subtotal_override_cents),
+    discount_percent: String(show.discount_percent ?? 0),
     parameters: Object.fromEntries(
       (show.parameters ?? []).map((parameter) => [parameter.key, parameter.value ?? ""])
     ),
@@ -247,6 +304,22 @@ export default function ShowDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const returnTo = getReturnTo(location.state);
+  const equipmentCostCents = useMemo(() => (
+    form.show_equipment_items.reduce((total, item) => {
+      const quantity = Number(item.quantity) || 0;
+      const effectivePriceCents = centsFromDollars(item.price) ?? showEquipmentDefaultPrice(item);
+      return total + effectivePriceCents * quantity;
+    }, 0)
+  ), [form.show_equipment_items, inventoryItems, packages]);
+  const laborCostCents = useMemo(() => (
+    form.schedule_items.reduce((total, item) => total + laborCostForScheduleItem(item, laborRates), 0)
+  ), [form.schedule_items, laborRates]);
+  const calculatedSubtotalCents = laborCostCents + equipmentCostCents;
+  const agreedSubtotalCents = centsFromDollars(form.subtotal_override);
+  const effectiveSubtotalCents = agreedSubtotalCents ?? calculatedSubtotalCents;
+  const discountPercent = Math.min(Math.max(numberFromInput(form.discount_percent), 0), 100);
+  const discountCents = Math.round(effectiveSubtotalCents * (discountPercent / 100));
+  const totalCents = Math.max(effectiveSubtotalCents - discountCents, 0);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -426,6 +499,8 @@ export default function ShowDetailPage() {
         },
         body: JSON.stringify({
           ...form,
+          subtotal_override_cents: centsFromDollars(form.subtotal_override),
+          discount_percent: numberFromInput(form.discount_percent),
           schedule_items: form.schedule_items.map((item) => ({
             ...item,
             starts_at: fromDatetimeLocal(item.starts_at),
@@ -877,6 +952,78 @@ export default function ShowDetailPage() {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="mt-6 border-t border-white/10 pt-6">
+              <h2 className="text-lg font-semibold">Costs</h2>
+              <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_1.2fr]">
+                <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
+                  <div className="text-xs uppercase tracking-wide text-white/45">Labor</div>
+                  <div className="mt-2 text-2xl font-semibold">{formatCurrencyFromCents(laborCostCents)}</div>
+                  <p className="mt-1 text-xs text-white/45">Calculated from scheduled event times and selected labor rates.</p>
+                </div>
+
+                <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
+                  <div className="text-xs uppercase tracking-wide text-white/45">Equipment</div>
+                  <div className="mt-2 text-2xl font-semibold">{formatCurrencyFromCents(equipmentCostCents)}</div>
+                  <p className="mt-1 text-xs text-white/45">Calculated from equipment and package line totals.</p>
+                </div>
+
+                <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs uppercase tracking-wide text-white/45">Calculated subtotal</div>
+                      <div className="mt-1 text-base font-medium">{formatCurrencyFromCents(calculatedSubtotalCents)}</div>
+                    </div>
+                    {agreedSubtotalCents != null && (
+                      <button
+                        type="button"
+                        onClick={() => updateField("subtotal_override", "")}
+                        className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white/75 transition hover:border-white/40 hover:text-white"
+                      >
+                        Clear override
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <label className="text-sm text-white/75">
+                      Agreed subtotal
+                      <input
+                        value={form.subtotal_override}
+                        onChange={(event) => updateField("subtotal_override", event.target.value)}
+                        className={`${fieldClass()} h-10`}
+                        inputMode="decimal"
+                        placeholder={formatCurrencyFromCents(calculatedSubtotalCents)}
+                      />
+                    </label>
+
+                    <label className="text-sm text-white/75">
+                      Percent off
+                      <input
+                        value={form.discount_percent}
+                        onChange={(event) => updateField("discount_percent", event.target.value)}
+                        className={`${fieldClass()} h-10`}
+                        inputMode="decimal"
+                        min="0"
+                        max="100"
+                        type="number"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="mt-4 border-t border-white/10 pt-3 text-sm">
+                    <div className="flex justify-between gap-3 text-white/65">
+                      <span>Discount</span>
+                      <span>{formatCurrencyFromCents(discountCents)}</span>
+                    </div>
+                    <div className="mt-2 flex justify-between gap-3 text-base font-semibold text-white">
+                      <span>Total</span>
+                      <span>{formatCurrencyFromCents(totalCents)}</span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 

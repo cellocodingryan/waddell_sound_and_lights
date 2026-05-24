@@ -98,6 +98,26 @@ alter table shows
 alter table shows
   add column if not exists updated_at timestamptz not null default now();
 
+alter table shows
+  add column if not exists subtotal_override_cents int;
+
+alter table shows
+  add column if not exists discount_percent numeric(5,2) not null default 0;
+
+alter table shows
+  drop constraint if exists shows_subtotal_override_cents_check;
+
+alter table shows
+  add constraint shows_subtotal_override_cents_check
+  check (subtotal_override_cents is null or subtotal_override_cents >= 0);
+
+alter table shows
+  drop constraint if exists shows_discount_percent_check;
+
+alter table shows
+  add constraint shows_discount_percent_check
+  check (discount_percent >= 0 and discount_percent <= 100);
+
 create table if not exists show_schedule_items (
   id uuid primary key default gen_random_uuid(),
   show_id uuid not null references shows(id) on delete cascade,
@@ -615,6 +635,6 @@ create index if not exists show_schedule_items_labor_rate_idx
 
 
 /* session table auto-created by connect-pg-simple if missing */
-/* docker exec -i waddell-sound-and-lights-db-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
+/* docker exec -i waddell-sound-and-lights-db-1 psql -U postgres_production -d wsl -f - < apps/server/schema.sql */
 
 /* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
