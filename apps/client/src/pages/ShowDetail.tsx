@@ -29,6 +29,7 @@ type ShowParameter = {
 type ShowForm = {
   title: string;
   status: ShowStatus;
+  venue_id: string;
   location_text: string;
   subtotal_override: string;
   discount_percent: string;
@@ -112,10 +113,36 @@ type PackageOption = {
   default_rental_price_cents: number;
 };
 
+type VenueOption = {
+  id: string;
+  name: string;
+  address_line1: string | null;
+  address_line2: string | null;
+  city: string | null;
+  state: string | null;
+  postal_code: string | null;
+  contact_name: string | null;
+  contact_email: string | null;
+  contact_phone: string | null;
+};
+
+type NewVenueForm = {
+  name: string;
+  address_line1: string;
+  address_line2: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  contact_name: string;
+  contact_email: string;
+  contact_phone: string;
+};
+
 type ShowResponse = {
   id: string;
   title?: string | null;
   status?: ShowStatus;
+  venue_id?: string | null;
   location_text?: string | null;
   subtotal_override_cents?: number | null;
   discount_percent?: string | number | null;
@@ -128,17 +155,31 @@ type ShowResponse = {
   labor_rates?: LaborRate[];
   inventory_items?: InventoryItemOption[];
   packages?: PackageOption[];
+  venues?: VenueOption[];
 };
 
 const emptyForm: ShowForm = {
   title: "",
   status: "QUOTE",
+  venue_id: "",
   location_text: "",
   subtotal_override: "",
   discount_percent: "0",
   parameters: {},
   schedule_items: [],
   show_equipment_items: [],
+};
+
+const emptyNewVenueForm: NewVenueForm = {
+  name: "",
+  address_line1: "",
+  address_line2: "",
+  city: "",
+  state: "",
+  postal_code: "",
+  contact_name: "",
+  contact_email: "",
+  contact_phone: "",
 };
 
 const scheduleItemTypeOptions: Array<{ value: ScheduleItemType; label: string }> = [
@@ -335,6 +376,7 @@ function formFromShow(show: ShowResponse): ShowForm {
   return {
     title: show.title ?? "",
     status: show.status ?? "QUOTE",
+    venue_id: show.venue_id ?? "",
     location_text: show.location_text ?? "",
     subtotal_override: dollarsFromCents(show.subtotal_override_cents),
     discount_percent: String(show.discount_percent ?? 0),
@@ -384,7 +426,10 @@ export default function ShowDetailPage() {
   const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItemOption[]>([]);
   const [packages, setPackages] = useState<PackageOption[]>([]);
-  const [venueName, setVenueName] = useState("");
+  const [venues, setVenues] = useState<VenueOption[]>([]);
+  const [addingVenue, setAddingVenue] = useState(false);
+  const [newVenue, setNewVenue] = useState<NewVenueForm>(emptyNewVenueForm);
+  const [creatingVenue, setCreatingVenue] = useState(false);
   const [createdAt, setCreatedAt] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -460,7 +505,7 @@ export default function ShowDetailPage() {
         setLaborRates(show.labor_rates ?? []);
         setInventoryItems(show.inventory_items ?? []);
         setPackages(show.packages ?? []);
-        setVenueName(show.venue_name ?? "");
+        setVenues(show.venues ?? []);
         setCreatedAt(show.created_at ?? "");
       } catch {
         if (!cancelled) setError("Unable to reach the server.");
@@ -488,6 +533,44 @@ export default function ShowDetailPage() {
         [key]: value,
       },
     }));
+  }
+
+  function updateNewVenueField<K extends keyof NewVenueForm>(key: K, value: NewVenueForm[K]) {
+    setNewVenue((current) => ({ ...current, [key]: value }));
+  }
+
+  async function createVenue() {
+    setCreatingVenue(true);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/quotes/venues", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(newVenue),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.venue?.id) {
+        setError(data.error ? `Could not create venue: ${data.error}` : "Could not create venue.");
+        return;
+      }
+
+      const venue: VenueOption = data.venue;
+      setVenues((current) => [...current, venue].sort((a, b) => a.name.localeCompare(b.name)));
+      updateField("venue_id", venue.id);
+      setNewVenue(emptyNewVenueForm);
+      setAddingVenue(false);
+      setSavedMessage("Venue added.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setCreatingVenue(false);
+    }
   }
 
   function addScheduleItem(itemType: ScheduleItemType = "show") {
@@ -633,7 +716,7 @@ export default function ShowDetailPage() {
       setLaborRates(show.labor_rates ?? []);
       setInventoryItems(show.inventory_items ?? []);
       setPackages(show.packages ?? []);
-      setVenueName(show.venue_name ?? "");
+      setVenues(show.venues ?? []);
 
       if (stayOnPage) {
         setSavedMessage("Show saved.");
@@ -811,10 +894,31 @@ export default function ShowDetailPage() {
                 </select>
               </label>
 
-              <label className="text-sm text-white/75">
-                Venue
-                <input value={venueName || "No venue associated"} readOnly className={`${fieldClass()} text-white/50`} />
-              </label>
+              <div className="text-sm text-white/75">
+                <div className="flex items-center justify-between gap-3">
+                  <span>Venue</span>
+                  <button
+                    type="button"
+                    onClick={() => setAddingVenue((current) => !current)}
+                    className="inline-flex items-center gap-1.5 text-xs text-white/60 transition hover:text-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add venue
+                  </button>
+                </div>
+                <select
+                  value={form.venue_id}
+                  onChange={(event) => updateField("venue_id", event.target.value)}
+                  className={fieldClass()}
+                >
+                  <option value="">{venues.length === 0 ? "No venues yet" : "Select venue"}</option>
+                  {venues.map((venue) => (
+                    <option key={venue.id} value={venue.id}>
+                      {venue.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               <label className="text-sm text-white/75">
                 Show location text
@@ -826,6 +930,123 @@ export default function ShowDetailPage() {
               </label>
 
             </div>
+
+            {addingVenue && (
+              <div className="mt-4 rounded-xl border border-white/15 bg-black/20 p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <h2 className="text-base font-semibold">Add Venue</h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingVenue(false);
+                      setNewVenue(emptyNewVenueForm);
+                    }}
+                    className="text-sm text-white/55 transition hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                </div>
+
+                <div className="mt-4 grid gap-4 md:grid-cols-2">
+                  <label className="text-sm text-white/75">
+                    Venue name
+                    <input
+                      value={newVenue.name}
+                      onChange={(event) => updateNewVenueField("name", event.target.value)}
+                      className={fieldClass()}
+                      placeholder="The venue name"
+                    />
+                  </label>
+
+                  <label className="text-sm text-white/75">
+                    Address line 1
+                    <input
+                      value={newVenue.address_line1}
+                      onChange={(event) => updateNewVenueField("address_line1", event.target.value)}
+                      className={fieldClass()}
+                    />
+                  </label>
+
+                  <label className="text-sm text-white/75">
+                    Address line 2
+                    <input
+                      value={newVenue.address_line2}
+                      onChange={(event) => updateNewVenueField("address_line2", event.target.value)}
+                      className={fieldClass()}
+                    />
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_5rem_7rem]">
+                    <label className="text-sm text-white/75">
+                      City
+                      <input
+                        value={newVenue.city}
+                        onChange={(event) => updateNewVenueField("city", event.target.value)}
+                        className={fieldClass()}
+                      />
+                    </label>
+
+                    <label className="text-sm text-white/75">
+                      State
+                      <input
+                        value={newVenue.state}
+                        onChange={(event) => updateNewVenueField("state", event.target.value)}
+                        className={fieldClass()}
+                      />
+                    </label>
+
+                    <label className="text-sm text-white/75">
+                      ZIP
+                      <input
+                        value={newVenue.postal_code}
+                        onChange={(event) => updateNewVenueField("postal_code", event.target.value)}
+                        className={fieldClass()}
+                      />
+                    </label>
+                  </div>
+
+                  <label className="text-sm text-white/75">
+                    Contact name
+                    <input
+                      value={newVenue.contact_name}
+                      onChange={(event) => updateNewVenueField("contact_name", event.target.value)}
+                      className={fieldClass()}
+                    />
+                  </label>
+
+                  <label className="text-sm text-white/75">
+                    Contact email
+                    <input
+                      value={newVenue.contact_email}
+                      onChange={(event) => updateNewVenueField("contact_email", event.target.value)}
+                      className={fieldClass()}
+                      inputMode="email"
+                    />
+                  </label>
+
+                  <label className="text-sm text-white/75">
+                    Contact phone
+                    <input
+                      value={newVenue.contact_phone}
+                      onChange={(event) => updateNewVenueField("contact_phone", event.target.value)}
+                      className={fieldClass()}
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={createVenue}
+                    disabled={creatingVenue || !newVenue.name.trim()}
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {creatingVenue ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    Save venue
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="mt-6 border-t border-white/10 pt-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

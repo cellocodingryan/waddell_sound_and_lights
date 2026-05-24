@@ -285,6 +285,221 @@ function normalizeInventoryItem(body) {
   };
 }
 
+function normalizeVenue(body) {
+  const name = cleanText(body.name);
+  const addressLine1 = cleanText(body.address_line1) || null;
+  const addressLine2 = cleanText(body.address_line2) || null;
+  const city = cleanText(body.city) || null;
+  const state = cleanText(body.state) || null;
+  const postalCode = cleanText(body.postal_code) || null;
+  const contactName = cleanText(body.contact_name) || null;
+  const contactEmail = cleanText(body.contact_email) || null;
+  const contactPhone = cleanText(body.contact_phone) || null;
+  const loadInNotes = cleanText(body.load_in_notes) || null;
+  const parkingNotes = cleanText(body.parking_notes) || null;
+  const powerNotes = cleanText(body.power_notes) || null;
+
+  if (!name) return { error: "invalid_venue" };
+  if (contactEmail && !isEmail(contactEmail)) return { error: "invalid_venue_email" };
+
+  return {
+    venue: {
+      name,
+      addressLine1,
+      addressLine2,
+      city,
+      state,
+      postalCode,
+      contactName,
+      contactEmail,
+      contactPhone,
+      loadInNotes,
+      parkingNotes,
+      powerNotes,
+    },
+  };
+}
+
+export async function listVenues(req, res) {
+  try {
+    const result = await pool.query(
+      `
+        select
+          id,
+          name,
+          address_line1,
+          address_line2,
+          city,
+          state,
+          postal_code,
+          contact_name,
+          contact_email,
+          contact_phone,
+          load_in_notes,
+          parking_notes,
+          power_notes,
+          created_at,
+          updated_at
+        from venues
+        order by lower(name), name
+      `
+    );
+
+    return res.json({ venues: result.rows });
+  } catch (err) {
+    logRequestError(req, err, "Listing venues failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function createVenue(req, res) {
+  const normalized = normalizeVenue(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const venue = normalized.venue;
+
+  try {
+    const result = await pool.query(
+      `
+        insert into venues (
+          name,
+          address_line1,
+          address_line2,
+          city,
+          state,
+          postal_code,
+          contact_name,
+          contact_email,
+          contact_phone,
+          load_in_notes,
+          parking_notes,
+          power_notes
+        )
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        returning
+          id,
+          name,
+          address_line1,
+          address_line2,
+          city,
+          state,
+          postal_code,
+          contact_name,
+          contact_email,
+          contact_phone,
+          load_in_notes,
+          parking_notes,
+          power_notes,
+          created_at,
+          updated_at
+      `,
+      [
+        venue.name,
+        venue.addressLine1,
+        venue.addressLine2,
+        venue.city,
+        venue.state,
+        venue.postalCode,
+        venue.contactName,
+        venue.contactEmail,
+        venue.contactPhone,
+        venue.loadInNotes,
+        venue.parkingNotes,
+        venue.powerNotes,
+      ]
+    );
+
+    return res.status(201).json({ venue: result.rows[0] });
+  } catch (err) {
+    logRequestError(req, err, "Creating venue failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function updateVenue(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_venue_id" });
+
+  const normalized = normalizeVenue(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const venue = normalized.venue;
+
+  try {
+    const result = await pool.query(
+      `
+        update venues
+        set
+          name = $2,
+          address_line1 = $3,
+          address_line2 = $4,
+          city = $5,
+          state = $6,
+          postal_code = $7,
+          contact_name = $8,
+          contact_email = $9,
+          contact_phone = $10,
+          load_in_notes = $11,
+          parking_notes = $12,
+          power_notes = $13,
+          updated_at = now()
+        where id = $1
+        returning
+          id,
+          name,
+          address_line1,
+          address_line2,
+          city,
+          state,
+          postal_code,
+          contact_name,
+          contact_email,
+          contact_phone,
+          load_in_notes,
+          parking_notes,
+          power_notes,
+          created_at,
+          updated_at
+      `,
+      [
+        id,
+        venue.name,
+        venue.addressLine1,
+        venue.addressLine2,
+        venue.city,
+        venue.state,
+        venue.postalCode,
+        venue.contactName,
+        venue.contactEmail,
+        venue.contactPhone,
+        venue.loadInNotes,
+        venue.parkingNotes,
+        venue.powerNotes,
+      ]
+    );
+
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ venue: result.rows[0] });
+  } catch (err) {
+    logRequestError(req, err, "Updating venue failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function deleteVenue(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_venue_id" });
+
+  try {
+    const result = await pool.query(`delete from venues where id = $1`, [id]);
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Deleting venue failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
 function normalizePackage(body) {
   const packageName = cleanText(body.package_name);
   const rawItems = Array.isArray(body.items) ? body.items : undefined;
@@ -1132,9 +1347,14 @@ export async function createShow(req, res) {
   const title = cleanText(body.title) || null;
   const status = cleanText(body.status) || "QUOTE";
   const locationText = cleanText(body.location_text) || null;
+  const venueId = cleanText(body.venue_id) || null;
 
   if (!allowedShowStatus.has(status)) {
     return res.status(400).json({ error: "invalid_status" });
+  }
+
+  if (venueId && !uuidPattern.test(venueId)) {
+    return res.status(400).json({ error: "invalid_venue_id" });
   }
 
   try {
@@ -1143,12 +1363,13 @@ export async function createShow(req, res) {
         insert into shows (
           title,
           status,
-          location_text
+          location_text,
+          venue_id
         )
-        values ($1, $2, $3)
+        values ($1, $2, $3, $4)
         returning id
       `,
-      [title, status, locationText]
+      [title, status, locationText, venueId]
     );
 
     const show = await selectShowById(result.rows[0].id);
@@ -1236,6 +1457,7 @@ async function selectShowById(showId) {
     showEquipmentItemsResult,
     inventoryItemsResult,
     packagesResult,
+    venuesResult,
   ] = await Promise.all([
     pool.query(
       `
@@ -1271,6 +1493,7 @@ async function selectShowById(showId) {
           s.id,
           s.title,
           s.status,
+          s.venue_id,
           s.location_text,
           s.subtotal_override_cents,
           s.discount_percent,
@@ -1424,6 +1647,28 @@ async function selectShowById(showId) {
         order by lower(package_name), package_name
       `
     ),
+    pool.query(
+      `
+        select
+          id,
+          name,
+          address_line1,
+          address_line2,
+          city,
+          state,
+          postal_code,
+          contact_name,
+          contact_email,
+          contact_phone,
+          load_in_notes,
+          parking_notes,
+          power_notes,
+          created_at,
+          updated_at
+        from venues
+        order by lower(name), name
+      `
+    ),
   ]);
 
   const show = showResult.rows[0] ?? null;
@@ -1437,6 +1682,7 @@ async function selectShowById(showId) {
     show_equipment_items: showEquipmentItemsResult.rows,
     inventory_items: inventoryItemsResult.rows,
     packages: packagesResult.rows,
+    venues: venuesResult.rows,
   };
 }
 
@@ -1457,6 +1703,7 @@ export async function updateShow(req, res) {
   const title = cleanText(body.title) || null;
   const status = cleanText(body.status);
   const locationText = cleanText(body.location_text) || null;
+  const venueId = cleanText(body.venue_id) || null;
   const subtotalOverrideCents = normalizeOptionalMoneyCents(body.subtotal_override_cents);
   const discountPercent = normalizeDiscountPercent(body.discount_percent);
 
@@ -1470,6 +1717,10 @@ export async function updateShow(req, res) {
 
   if (discountPercent === undefined) {
     return res.status(400).json({ error: "invalid_discount_percent" });
+  }
+
+  if (venueId && !uuidPattern.test(venueId)) {
+    return res.status(400).json({ error: "invalid_venue_id" });
   }
 
   const normalizedScheduleItems = normalizeScheduleItems(body.schedule_items);
@@ -1501,13 +1752,14 @@ export async function updateShow(req, res) {
           title = $2,
           status = $3,
           location_text = $4,
-          subtotal_override_cents = $5,
-          discount_percent = $6,
+          venue_id = $5,
+          subtotal_override_cents = $6,
+          discount_percent = $7,
           updated_at = now()
         where id = $1
         returning id
       `,
-      [showId, title, status, locationText, subtotalOverrideCents, discountPercent]
+      [showId, title, status, locationText, venueId, subtotalOverrideCents, discountPercent]
     );
 
     if (updateResult.rowCount === 0) {

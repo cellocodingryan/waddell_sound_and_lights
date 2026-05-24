@@ -8,16 +8,20 @@ import {
   createShow,
   createPackage,
   deleteInventoryItem,
+  createVenue,
   deleteLaborRate,
   deletePackage,
   deleteShow,
+  deleteVenue,
   getShow,
   listInventoryItems,
   listLaborRates,
   listPackages,
   listShows,
+  listVenues,
   permanentlyDeleteShow,
   restoreShow,
+  updateVenue,
   updateInventoryItem,
   updateLaborRate,
   updatePackage,
@@ -38,6 +42,11 @@ quotesRouter.get("/inventory-items", requireAuth, listInventoryItems);
 quotesRouter.post("/inventory-items", requireAuth, createInventoryItem);
 quotesRouter.patch("/inventory-items/:id", requireAuth, updateInventoryItem);
 quotesRouter.delete("/inventory-items/:id", requireAuth, deleteInventoryItem);
+
+quotesRouter.get("/venues", requireAuth, listVenues);
+quotesRouter.post("/venues", requireAuth, createVenue);
+quotesRouter.patch("/venues/:id", requireAuth, updateVenue);
+quotesRouter.delete("/venues/:id", requireAuth, deleteVenue);
 
 quotesRouter.get("/packages", requireAuth, listPackages);
 quotesRouter.post("/packages", requireAuth, createPackage);

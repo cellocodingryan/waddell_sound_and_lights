@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   DollarSign,
   Loader2,
+  MapPin,
   Package,
   Plus,
   Save,
@@ -25,7 +26,7 @@ type CalendarStatus = {
   calendar_summary?: string;
 };
 
-type SettingsTab = "integrations" | "labor-rates" | "inventory" | "packages";
+type SettingsTab = "integrations" | "labor-rates" | "inventory" | "packages" | "venues";
 
 type LaborRate = {
   id: string;
@@ -118,6 +119,38 @@ type PackageForm = {
   items: PackageItemForm[];
 };
 
+type Venue = {
+  id: string;
+  name: string;
+  address_line1: string | null;
+  address_line2: string | null;
+  city: string | null;
+  state: string | null;
+  postal_code: string | null;
+  contact_name: string | null;
+  contact_email: string | null;
+  contact_phone: string | null;
+  load_in_notes: string | null;
+  parking_notes: string | null;
+  power_notes: string | null;
+};
+
+type VenueForm = {
+  id: string | null;
+  name: string;
+  address_line1: string;
+  address_line2: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  contact_name: string;
+  contact_email: string;
+  contact_phone: string;
+  load_in_notes: string;
+  parking_notes: string;
+  power_notes: string;
+};
+
 const emptyLaborRateForm: LaborRateForm = {
   id: null,
   name: "",
@@ -145,6 +178,22 @@ const emptyPackageForm: PackageForm = {
   package_name: "",
   default_rental_price: "",
   items: [],
+};
+
+const emptyVenueForm: VenueForm = {
+  id: null,
+  name: "",
+  address_line1: "",
+  address_line2: "",
+  city: "",
+  state: "",
+  postal_code: "",
+  contact_name: "",
+  contact_email: "",
+  contact_phone: "",
+  load_in_notes: "",
+  parking_notes: "",
+  power_notes: "",
 };
 
 function joinValues(values: Array<string | number> | null | undefined) {
@@ -192,6 +241,24 @@ function packageToForm(packageRecord: PackageRecord): PackageForm {
       inventory_item_id: item.inventory_item_id,
       quantity: String(item.quantity),
     })),
+  };
+}
+
+function venueToForm(venue: Venue): VenueForm {
+  return {
+    id: venue.id,
+    name: venue.name,
+    address_line1: venue.address_line1 ?? "",
+    address_line2: venue.address_line2 ?? "",
+    city: venue.city ?? "",
+    state: venue.state ?? "",
+    postal_code: venue.postal_code ?? "",
+    contact_name: venue.contact_name ?? "",
+    contact_email: venue.contact_email ?? "",
+    contact_phone: venue.contact_phone ?? "",
+    load_in_notes: venue.load_in_notes ?? "",
+    parking_notes: venue.parking_notes ?? "",
+    power_notes: venue.power_notes ?? "",
   };
 }
 
@@ -255,6 +322,23 @@ function packagePayload(form: PackageForm) {
   };
 }
 
+function venuePayload(form: VenueForm) {
+  return {
+    name: form.name.trim(),
+    address_line1: form.address_line1.trim(),
+    address_line2: form.address_line2.trim(),
+    city: form.city.trim(),
+    state: form.state.trim(),
+    postal_code: form.postal_code.trim(),
+    contact_name: form.contact_name.trim(),
+    contact_email: form.contact_email.trim(),
+    contact_phone: form.contact_phone.trim(),
+    load_in_notes: form.load_in_notes.trim(),
+    parking_notes: form.parking_notes.trim(),
+    power_notes: form.power_notes.trim(),
+  };
+}
+
 function laborRateFormKey(rate: LaborRateForm, index: number) {
   return rate.id ?? `new-${index}`;
 }
@@ -265,6 +349,10 @@ function inventoryItemFormKey(item: InventoryItemForm, index: number) {
 
 function packageFormKey(packageForm: PackageForm, index: number) {
   return packageForm.id ?? `new-${index}`;
+}
+
+function venueFormKey(venue: VenueForm, index: number) {
+  return venue.id ?? `new-${index}`;
 }
 
 function formatBaseRate(value: string) {
@@ -326,6 +414,11 @@ export default function SettingsPage() {
   const [packagesSavingId, setPackagesSavingId] = useState<string | null>(null);
   const [packagesMessage, setPackagesMessage] = useState<string | null>(null);
   const [expandedPackageId, setExpandedPackageId] = useState<string | null>(null);
+  const [venues, setVenues] = useState<VenueForm[]>([]);
+  const [venuesLoading, setVenuesLoading] = useState(false);
+  const [venuesSavingId, setVenuesSavingId] = useState<string | null>(null);
+  const [venuesMessage, setVenuesMessage] = useState<string | null>(null);
+  const [expandedVenueId, setExpandedVenueId] = useState<string | null>(null);
   const calendarConfigured = Boolean(calendarStatus?.configured);
   const calendarConnected = Boolean(calendarStatus?.connected);
 
@@ -371,6 +464,37 @@ export default function SettingsPage() {
     }
 
     loadCalendarStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  useEffect(() => {
+    if (!user || authLoading) return;
+
+    let cancelled = false;
+
+    async function loadVenues() {
+      setVenuesLoading(true);
+
+      try {
+        const res = await fetch("/api/quotes/venues", {
+          credentials: "include",
+        });
+        const data = await res.json();
+
+        if (!cancelled) {
+          setVenues((data.venues ?? []).map(venueToForm));
+        }
+      } catch {
+        if (!cancelled) setVenuesMessage("Unable to load venues.");
+      } finally {
+        if (!cancelled) setVenuesLoading(false);
+      }
+    }
+
+    loadVenues();
 
     return () => {
       cancelled = true;
@@ -924,6 +1048,86 @@ export default function SettingsPage() {
     }
   }
 
+  function updateVenueForm(index: number, patch: Partial<VenueForm>) {
+    setVenues((current) => current.map((venue, venueIndex) => (
+      venueIndex === index ? { ...venue, ...patch } : venue
+    )));
+  }
+
+  function addVenue() {
+    setActiveTab("venues");
+    setExpandedVenueId("new-0");
+    setVenues((current) => [{ ...emptyVenueForm }, ...current]);
+  }
+
+  async function saveVenue(index: number) {
+    const form = venues[index];
+    if (!form) return;
+
+    setVenuesSavingId(form.id ?? `new-${index}`);
+    setVenuesMessage(null);
+
+    try {
+      const res = await fetch(form.id ? `/api/quotes/venues/${form.id}` : "/api/quotes/venues", {
+        method: form.id ? "PATCH" : "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(venuePayload(form)),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setVenuesMessage(data.error ? `Could not save venue: ${data.error}` : "Could not save venue.");
+        return;
+      }
+
+      setVenues((current) => current.map((venue, venueIndex) => (
+        venueIndex === index ? venueToForm(data.venue) : venue
+      )));
+      setExpandedVenueId(data.venue.id);
+      setVenuesMessage("Venue saved.");
+    } catch {
+      setVenuesMessage("Unable to reach the server.");
+    } finally {
+      setVenuesSavingId(null);
+    }
+  }
+
+  async function deleteVenue(index: number) {
+    const form = venues[index];
+    if (!form) return;
+
+    if (!form.id) {
+      setVenues((current) => current.filter((_, venueIndex) => venueIndex !== index));
+      setExpandedVenueId(null);
+      return;
+    }
+
+    setVenuesSavingId(form.id);
+    setVenuesMessage(null);
+
+    try {
+      const res = await fetch(`/api/quotes/venues/${form.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+
+      if (!res.ok) {
+        setVenuesMessage("Could not delete venue. It may still be attached to a show.");
+        return;
+      }
+
+      setVenues((current) => current.filter((_, venueIndex) => venueIndex !== index));
+      setExpandedVenueId(null);
+      setVenuesMessage("Venue deleted.");
+    } catch {
+      setVenuesMessage("Unable to reach the server.");
+    } finally {
+      setVenuesSavingId(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
       <main className="mx-auto max-w-5xl">
@@ -991,6 +1195,18 @@ export default function SettingsPage() {
           >
             <Boxes className="h-4 w-4" />
             Packages
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("venues")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+              activeTab === "venues"
+                ? "border-white/30 bg-white text-black"
+                : "border-white/15 bg-white/10 text-white/75 hover:text-white"
+            }`}
+          >
+            <MapPin className="h-4 w-4" />
+            Venues
           </button>
         </div>
 
@@ -1809,6 +2025,222 @@ export default function SettingsPage() {
                               <button
                                 type="button"
                                 onClick={() => savePackage(packageIndex)}
+                                disabled={saving}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                                Save
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeTab === "venues" && (
+          <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 md:px-6">
+              <div>
+                <h2 className="text-lg font-semibold">Venues</h2>
+                <p className="mt-1 text-sm text-white/60">
+                  Manage venue addresses, contacts, load-in notes, parking, and power details.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addVenue}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+              >
+                <Plus className="h-4 w-4" />
+                Add venue
+              </button>
+            </div>
+
+            <div className="p-4 md:p-6">
+              {venuesMessage && (
+                <p className="mb-4 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/75">
+                  {venuesMessage}
+                </p>
+              )}
+
+              {venuesLoading ? (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading venues
+                </div>
+              ) : venues.length === 0 ? (
+                <div className="rounded-xl border border-white/15 bg-black/25 px-4 py-6 text-sm text-white/60">
+                  No venues yet.
+                </div>
+              ) : (
+                <div className="grid gap-4">
+                  {venues.map((venue, index) => {
+                    const venueKey = venueFormKey(venue, index);
+                    const saving = venuesSavingId === venueKey;
+                    const expanded = expandedVenueId === venueKey;
+                    const location = [venue.city, venue.state].filter(Boolean).join(", ");
+
+                    return (
+                      <div key={venueKey} className="rounded-xl border border-white/15 bg-black/25 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-semibold text-white">
+                              {venue.name.trim() || "New venue"}
+                            </div>
+                            <div className="mt-1 text-sm text-white/60">
+                              {location || venue.address_line1 || "No address set"}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedVenueId(expanded ? null : venueKey)}
+                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                          >
+                            {expanded ? "Done" : "Edit"}
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <>
+                            <div className="mt-4 grid gap-4 md:grid-cols-2">
+                              <label className="text-sm text-white/75">
+                                Venue name
+                                <input
+                                  value={venue.name}
+                                  onChange={(event) => updateVenueForm(index, { name: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  placeholder="Venue name"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Address line 1
+                                <input
+                                  value={venue.address_line1}
+                                  onChange={(event) => updateVenueForm(index, { address_line1: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Address line 2
+                                <input
+                                  value={venue.address_line2}
+                                  onChange={(event) => updateVenueForm(index, { address_line2: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+
+                              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_5rem_7rem]">
+                                <label className="text-sm text-white/75">
+                                  City
+                                  <input
+                                    value={venue.city}
+                                    onChange={(event) => updateVenueForm(index, { city: event.target.value })}
+                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  />
+                                </label>
+
+                                <label className="text-sm text-white/75">
+                                  State
+                                  <input
+                                    value={venue.state}
+                                    onChange={(event) => updateVenueForm(index, { state: event.target.value })}
+                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  />
+                                </label>
+
+                                <label className="text-sm text-white/75">
+                                  ZIP
+                                  <input
+                                    value={venue.postal_code}
+                                    onChange={(event) => updateVenueForm(index, { postal_code: event.target.value })}
+                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  />
+                                </label>
+                              </div>
+
+                              <label className="text-sm text-white/75">
+                                Contact name
+                                <input
+                                  value={venue.contact_name}
+                                  onChange={(event) => updateVenueForm(index, { contact_name: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Contact email
+                                <input
+                                  value={venue.contact_email}
+                                  onChange={(event) => updateVenueForm(index, { contact_email: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  inputMode="email"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Contact phone
+                                <input
+                                  value={venue.contact_phone}
+                                  onChange={(event) => updateVenueForm(index, { contact_phone: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="mt-4 grid gap-4 md:grid-cols-3">
+                              <label className="text-sm text-white/75">
+                                Load-in notes
+                                <textarea
+                                  value={venue.load_in_notes}
+                                  onChange={(event) => updateVenueForm(index, { load_in_notes: event.target.value })}
+                                  rows={3}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Parking notes
+                                <textarea
+                                  value={venue.parking_notes}
+                                  onChange={(event) => updateVenueForm(index, { parking_notes: event.target.value })}
+                                  rows={3}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Power notes
+                                <textarea
+                                  value={venue.power_notes}
+                                  onChange={(event) => updateVenueForm(index, { power_notes: event.target.value })}
+                                  rows={3}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => deleteVenue(index)}
+                                disabled={saving}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveVenue(index)}
                                 disabled={saving}
                                 className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                               >
