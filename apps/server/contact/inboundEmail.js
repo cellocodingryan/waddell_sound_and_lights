@@ -18,7 +18,7 @@ export async function inboundEmail(req, res) {
       subject,
       body,
     } = req.body ?? {};
-
+    console.log("got inbound email");
     if (!secret || secret !== process.env.INBOUND_EMAIL_SECRET) {
         console.log("no secret");
       return res.status(401).json({ error: "unauthorized" });

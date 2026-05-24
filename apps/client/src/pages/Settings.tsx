@@ -37,6 +37,13 @@ type LaborRate = {
   double_time_after_hours: string | number | null;
   two_point_five_time_after_hours: string | number | null;
   triple_time_after_hours: string | number | null;
+  bonuses: LaborRateBonus[];
+};
+
+type LaborRateBonus = {
+  id?: string;
+  name: string;
+  amount_cents: number;
 };
 
 type LaborRateForm = {
@@ -49,6 +56,12 @@ type LaborRateForm = {
   double_time_after_hours: string;
   two_point_five_time_after_hours: string;
   triple_time_after_hours: string;
+  bonuses: LaborRateBonusForm[];
+};
+
+type LaborRateBonusForm = {
+  name: string;
+  amount: string;
 };
 
 type InventoryItem = {
@@ -103,6 +116,7 @@ const emptyLaborRateForm: LaborRateForm = {
   double_time_after_hours: "",
   two_point_five_time_after_hours: "",
   triple_time_after_hours: "",
+  bonuses: [],
 };
 
 const emptyInventoryItemForm: InventoryItemForm = {
@@ -135,6 +149,10 @@ function laborRateToForm(rate: LaborRate): LaborRateForm {
     double_time_after_hours: rate.double_time_after_hours == null ? "" : String(rate.double_time_after_hours),
     two_point_five_time_after_hours: rate.two_point_five_time_after_hours == null ? "" : String(rate.two_point_five_time_after_hours),
     triple_time_after_hours: rate.triple_time_after_hours == null ? "" : String(rate.triple_time_after_hours),
+    bonuses: (rate.bonuses ?? []).map((bonus) => ({
+      name: bonus.name,
+      amount: String((bonus.amount_cents / 100).toFixed(2)),
+    })),
   };
 }
 
@@ -188,6 +206,12 @@ function laborRatePayload(form: LaborRateForm) {
     double_time_after_hours: nullableNumber(form.double_time_after_hours),
     two_point_five_time_after_hours: nullableNumber(form.two_point_five_time_after_hours),
     triple_time_after_hours: nullableNumber(form.triple_time_after_hours),
+    bonuses: form.bonuses
+      .filter((bonus) => bonus.name.trim())
+      .map((bonus) => ({
+        name: bonus.name.trim(),
+        amount_cents: toCents(bonus.amount),
+      })),
   };
 }
 
@@ -519,6 +543,44 @@ export default function SettingsPage() {
     setLaborRates((current) => [{ ...emptyLaborRateForm }, ...current]);
   }
 
+  function addLaborRateBonus(index: number) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? {
+            ...rate,
+            bonuses: [
+              ...rate.bonuses,
+              { name: "", amount: "" },
+            ],
+          }
+        : rate
+    )));
+  }
+
+  function updateLaborRateBonus(index: number, bonusIndex: number, patch: Partial<LaborRateBonusForm>) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? {
+            ...rate,
+            bonuses: rate.bonuses.map((bonus, currentBonusIndex) => (
+              currentBonusIndex === bonusIndex ? { ...bonus, ...patch } : bonus
+            )),
+          }
+        : rate
+    )));
+  }
+
+  function deleteLaborRateBonus(index: number, bonusIndex: number) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? {
+            ...rate,
+            bonuses: rate.bonuses.filter((_, currentBonusIndex) => currentBonusIndex !== bonusIndex),
+          }
+        : rate
+    )));
+  }
+
   async function saveLaborRate(index: number) {
     const form = laborRates[index];
     if (!form) return;
@@ -544,7 +606,7 @@ export default function SettingsPage() {
       setLaborRates((current) => current.map((rate, rateIndex) => (
         rateIndex === index ? laborRateToForm(data.labor_rate) : rate
       )));
-      setExpandedLaborRateId(data.labor_rate.id);
+      setExpandedLaborRateId(null);
       setLaborRatesMessage("Labor rate saved.");
     } catch {
       setLaborRatesMessage("Unable to reach the server.");
@@ -1157,6 +1219,65 @@ export default function SettingsPage() {
                               inputMode="decimal"
                             />
                           </label>
+                        </div>
+
+                        <div className="mt-4 rounded-xl border border-white/15 bg-black/20">
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-3 py-3">
+                            <div>
+                              <div className="text-sm font-medium text-white">Bonuses</div>
+                              <div className="mt-1 text-xs text-white/45">Flat additions for this labor rate.</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => addLaborRateBonus(index)}
+                              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                            >
+                              <Plus className="h-4 w-4" />
+                              Add bonus
+                            </button>
+                          </div>
+
+                          {rate.bonuses.length === 0 ? (
+                            <div className="px-3 py-4 text-sm text-white/55">
+                              No bonuses yet.
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-white/10">
+                              {rate.bonuses.map((bonus, bonusIndex) => (
+                                <div key={bonusIndex} className="grid gap-3 px-3 py-3 md:grid-cols-[minmax(0,1fr)_10rem_auto] md:items-end">
+                                  <label className="text-sm text-white/75">
+                                    Bonus name
+                                    <input
+                                      value={bonus.name}
+                                      onChange={(event) => updateLaborRateBonus(index, bonusIndex, { name: event.target.value })}
+                                      className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                      placeholder="On time bonus"
+                                    />
+                                  </label>
+
+                                  <label className="text-sm text-white/75">
+                                    Amount
+                                    <input
+                                      value={bonus.amount}
+                                      onChange={(event) => updateLaborRateBonus(index, bonusIndex, { amount: event.target.value })}
+                                      className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                      inputMode="decimal"
+                                      placeholder="25.00"
+                                    />
+                                  </label>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteLaborRateBonus(index, bonusIndex)}
+                                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                    Remove
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                         </>
                         )}

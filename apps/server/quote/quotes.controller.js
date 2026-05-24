@@ -155,6 +155,7 @@ function normalizeLaborRate(body) {
   const doubleTimeAfterHours = normalizeHourValue(body.double_time_after_hours);
   const twoPointFiveTimeAfterHours = normalizeHourValue(body.two_point_five_time_after_hours);
   const tripleTimeAfterHours = normalizeHourValue(body.triple_time_after_hours);
+  const rawBonuses = body.bonuses == null ? [] : body.bonuses;
 
   if (!name || !Number.isInteger(rateCents) || rateCents < 0) return { error: "invalid_labor_rate" };
   if (!possibleMinimumHours) return { error: "invalid_minimum_hours" };
@@ -163,6 +164,25 @@ function normalizeLaborRate(body) {
   if (doubleTimeAfterHours === undefined) return { error: "invalid_double_time_after_hours" };
   if (twoPointFiveTimeAfterHours === undefined) return { error: "invalid_two_point_five_time_after_hours" };
   if (tripleTimeAfterHours === undefined) return { error: "invalid_triple_time_after_hours" };
+  if (!Array.isArray(rawBonuses)) return { error: "invalid_labor_rate_bonuses" };
+
+  const bonuses = [];
+  for (const rawBonus of rawBonuses) {
+    if (!rawBonus || typeof rawBonus !== "object" || Array.isArray(rawBonus)) {
+      return { error: "invalid_labor_rate_bonus" };
+    }
+
+    const bonusName = cleanText(rawBonus.name);
+    const amountCents = normalizeMoneyCents(rawBonus.amount_cents);
+
+    if (!bonusName) return { error: "invalid_labor_rate_bonus" };
+    if (amountCents === undefined) return { error: "invalid_labor_rate_bonus_amount" };
+
+    bonuses.push({
+      name: bonusName,
+      amountCents,
+    });
+  }
 
   return {
     laborRate: {
@@ -174,6 +194,7 @@ function normalizeLaborRate(body) {
       doubleTimeAfterHours,
       twoPointFiveTimeAfterHours,
       tripleTimeAfterHours,
+      bonuses,
     },
   };
 }
@@ -242,18 +263,30 @@ function normalizePackage(body) {
 
 const laborRateSelect = `
   select
-    id,
-    name,
-    rate_cents,
-    possible_minimum_hours,
-    overtime_days,
-    overtime_after_hours,
-    double_time_after_hours,
-    two_point_five_time_after_hours,
-    triple_time_after_hours,
-    created_at,
-    updated_at
-  from labor_rates
+    lr.id,
+    lr.name,
+    lr.rate_cents,
+    lr.possible_minimum_hours,
+    lr.overtime_days,
+    lr.overtime_after_hours,
+    lr.double_time_after_hours,
+    lr.two_point_five_time_after_hours,
+    lr.triple_time_after_hours,
+    lr.created_at,
+    lr.updated_at,
+    coalesce(
+      json_agg(
+        json_build_object(
+          'id', lrb.id,
+          'name', lrb.name,
+          'amount_cents', lrb.amount_cents
+        )
+        order by lower(lrb.name), lrb.name
+      ) filter (where lrb.id is not null),
+      '[]'::json
+    ) as bonuses
+  from labor_rates lr
+  left join labor_rate_bonuses lrb on lrb.labor_rate_id = lr.id
 `;
 
 const inventoryItemSelect = `
@@ -336,9 +369,49 @@ async function replacePackageItems(client, packageId, items) {
   );
 }
 
+async function replaceLaborRateBonuses(client, laborRateId, bonuses) {
+  await client.query(`delete from labor_rate_bonuses where labor_rate_id = $1`, [laborRateId]);
+
+  if (bonuses.length === 0) return;
+
+  const params = [];
+  const placeholders = [];
+  let index = 1;
+
+  for (const bonus of bonuses) {
+    params.push(laborRateId, bonus.name, bonus.amountCents);
+    placeholders.push(`($${index++}, $${index++}, $${index++})`);
+  }
+
+  await client.query(
+    `
+      insert into labor_rate_bonuses (labor_rate_id, name, amount_cents)
+      values ${placeholders.join(", ")}
+    `,
+    params
+  );
+}
+
+async function selectLaborRateById(client, laborRateId) {
+  const result = await client.query(
+    `
+      ${laborRateSelect}
+      where lr.id = $1
+      group by lr.id
+    `,
+    [laborRateId]
+  );
+
+  return result.rows[0] ?? null;
+}
+
 export async function listLaborRates(req, res) {
   try {
-    const result = await pool.query(`${laborRateSelect} order by name, rate_cents`);
+    const result = await pool.query(`
+      ${laborRateSelect}
+      group by lr.id
+      order by lower(lr.name), lr.name, lr.rate_cents
+    `);
     return res.json({ labor_rates: result.rows });
   } catch (err) {
     logRequestError(req, err, "Listing labor rates failed");
@@ -352,8 +425,12 @@ export async function createLaborRate(req, res) {
 
   const rate = normalized.laborRate;
 
+  const client = await pool.connect();
+
   try {
-    const result = await pool.query(
+    await client.query("begin");
+
+    const result = await client.query(
       `
         insert into labor_rates (
           name,
@@ -380,10 +457,21 @@ export async function createLaborRate(req, res) {
       ]
     );
 
-    return res.status(201).json({ labor_rate: result.rows[0] });
+    const laborRateId = result.rows[0].id;
+    await replaceLaborRateBonuses(client, laborRateId, rate.bonuses);
+
+    const laborRate = await selectLaborRateById(client, laborRateId);
+    await client.query("commit");
+
+    return res.status(201).json({ labor_rate: laborRate });
   } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
     logRequestError(req, err, "Creating labor rate failed");
     return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
   }
 }
 
@@ -396,8 +484,12 @@ export async function updateLaborRate(req, res) {
 
   const rate = normalized.laborRate;
 
+  const client = await pool.connect();
+
   try {
-    const result = await pool.query(
+    await client.query("begin");
+
+    const result = await client.query(
       `
         update labor_rates
         set
@@ -426,11 +518,25 @@ export async function updateLaborRate(req, res) {
       ]
     );
 
-    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
-    return res.json({ labor_rate: result.rows[0] });
+    if (result.rowCount === 0) {
+      await client.query("rollback");
+      return res.status(404).json({ error: "not_found" });
+    }
+
+    await replaceLaborRateBonuses(client, id, rate.bonuses);
+
+    const laborRate = await selectLaborRateById(client, id);
+    await client.query("commit");
+
+    return res.json({ labor_rate: laborRate });
   } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
     logRequestError(req, err, "Updating labor rate failed");
     return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
   }
 }
 

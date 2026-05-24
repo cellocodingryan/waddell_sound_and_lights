@@ -174,6 +174,18 @@ create table if not exists labor_rates (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists labor_rate_bonuses (
+  id uuid primary key default gen_random_uuid(),
+  labor_rate_id uuid not null references labor_rates(id) on delete cascade,
+  name text not null,
+  amount_cents int not null check (amount_cents >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists labor_rate_bonuses_labor_rate_idx
+  on labor_rate_bonuses(labor_rate_id);
+
 alter table labor_rates
   add column if not exists overtime_days text[] not null default '{}'::text[];
 
