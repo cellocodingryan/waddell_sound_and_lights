@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, UserRound } from "lucide-react";
+import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, Plus, RotateCcw, Trash2, UserRound } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
-type ShowView = "quotes" | "upcoming" | "past" | "cancelled";
+type ShowView = "quotes" | "upcoming" | "past" | "cancelled" | "deleted";
 
 type ShowRow = {
   id: string;
@@ -12,6 +12,7 @@ type ShowRow = {
   status: string;
   location_text: string | null;
   created_at: string;
+  deleted_at: string | null;
   venue_name: string | null;
   contact_name: string | null;
   contact_email: string | null;
@@ -46,6 +47,12 @@ const viewConfig = {
     icon: ClipboardList,
     empty: "No cancelled shows found.",
   },
+  deleted: {
+    title: "Deleted Shows",
+    description: "Shows waiting for restore or permanent deletion.",
+    icon: Trash2,
+    empty: "No deleted shows found.",
+  },
 } satisfies Record<ShowView, {
   title: string;
   description: string;
@@ -58,6 +65,7 @@ const tabs: Array<{ view: ShowView; label: string; to: string }> = [
   { view: "upcoming", label: "Upcoming", to: "/upcoming-shows" },
   { view: "past", label: "Past", to: "/past-shows" },
   { view: "cancelled", label: "Cancelled", to: "/cancelled-shows" },
+  { view: "deleted", label: "Deleted", to: "/deleted-shows" },
 ];
 
 function formatDate(value: string | null) {
@@ -80,6 +88,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
   const { user, loading: authLoading } = useAuth();
   const [shows, setShows] = useState<ShowRow[]>([]);
   const [showsLoading, setShowsLoading] = useState(true);
+  const [actionShowId, setActionShowId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -164,6 +173,48 @@ export default function ShowsPage({ view }: { view: ShowView }) {
     );
   }, [shows]);
 
+  async function runShowAction(showId: string, action: "delete" | "restore" | "permanent-delete") {
+    const confirmed = action === "permanent-delete"
+      ? window.confirm("Permanently delete this show? This cannot be undone.")
+      : true;
+    if (!confirmed) return;
+
+    setActionShowId(showId);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const endpoint = action === "restore"
+        ? `/api/quotes/shows/${showId}/restore`
+        : action === "permanent-delete"
+          ? `/api/quotes/shows/${showId}/permanent`
+          : `/api/quotes/shows/${showId}`;
+      const method = action === "restore" ? "PATCH" : "DELETE";
+      const res = await fetch(endpoint, {
+        method,
+        credentials: "include",
+      });
+
+      if (!res.ok) {
+        setError("Could not update show.");
+        return;
+      }
+
+      setShows((current) => current.filter((show) => show.id !== showId));
+      setSavedMessage(
+        action === "restore"
+          ? "Show restored."
+          : action === "permanent-delete"
+            ? "Show permanently deleted."
+            : "Show moved to deleted."
+      );
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setActionShowId(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
       <main className="mx-auto max-w-7xl">
@@ -178,21 +229,32 @@ export default function ShowsPage({ view }: { view: ShowView }) {
             <p className="mt-2 max-w-2xl text-sm text-white/70">{config.description}</p>
           </div>
 
-          <nav className="flex flex-wrap gap-2">
-            {tabs.map((tab) => (
-              <Link
-                key={tab.view}
-                to={tab.to}
-                className={`rounded-xl border px-3 py-2 text-sm transition ${
-                  tab.view === view
-                    ? "border-white/50 bg-white/20 text-white"
-                    : "border-white/15 bg-white/5 text-white/70 hover:border-white/35 hover:text-white"
-                }`}
-              >
-                {tab.label}
-              </Link>
-            ))}
-          </nav>
+          <div className="flex flex-col gap-3 sm:items-end">
+            <Link
+              to="/shows/new"
+              state={{ returnTo }}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+            >
+              <Plus className="h-4 w-4" />
+              Add Quote
+            </Link>
+
+            <nav className="flex flex-wrap gap-2">
+              {tabs.map((tab) => (
+                <Link
+                  key={tab.view}
+                  to={tab.to}
+                  className={`rounded-xl border px-3 py-2 text-sm transition ${
+                    tab.view === view
+                      ? "border-white/50 bg-white/20 text-white"
+                      : "border-white/15 bg-white/5 text-white/70 hover:border-white/35 hover:text-white"
+                  }`}
+                >
+                  {tab.label}
+                </Link>
+              ))}
+            </nav>
+          </div>
         </div>
 
         <section className="mb-4 grid gap-3 md:grid-cols-3">
@@ -237,7 +299,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                 const title = show.title || show.contact_name || "Untitled show";
 
                 return (
-                  <article key={show.id} className="grid gap-4 p-4 md:grid-cols-[12rem_minmax(0,1fr)_6rem] md:p-5">
+                  <article key={show.id} className="grid gap-4 p-4 md:grid-cols-[12rem_minmax(0,1fr)_minmax(10rem,16rem)] md:p-5">
                     <div>
                       <div className="text-sm font-medium text-white">{formatDate(show.event_date)}</div>
                       <div className="mt-2 inline-flex rounded-full border border-white/15 bg-black/30 px-2 py-1 text-xs capitalize text-white/70">
@@ -270,14 +332,48 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                       )}
                     </div>
 
-                    <div className="md:text-right">
-                      <Link
-                        to={`/shows/${show.id}`}
-                        state={{ returnTo }}
-                        className="inline-flex rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/40 hover:text-white"
-                      >
-                        Edit
-                      </Link>
+                    <div className="flex flex-wrap items-start gap-2 md:justify-end">
+                      {view !== "deleted" ? (
+                        <>
+                          <Link
+                            to={`/shows/${show.id}`}
+                            state={{ returnTo }}
+                            className="inline-flex h-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 px-3 text-sm leading-none text-white/75 transition hover:border-white/40 hover:text-white"
+                          >
+                            Edit
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => runShowAction(show.id, "delete")}
+                            disabled={actionShowId === show.id}
+                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-300/25 bg-red-500/10 px-3 text-sm leading-none text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {actionShowId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                            Delete
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => runShowAction(show.id, "restore")}
+                            disabled={actionShowId === show.id}
+                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm leading-none text-white/75 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {actionShowId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+                            Restore
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => runShowAction(show.id, "permanent-delete")}
+                            disabled={actionShowId === show.id}
+                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-300/25 bg-red-500/10 px-3 text-sm leading-none text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {actionShowId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                            Delete forever
+                          </button>
+                        </>
+                      )}
                     </div>
                   </article>
                 );

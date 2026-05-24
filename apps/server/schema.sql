@@ -105,6 +105,9 @@ alter table shows
   add column if not exists discount_percent numeric(5,2) not null default 0;
 
 alter table shows
+  add column if not exists deleted_at timestamptz;
+
+alter table shows
   drop constraint if exists shows_subtotal_override_cents_check;
 
 alter table shows

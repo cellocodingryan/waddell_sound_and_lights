@@ -1037,19 +1037,20 @@ export async function createQuoteRequest(req, res) {
 
 export async function listShows(req, res) {
   const view = cleanText(req.query.view) || "upcoming";
-  const allowedViews = new Set(["quotes", "upcoming", "past", "cancelled"]);
+  const allowedViews = new Set(["quotes", "upcoming", "past", "cancelled", "deleted"]);
 
   if (!allowedViews.has(view)) {
     return res.status(400).json({ error: "invalid_view" });
   }
 
   const whereByView = {
-    quotes: `s.status = 'QUOTE'`,
-    upcoming: `s.status = 'CONFIRMED'
+    quotes: `s.deleted_at is null and s.status = 'QUOTE'`,
+    upcoming: `s.deleted_at is null and s.status = 'CONFIRMED'
       and coalesce(schedule.latest_schedule_date, params.event_date) >= current_date`,
-    past: `s.status = 'CONFIRMED'
+    past: `s.deleted_at is null and s.status = 'CONFIRMED'
       and coalesce(schedule.latest_schedule_date, params.event_date) < current_date`,
-    cancelled: `s.status = 'CANCELLED'`,
+    cancelled: `s.deleted_at is null and s.status = 'CANCELLED'`,
+    deleted: `s.deleted_at is not null`,
   };
 
   const orderByView = {
@@ -1057,6 +1058,7 @@ export async function listShows(req, res) {
     upcoming: `coalesce(schedule.latest_schedule_date, params.event_date) asc nulls last, s.created_at desc`,
     past: `coalesce(schedule.latest_schedule_date, params.event_date) desc nulls last, s.created_at desc`,
     cancelled: `s.updated_at desc, s.created_at desc`,
+    deleted: `s.deleted_at desc, s.updated_at desc, s.created_at desc`,
   };
 
   try {
@@ -1097,6 +1099,7 @@ export async function listShows(req, res) {
           s.location_text,
           s.subtotal_override_cents,
           s.discount_percent,
+          s.deleted_at,
           s.created_at,
           s.updated_at,
           v.name as venue_name,
@@ -1120,6 +1123,106 @@ export async function listShows(req, res) {
     return res.json({ shows: result.rows });
   } catch (err) {
     logRequestError(req, err, "Listing shows failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function createShow(req, res) {
+  const body = req.body ?? {};
+  const title = cleanText(body.title) || null;
+  const status = cleanText(body.status) || "QUOTE";
+  const locationText = cleanText(body.location_text) || null;
+
+  if (!allowedShowStatus.has(status)) {
+    return res.status(400).json({ error: "invalid_status" });
+  }
+
+  try {
+    const result = await pool.query(
+      `
+        insert into shows (
+          title,
+          status,
+          location_text
+        )
+        values ($1, $2, $3)
+        returning id
+      `,
+      [title, status, locationText]
+    );
+
+    const show = await selectShowById(result.rows[0].id);
+    return res.status(201).json({ show });
+  } catch (err) {
+    logRequestError(req, err, "Creating show failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function deleteShow(req, res) {
+  const showId = cleanText(req.params.id);
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  try {
+    const result = await pool.query(
+      `
+        update shows
+        set
+          deleted_at = coalesce(deleted_at, now()),
+          updated_at = now()
+        where id = $1
+        returning id
+      `,
+      [showId]
+    );
+
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Deleting show failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function restoreShow(req, res) {
+  const showId = cleanText(req.params.id);
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  try {
+    const result = await pool.query(
+      `
+        update shows
+        set
+          deleted_at = null,
+          updated_at = now()
+        where id = $1
+        returning id
+      `,
+      [showId]
+    );
+
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Restoring show failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function permanentlyDeleteShow(req, res) {
+  const showId = cleanText(req.params.id);
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  try {
+    const result = await pool.query(
+      `delete from shows where id = $1 and deleted_at is not null`,
+      [showId]
+    );
+
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Permanently deleting show failed");
     return res.status(500).json({ error: "server_error" });
   }
 }
@@ -1171,6 +1274,7 @@ async function selectShowById(showId) {
           s.location_text,
           s.subtotal_override_cents,
           s.discount_percent,
+          s.deleted_at,
           s.created_at,
           s.updated_at,
           v.name as venue_name,

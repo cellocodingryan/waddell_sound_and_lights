@@ -5,15 +5,19 @@ import {
   createLaborRate,
   createInventoryItem,
   createQuoteRequest,
+  createShow,
   createPackage,
   deleteInventoryItem,
   deleteLaborRate,
   deletePackage,
+  deleteShow,
   getShow,
   listInventoryItems,
   listLaborRates,
   listPackages,
   listShows,
+  permanentlyDeleteShow,
+  restoreShow,
   updateInventoryItem,
   updateLaborRate,
   updatePackage,
@@ -41,5 +45,9 @@ quotesRouter.patch("/packages/:id", requireAuth, updatePackage);
 quotesRouter.delete("/packages/:id", requireAuth, deletePackage);
 
 quotesRouter.get("/shows", requireAuth, listShows);
+quotesRouter.post("/shows", requireAuth, createShow);
 quotesRouter.get("/shows/:id", requireAuth, getShow);
 quotesRouter.patch("/shows/:id", requireAuth, updateShow);
+quotesRouter.patch("/shows/:id/restore", requireAuth, restoreShow);
+quotesRouter.delete("/shows/:id/permanent", requireAuth, permanentlyDeleteShow);
+quotesRouter.delete("/shows/:id", requireAuth, deleteShow);
