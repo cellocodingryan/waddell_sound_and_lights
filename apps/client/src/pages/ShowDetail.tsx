@@ -43,6 +43,7 @@ type ScheduleItemForm = {
   starts_at: string;
   ends_at: string;
   labor_rate_id: string;
+  selected_labor_bonus_ids: string[];
   notes: string;
 };
 
@@ -52,6 +53,7 @@ type ScheduleItemResponse = {
   starts_at: string | null;
   ends_at: string | null;
   labor_rate_id: string | null;
+  selected_labor_bonus_ids: string[] | null;
   notes: string | null;
 };
 
@@ -79,10 +81,23 @@ type LaborRate = {
   rate_cents: number;
   possible_minimum_hours: Array<string | number> | null;
   overtime_days: string[] | null;
+  overtime_time_ranges: OvertimeTimeRange[] | null;
   overtime_after_hours: string | number | null;
   double_time_after_hours: string | number | null;
   two_point_five_time_after_hours: string | number | null;
   triple_time_after_hours: string | number | null;
+  bonuses: LaborRateBonus[];
+};
+
+type OvertimeTimeRange = {
+  start: string;
+  end: string;
+};
+
+type LaborRateBonus = {
+  id: string;
+  name: string;
+  amount_cents: number;
 };
 
 type InventoryItemOption = {
@@ -168,6 +183,9 @@ function formatLaborRate(rate: LaborRate) {
   if (rate.two_point_five_time_after_hours != null) details.push(`2.5x after ${rate.two_point_five_time_after_hours}h`);
   if (rate.triple_time_after_hours != null) details.push(`3x after ${rate.triple_time_after_hours}h`);
   if ((rate.overtime_days ?? []).length > 0) details.push(`OT dates: ${(rate.overtime_days ?? []).join(", ")}`);
+  if ((rate.overtime_time_ranges ?? []).length > 0) {
+    details.push(`OT windows: ${(rate.overtime_time_ranges ?? []).map((range) => `${range.start}-${range.end}`).join(", ")}`);
+  }
 
   return `${rate.name} - ${amount}${details.length ? ` (${details.join("; ")})` : ""}`;
 }
@@ -207,6 +225,70 @@ function hoursBetween(startValue: string, endValue: string) {
   return (end.getTime() - start.getTime()) / 36e5;
 }
 
+function dateKey(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function minutesFromTime(value: string) {
+  const [hours = "0", minutes = "0"] = value.split(":");
+  return Number(hours) * 60 + Number(minutes);
+}
+
+function overlapMs(start: Date, end: Date, windowStart: Date, windowEnd: Date) {
+  const startMs = Math.max(start.getTime(), windowStart.getTime());
+  const endMs = Math.min(end.getTime(), windowEnd.getTime());
+  return Math.max(endMs - startMs, 0);
+}
+
+function overtimeWindowHours(startValue: string, endValue: string, ranges: OvertimeTimeRange[]) {
+  if (!startValue || !endValue || ranges.length === 0) return 0;
+
+  const start = new Date(startValue);
+  const end = new Date(endValue);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return 0;
+
+  let totalMs = 0;
+  const cursor = new Date(start);
+  cursor.setHours(0, 0, 0, 0);
+  cursor.setDate(cursor.getDate() - 1);
+
+  const lastDay = new Date(end);
+  lastDay.setHours(0, 0, 0, 0);
+  lastDay.setDate(lastDay.getDate() + 1);
+
+  while (cursor <= lastDay) {
+    for (const range of ranges) {
+      const startMinutes = minutesFromTime(range.start);
+      const endMinutes = minutesFromTime(range.end);
+      const windowStart = new Date(cursor);
+      windowStart.setMinutes(startMinutes);
+      const windowEnd = new Date(cursor);
+      windowEnd.setMinutes(endMinutes);
+
+      if (endMinutes <= startMinutes) {
+        windowEnd.setDate(windowEnd.getDate() + 1);
+      }
+
+      totalMs += overlapMs(start, end, windowStart, windowEnd);
+    }
+
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return totalMs / 36e5;
+}
+
+function isOvertimeDay(startValue: string, rate: LaborRate) {
+  if (!startValue || (rate.overtime_days ?? []).length === 0) return false;
+
+  const start = new Date(startValue);
+  if (Number.isNaN(start.getTime())) return false;
+  return (rate.overtime_days ?? []).includes(dateKey(start));
+}
+
 function minimumBillableHours(rate: LaborRate) {
   const minimums = (rate.possible_minimum_hours ?? [])
     .map((value) => numberFromInput(value))
@@ -225,19 +307,23 @@ function laborCostForScheduleItem(item: ScheduleItemForm, laborRates: LaborRate[
   const rate = laborRates.find((candidate) => candidate.id === item.labor_rate_id);
   if (!rate) return 0;
 
-  const hours = billableHours(hoursBetween(item.starts_at, item.ends_at), rate);
+  const actualHours = hoursBetween(item.starts_at, item.ends_at);
+  const hours = billableHours(actualHours, rate);
   const overtimeAfterHours = rate.overtime_after_hours == null
     ? minimumBillableHours(rate)
     : numberFromInput(rate.overtime_after_hours);
+  const overtimeByThreshold = overtimeAfterHours <= 0 ? hours : Math.max(hours - overtimeAfterHours, 0);
+  const overtimeByWindow = Math.min(overtimeWindowHours(item.starts_at, item.ends_at, rate.overtime_time_ranges ?? []), hours);
+  const overtimeHours = isOvertimeDay(item.starts_at, rate)
+    ? hours
+    : Math.max(overtimeByThreshold, overtimeByWindow);
 
-  if (overtimeAfterHours <= 0) {
-    return Math.round(hours * rate.rate_cents * 1.5);
-  }
+  const regularHours = Math.max(hours - overtimeHours, 0);
+  const selectedBonusTotalCents = rate.bonuses
+    .filter((bonus) => item.selected_labor_bonus_ids.includes(bonus.id))
+    .reduce((total, bonus) => total + bonus.amount_cents, 0);
 
-  const regularHours = Math.min(hours, overtimeAfterHours);
-  const overtimeHours = Math.max(hours - overtimeAfterHours, 0);
-
-  return Math.round((regularHours * rate.rate_cents) + (overtimeHours * rate.rate_cents * 1.5));
+  return Math.round((regularHours * rate.rate_cents) + (overtimeHours * rate.rate_cents * 1.5)) + selectedBonusTotalCents;
 }
 
 function optionValue(parameterKey: string, optionKey: string) {
@@ -261,6 +347,7 @@ function formFromShow(show: ShowResponse): ShowForm {
       starts_at: toDatetimeLocal(item.starts_at),
       ends_at: toDatetimeLocal(item.ends_at),
       labor_rate_id: item.labor_rate_id ?? "",
+      selected_labor_bonus_ids: item.selected_labor_bonus_ids ?? [],
       notes: item.notes ?? "",
     })),
     show_equipment_items: (show.show_equipment_items ?? []).map((item) => ({
@@ -414,6 +501,7 @@ export default function ShowDetailPage() {
           starts_at: "",
           ends_at: "",
           labor_rate_id: "",
+          selected_labor_bonus_ids: [],
           notes: "",
         },
       ],
@@ -433,6 +521,24 @@ export default function ShowDetailPage() {
     setForm((current) => ({
       ...current,
       schedule_items: current.schedule_items.filter((_, itemIndex) => itemIndex !== index),
+    }));
+  }
+
+  function toggleScheduleItemBonus(index: number, bonusId: string, checked: boolean) {
+    setForm((current) => ({
+      ...current,
+      schedule_items: current.schedule_items.map((item, itemIndex) => {
+        if (itemIndex !== index) return item;
+
+        const selected = new Set(item.selected_labor_bonus_ids);
+        if (checked) {
+          selected.add(bonusId);
+        } else {
+          selected.delete(bonusId);
+        }
+
+        return { ...item, selected_labor_bonus_ids: Array.from(selected) };
+      }),
     }));
   }
 
@@ -744,7 +850,11 @@ export default function ShowDetailPage() {
                   </div>
                 )}
 
-                {form.schedule_items.map((item, index) => (
+                {form.schedule_items.map((item, index) => {
+                  const selectedLaborRate = laborRates.find((rate) => rate.id === item.labor_rate_id);
+                  const availableBonuses = selectedLaborRate?.bonuses ?? [];
+
+                  return (
                   <div key={item.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">
                     <div className="grid gap-4 md:grid-cols-[12rem_minmax(14rem,1fr)_2.5rem] md:items-end">
                       <label className="text-sm text-white/75">
@@ -764,7 +874,10 @@ export default function ShowDetailPage() {
                         Labor rate
                         <select
                           value={item.labor_rate_id}
-                          onChange={(event) => updateScheduleItem(index, { labor_rate_id: event.target.value })}
+                          onChange={(event) => updateScheduleItem(index, {
+                            labor_rate_id: event.target.value,
+                            selected_labor_bonus_ids: [],
+                          })}
                           className={`${fieldClass()} h-10`}
                         >
                           <option value="">{laborRates.length === 0 ? "No labor rates available" : "No rate"}</option>
@@ -811,6 +924,26 @@ export default function ShowDetailPage() {
                       </label>
                     </div>
 
+                    {availableBonuses.length > 0 && (
+                      <div className="mt-4 rounded-xl border border-white/15 bg-black/25 px-3 py-3">
+                        <div className="text-sm font-medium text-white/80">Estimate bonuses</div>
+                        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                          {availableBonuses.map((bonus) => (
+                            <label key={bonus.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white/75">
+                              <span>{bonus.name}</span>
+                              <span className="ml-auto text-white/55">{formatCurrencyFromCents(bonus.amount_cents)}</span>
+                              <input
+                                type="checkbox"
+                                checked={item.selected_labor_bonus_ids.includes(bonus.id)}
+                                onChange={(event) => toggleScheduleItemBonus(index, bonus.id, event.target.checked)}
+                                className="h-4 w-4"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <label className="mt-4 block text-sm text-white/75">
                       Notes
                       <textarea
@@ -822,7 +955,8 @@ export default function ShowDetailPage() {
                     </label>
 
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

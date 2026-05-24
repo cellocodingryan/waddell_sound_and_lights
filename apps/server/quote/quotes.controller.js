@@ -44,10 +44,12 @@ function normalizeScheduleItems(value) {
     const startsAt = normalizeTimestamp(rawItem.starts_at);
     const endsAt = normalizeTimestamp(rawItem.ends_at);
     const laborRateId = cleanText(rawItem.labor_rate_id) || null;
+    const selectedLaborBonusIds = normalizeUuidArray(rawItem.selected_labor_bonus_ids);
     const notes = cleanText(rawItem.notes) || null;
 
     if (id && !uuidPattern.test(id)) return { error: "invalid_schedule_item_id" };
     if (laborRateId && !uuidPattern.test(laborRateId)) return { error: "invalid_labor_rate_id" };
+    if (!selectedLaborBonusIds) return { error: "invalid_labor_bonus_ids" };
     if (!allowedScheduleItemTypes.has(itemType)) return { error: "invalid_schedule_item_type" };
     if (startsAt === undefined || endsAt === undefined) return { error: "invalid_schedule_item_time" };
     if (startsAt && endsAt && new Date(endsAt) < new Date(startsAt)) {
@@ -60,6 +62,7 @@ function normalizeScheduleItems(value) {
       startsAt,
       endsAt,
       laborRateId,
+      selectedLaborBonusIds,
       notes,
       sortOrder: index,
     });
@@ -146,11 +149,52 @@ function normalizeOvertimeDays(value) {
   return [...new Set(dates)];
 }
 
+function normalizeTimeOfDay(value) {
+  const text = cleanText(value);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(text)) return undefined;
+  return text;
+}
+
+function normalizeOvertimeTimeRanges(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return undefined;
+
+  const ranges = [];
+  for (const rawRange of value) {
+    if (!rawRange || typeof rawRange !== "object" || Array.isArray(rawRange)) {
+      return undefined;
+    }
+
+    const start = normalizeTimeOfDay(rawRange.start);
+    const end = normalizeTimeOfDay(rawRange.end);
+    if (!start || !end || start === end) return undefined;
+
+    ranges.push({ start, end });
+  }
+
+  return ranges;
+}
+
+function normalizeUuidArray(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return undefined;
+
+  const ids = [];
+  for (const item of value) {
+    const id = cleanText(item);
+    if (!uuidPattern.test(id)) return undefined;
+    ids.push(id);
+  }
+
+  return [...new Set(ids)];
+}
+
 function normalizeLaborRate(body) {
   const name = cleanText(body.name);
   const rateCents = Number(body.rate_cents);
   const possibleMinimumHours = normalizeHourArray(body.possible_minimum_hours);
   const overtimeDays = normalizeOvertimeDays(body.overtime_days);
+  const overtimeTimeRanges = normalizeOvertimeTimeRanges(body.overtime_time_ranges);
   const overtimeAfterHours = normalizeHourValue(body.overtime_after_hours);
   const doubleTimeAfterHours = normalizeHourValue(body.double_time_after_hours);
   const twoPointFiveTimeAfterHours = normalizeHourValue(body.two_point_five_time_after_hours);
@@ -160,6 +204,7 @@ function normalizeLaborRate(body) {
   if (!name || !Number.isInteger(rateCents) || rateCents < 0) return { error: "invalid_labor_rate" };
   if (!possibleMinimumHours) return { error: "invalid_minimum_hours" };
   if (!overtimeDays) return { error: "invalid_overtime_days" };
+  if (!overtimeTimeRanges) return { error: "invalid_overtime_time_ranges" };
   if (overtimeAfterHours === undefined) return { error: "invalid_overtime_after_hours" };
   if (doubleTimeAfterHours === undefined) return { error: "invalid_double_time_after_hours" };
   if (twoPointFiveTimeAfterHours === undefined) return { error: "invalid_two_point_five_time_after_hours" };
@@ -190,6 +235,7 @@ function normalizeLaborRate(body) {
       rateCents,
       possibleMinimumHours,
       overtimeDays,
+      overtimeTimeRanges,
       overtimeAfterHours,
       doubleTimeAfterHours,
       twoPointFiveTimeAfterHours,
@@ -281,6 +327,7 @@ const laborRateSelect = `
     lr.rate_cents,
     lr.possible_minimum_hours,
     lr.overtime_days,
+    lr.overtime_time_ranges,
     lr.overtime_after_hours,
     lr.double_time_after_hours,
     lr.two_point_five_time_after_hours,
@@ -450,12 +497,13 @@ export async function createLaborRate(req, res) {
           rate_cents,
           possible_minimum_hours,
           overtime_days,
+          overtime_time_ranges,
           overtime_after_hours,
           double_time_after_hours,
           two_point_five_time_after_hours,
           triple_time_after_hours
         )
-        values ($1, $2, $3::numeric(6,2)[], $4::text[], $5, $6, $7, $8)
+        values ($1, $2, $3::numeric(6,2)[], $4::text[], $5::jsonb, $6, $7, $8, $9)
         returning *
       `,
       [
@@ -463,6 +511,7 @@ export async function createLaborRate(req, res) {
         rate.rateCents,
         rate.possibleMinimumHours,
         rate.overtimeDays,
+        JSON.stringify(rate.overtimeTimeRanges),
         rate.overtimeAfterHours,
         rate.doubleTimeAfterHours,
         rate.twoPointFiveTimeAfterHours,
@@ -510,10 +559,11 @@ export async function updateLaborRate(req, res) {
           rate_cents = $3,
           possible_minimum_hours = $4::numeric(6,2)[],
           overtime_days = $5::text[],
-          overtime_after_hours = $6,
-          double_time_after_hours = $7,
-          two_point_five_time_after_hours = $8,
-          triple_time_after_hours = $9,
+          overtime_time_ranges = $6::jsonb,
+          overtime_after_hours = $7,
+          double_time_after_hours = $8,
+          two_point_five_time_after_hours = $9,
+          triple_time_after_hours = $10,
           updated_at = now()
         where id = $1
         returning *
@@ -524,6 +574,7 @@ export async function updateLaborRate(req, res) {
         rate.rateCents,
         rate.possibleMinimumHours,
         rate.overtimeDays,
+        JSON.stringify(rate.overtimeTimeRanges),
         rate.overtimeAfterHours,
         rate.doubleTimeAfterHours,
         rate.twoPointFiveTimeAfterHours,
@@ -1182,6 +1233,7 @@ async function selectShowById(showId) {
           starts_at,
           ends_at,
           labor_rate_id,
+          selected_labor_bonus_ids,
           notes,
           google_calendar_id,
           google_event_id,
@@ -1199,17 +1251,31 @@ async function selectShowById(showId) {
     pool.query(
       `
         select
-          id,
-          name,
-          rate_cents,
-          possible_minimum_hours,
-          overtime_days,
-          overtime_after_hours,
-          double_time_after_hours,
-          two_point_five_time_after_hours,
-          triple_time_after_hours
-        from labor_rates
-        order by name, rate_cents
+          lr.id,
+          lr.name,
+          lr.rate_cents,
+          lr.possible_minimum_hours,
+          lr.overtime_days,
+          lr.overtime_time_ranges,
+          lr.overtime_after_hours,
+          lr.double_time_after_hours,
+          lr.two_point_five_time_after_hours,
+          lr.triple_time_after_hours,
+          coalesce(
+            json_agg(
+              json_build_object(
+                'id', lrb.id,
+                'name', lrb.name,
+                'amount_cents', lrb.amount_cents
+              )
+              order by lower(lrb.name), lrb.name
+            ) filter (where lrb.id is not null),
+            '[]'::json
+          ) as bonuses
+        from labor_rates lr
+        left join labor_rate_bonuses lrb on lrb.labor_rate_id = lr.id
+        group by lr.id
+        order by lr.name, lr.rate_cents
       `
     ),
     pool.query(
@@ -1432,8 +1498,9 @@ export async function updateShow(req, res) {
                 starts_at = $4::timestamptz,
                 ends_at = $5::timestamptz,
                 labor_rate_id = $6,
-                notes = $7,
-                sort_order = $8,
+                selected_labor_bonus_ids = $7::uuid[],
+                notes = $8,
+                sort_order = $9,
                 updated_at = now()
               where show_id = $1
                 and id = $2
@@ -1445,6 +1512,7 @@ export async function updateShow(req, res) {
               item.startsAt,
               item.endsAt,
               item.laborRateId,
+              item.selectedLaborBonusIds,
               item.notes,
               item.sortOrder,
             ]
@@ -1453,9 +1521,9 @@ export async function updateShow(req, res) {
           await client.query(
             `
             insert into show_schedule_items
-              (show_id, item_type, starts_at, ends_at, labor_rate_id, notes, sort_order)
+              (show_id, item_type, starts_at, ends_at, labor_rate_id, selected_labor_bonus_ids, notes, sort_order)
             values
-              ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6, $7)
+              ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6::uuid[], $7, $8)
             `,
             [
               showId,
@@ -1463,6 +1531,7 @@ export async function updateShow(req, res) {
               item.startsAt,
               item.endsAt,
               item.laborRateId,
+              item.selectedLaborBonusIds,
               item.notes,
               item.sortOrder,
             ]

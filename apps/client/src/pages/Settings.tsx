@@ -33,11 +33,17 @@ type LaborRate = {
   rate_cents: number;
   possible_minimum_hours: Array<string | number> | null;
   overtime_days: string[] | null;
+  overtime_time_ranges: OvertimeTimeRange[] | null;
   overtime_after_hours: string | number | null;
   double_time_after_hours: string | number | null;
   two_point_five_time_after_hours: string | number | null;
   triple_time_after_hours: string | number | null;
   bonuses: LaborRateBonus[];
+};
+
+type OvertimeTimeRange = {
+  start: string;
+  end: string;
 };
 
 type LaborRateBonus = {
@@ -51,12 +57,18 @@ type LaborRateForm = {
   name: string;
   rate: string;
   possible_minimum_hours: string;
-  overtime_days: string;
+  overtime_days: string[];
+  overtime_time_ranges: OvertimeTimeRangeForm[];
   overtime_after_hours: string;
   double_time_after_hours: string;
   two_point_five_time_after_hours: string;
   triple_time_after_hours: string;
   bonuses: LaborRateBonusForm[];
+};
+
+type OvertimeTimeRangeForm = {
+  start: string;
+  end: string;
 };
 
 type LaborRateBonusForm = {
@@ -111,7 +123,8 @@ const emptyLaborRateForm: LaborRateForm = {
   name: "",
   rate: "",
   possible_minimum_hours: "",
-  overtime_days: "",
+  overtime_days: [],
+  overtime_time_ranges: [],
   overtime_after_hours: "",
   double_time_after_hours: "",
   two_point_five_time_after_hours: "",
@@ -144,7 +157,11 @@ function laborRateToForm(rate: LaborRate): LaborRateForm {
     name: rate.name,
     rate: String((rate.rate_cents / 100).toFixed(2)),
     possible_minimum_hours: joinValues(rate.possible_minimum_hours),
-    overtime_days: joinValues(rate.overtime_days),
+    overtime_days: rate.overtime_days ?? [],
+    overtime_time_ranges: (rate.overtime_time_ranges ?? []).map((range) => ({
+      start: range.start,
+      end: range.end,
+    })),
     overtime_after_hours: rate.overtime_after_hours == null ? "" : String(rate.overtime_after_hours),
     double_time_after_hours: rate.double_time_after_hours == null ? "" : String(rate.double_time_after_hours),
     two_point_five_time_after_hours: rate.two_point_five_time_after_hours == null ? "" : String(rate.two_point_five_time_after_hours),
@@ -185,12 +202,6 @@ function parseNumberList(value: string) {
     .map(Number);
 }
 
-function parseDateList(value: string) {
-  return value.split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
 function nullableNumber(value: string) {
   const text = value.trim();
   return text ? Number(text) : null;
@@ -201,7 +212,8 @@ function laborRatePayload(form: LaborRateForm) {
     name: form.name.trim(),
     rate_cents: Math.round(Number(form.rate) * 100),
     possible_minimum_hours: parseNumberList(form.possible_minimum_hours),
-    overtime_days: parseDateList(form.overtime_days),
+    overtime_days: form.overtime_days.filter(Boolean),
+    overtime_time_ranges: form.overtime_time_ranges.filter((range) => range.start && range.end),
     overtime_after_hours: nullableNumber(form.overtime_after_hours),
     double_time_after_hours: nullableNumber(form.double_time_after_hours),
     two_point_five_time_after_hours: nullableNumber(form.two_point_five_time_after_hours),
@@ -540,7 +552,70 @@ export default function SettingsPage() {
   function addLaborRate() {
     setActiveTab("labor-rates");
     setExpandedLaborRateId("new-0");
-    setLaborRates((current) => [{ ...emptyLaborRateForm }, ...current]);
+    setLaborRates((current) => [{
+      ...emptyLaborRateForm,
+      overtime_days: [],
+      overtime_time_ranges: [],
+      bonuses: [],
+    }, ...current]);
+  }
+
+  function addLaborRateOvertimeDay(index: number) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? { ...rate, overtime_days: [...rate.overtime_days, ""] }
+        : rate
+    )));
+  }
+
+  function updateLaborRateOvertimeDay(index: number, dayIndex: number, value: string) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? {
+            ...rate,
+            overtime_days: rate.overtime_days.map((day, currentDayIndex) => (
+              currentDayIndex === dayIndex ? value : day
+            )),
+          }
+        : rate
+    )));
+  }
+
+  function deleteLaborRateOvertimeDay(index: number, dayIndex: number) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? { ...rate, overtime_days: rate.overtime_days.filter((_, currentDayIndex) => currentDayIndex !== dayIndex) }
+        : rate
+    )));
+  }
+
+  function addLaborRateOvertimeWindow(index: number) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? { ...rate, overtime_time_ranges: [...rate.overtime_time_ranges, { start: "", end: "" }] }
+        : rate
+    )));
+  }
+
+  function updateLaborRateOvertimeWindow(index: number, rangeIndex: number, patch: Partial<OvertimeTimeRangeForm>) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? {
+            ...rate,
+            overtime_time_ranges: rate.overtime_time_ranges.map((range, currentRangeIndex) => (
+              currentRangeIndex === rangeIndex ? { ...range, ...patch } : range
+            )),
+          }
+        : rate
+    )));
+  }
+
+  function deleteLaborRateOvertimeWindow(index: number, rangeIndex: number) {
+    setLaborRates((current) => current.map((rate, rateIndex) => (
+      rateIndex === index
+        ? { ...rate, overtime_time_ranges: rate.overtime_time_ranges.filter((_, currentRangeIndex) => currentRangeIndex !== rangeIndex) }
+        : rate
+    )));
   }
 
   function addLaborRateBonus(index: number) {
@@ -1156,7 +1231,7 @@ export default function SettingsPage() {
                           </label>
                         </div>
 
-                        <div className="mt-4 grid gap-4 md:grid-cols-2">
+                        <div className="mt-4">
                           <label className="text-sm text-white/75">
                             Minimum-hour options
                             <input
@@ -1166,16 +1241,103 @@ export default function SettingsPage() {
                               placeholder="4, 6, 8"
                             />
                           </label>
+                        </div>
 
-                          <label className="text-sm text-white/75">
-                            Holiday overtime dates
-                            <input
-                              value={rate.overtime_days}
-                              onChange={(event) => updateLaborRateForm(index, { overtime_days: event.target.value })}
-                              className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
-                              placeholder="2026-01-01, 2026-07-04"
-                            />
-                          </label>
+                        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                          <div className="rounded-xl border border-white/15 bg-black/20">
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-3 py-3">
+                              <div className="text-sm font-medium text-white">Holiday OT Dates</div>
+                              <button
+                                type="button"
+                                onClick={() => addLaborRateOvertimeDay(index)}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                              >
+                                <Plus className="h-4 w-4" />
+                                Add date
+                              </button>
+                            </div>
+
+                            {rate.overtime_days.length === 0 ? (
+                              <div className="px-3 py-4 text-sm text-white/55">No holiday OT dates.</div>
+                            ) : (
+                              <div className="divide-y divide-white/10">
+                                {rate.overtime_days.map((day, dayIndex) => (
+                                  <div key={dayIndex} className="grid gap-3 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                                    <label className="text-sm text-white/75">
+                                      Date
+                                      <input
+                                        type="date"
+                                        value={day}
+                                        onChange={(event) => updateLaborRateOvertimeDay(index, dayIndex, event.target.value)}
+                                        className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                      />
+                                    </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteLaborRateOvertimeDay(index, dayIndex)}
+                                      aria-label="Remove holiday OT date"
+                                      title="Remove date"
+                                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-black/30 text-white/70 transition hover:border-red-300/50 hover:text-red-100"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="rounded-xl border border-white/15 bg-black/20">
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-3 py-3">
+                              <div className="text-sm font-medium text-white">OT Time Windows</div>
+                              <button
+                                type="button"
+                                onClick={() => addLaborRateOvertimeWindow(index)}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                              >
+                                <Plus className="h-4 w-4" />
+                                Add window
+                              </button>
+                            </div>
+
+                            {rate.overtime_time_ranges.length === 0 ? (
+                              <div className="px-3 py-4 text-sm text-white/55">No OT time windows.</div>
+                            ) : (
+                              <div className="divide-y divide-white/10">
+                                {rate.overtime_time_ranges.map((range, rangeIndex) => (
+                                  <div key={rangeIndex} className="grid gap-3 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                                    <label className="text-sm text-white/75">
+                                      Start
+                                      <input
+                                        type="time"
+                                        value={range.start}
+                                        onChange={(event) => updateLaborRateOvertimeWindow(index, rangeIndex, { start: event.target.value })}
+                                        className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                      />
+                                    </label>
+                                    <label className="text-sm text-white/75">
+                                      End
+                                      <input
+                                        type="time"
+                                        value={range.end}
+                                        onChange={(event) => updateLaborRateOvertimeWindow(index, rangeIndex, { end: event.target.value })}
+                                        className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                      />
+                                    </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteLaborRateOvertimeWindow(index, rangeIndex)}
+                                      aria-label="Remove OT time window"
+                                      title="Remove window"
+                                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-black/30 text-white/70 transition hover:border-red-300/50 hover:text-red-100"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         <div className="mt-4 grid gap-4 md:grid-cols-4">

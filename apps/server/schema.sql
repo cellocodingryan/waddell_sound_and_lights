@@ -627,8 +627,21 @@ alter table labor_rates
 alter table labor_rates
   drop column if exists overtime_time_ranges;
 
+alter table labor_rates
+  add column if not exists overtime_time_ranges jsonb not null default '[]'::jsonb;
+
+alter table labor_rates
+  drop constraint if exists labor_rates_overtime_time_ranges_check;
+
+alter table labor_rates
+  add constraint labor_rates_overtime_time_ranges_check
+  check (jsonb_typeof(overtime_time_ranges) = 'array');
+
 alter table show_schedule_items
   add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;
+
+alter table show_schedule_items
+  add column if not exists selected_labor_bonus_ids uuid[] not null default '{}'::uuid[];
 
 create index if not exists show_schedule_items_labor_rate_idx
   on show_schedule_items(labor_rate_id);
