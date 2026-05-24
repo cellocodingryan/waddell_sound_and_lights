@@ -5,6 +5,7 @@ import {
   createLaborRate,
   createInventoryItem,
   createClient,
+  clockShowLabor,
   createQuoteRequest,
   createShow,
   createPackage,
@@ -65,6 +66,7 @@ quotesRouter.delete("/packages/:id", requireAuth, deletePackage);
 quotesRouter.get("/shows", requireAuth, listShows);
 quotesRouter.post("/shows", requireAuth, createShow);
 quotesRouter.get("/shows/:id", requireAuth, getShow);
+quotesRouter.post("/shows/:id/labor-clock", requireAuth, clockShowLabor);
 quotesRouter.patch("/shows/:id", requireAuth, updateShow);
 quotesRouter.patch("/shows/:id/restore", requireAuth, restoreShow);
 quotesRouter.delete("/shows/:id/permanent", requireAuth, permanentlyDeleteShow);

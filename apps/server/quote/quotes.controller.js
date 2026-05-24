@@ -71,6 +71,46 @@ function normalizeScheduleItems(value) {
   return { items };
 }
 
+function normalizeLaborEntries(value, currentUserId) {
+  if (value == null) return { entries: null };
+  if (!Array.isArray(value)) return { error: "invalid_labor_entries" };
+
+  const entries = [];
+
+  for (const rawEntry of value) {
+    if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+      return { error: "invalid_labor_entry" };
+    }
+
+    const id = cleanText(rawEntry.id);
+    const scheduleItemId = cleanText(rawEntry.schedule_item_id) || null;
+    const rateId = cleanText(rawEntry.rate_id) || null;
+    const personUserId = cleanText(rawEntry.person_user_id) || currentUserId || null;
+    const clockInAt = normalizeTimestamp(rawEntry.clock_in_at);
+    const clockOutAt = normalizeTimestamp(rawEntry.clock_out_at);
+
+    if (id && !uuidPattern.test(id)) return { error: "invalid_labor_entry_id" };
+    if (scheduleItemId && !uuidPattern.test(scheduleItemId)) return { error: "invalid_labor_schedule_item_id" };
+    if (rateId && !uuidPattern.test(rateId)) return { error: "invalid_labor_rate_id" };
+    if (personUserId && !uuidPattern.test(personUserId)) return { error: "invalid_labor_person_user_id" };
+    if (clockInAt === undefined || clockOutAt === undefined) return { error: "invalid_labor_entry_time" };
+    if (clockInAt && clockOutAt && new Date(clockOutAt) < new Date(clockInAt)) {
+      return { error: "invalid_labor_entry_range" };
+    }
+
+    entries.push({
+      id: id || null,
+      scheduleItemId,
+      personUserId,
+      rateId,
+      clockInAt,
+      clockOutAt,
+    });
+  }
+
+  return { entries };
+}
+
 function normalizeShowEquipmentItems(value) {
   if (value == null) return { items: null };
   if (!Array.isArray(value)) return { error: "invalid_show_equipment_items" };
@@ -1693,6 +1733,7 @@ async function selectShowById(showId) {
   const [
     showResult,
     parametersResult,
+    laborEntriesResult,
     scheduleItemsResult,
     laborRatesResult,
     showEquipmentItemsResult,
@@ -1792,6 +1833,28 @@ async function selectShowById(showId) {
         where spd.parent_id is null
         group by spd.id, spv.value
         order by spd.sort_order, spd.label
+      `,
+      [showId]
+    ),
+    pool.query(
+      `
+        select
+          sle.id,
+          sle.show_id,
+          sle.schedule_item_id,
+          sle.person_user_id,
+          u.email as person_email,
+          u.first_name as person_first_name,
+          u.last_name as person_last_name,
+          sle.rate_id,
+          sle.clock_in_at,
+          sle.clock_out_at,
+          sle.created_at,
+          sle.updated_at
+        from show_labor_entries sle
+        left join users u on u.id = sle.person_user_id
+        where sle.show_id = $1
+        order by sle.clock_in_at nulls last, sle.created_at
       `,
       [showId]
     ),
@@ -1950,6 +2013,7 @@ async function selectShowById(showId) {
     ...show,
     parameters: parametersResult.rows,
     schedule_items: scheduleItemsResult.rows,
+    labor_entries: laborEntriesResult.rows,
     labor_rates: laborRatesResult.rows,
     show_equipment_items: showEquipmentItemsResult.rows,
     inventory_items: inventoryItemsResult.rows,
@@ -1969,6 +2033,113 @@ export async function getShow(req, res) {
   } catch (err) {
     logRequestError(req, err, "Fetching show failed");
     return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function clockShowLabor(req, res) {
+  const showId = cleanText(req.params.id);
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  const action = cleanText(req.body?.action);
+  const currentUserId = req.session?.user?.id;
+  const laborEntryId = cleanText(req.body?.labor_entry_id);
+  const scheduleItemId = cleanText(req.body?.schedule_item_id) || null;
+  const rateId = cleanText(req.body?.rate_id) || null;
+
+  if (!currentUserId || !uuidPattern.test(currentUserId)) return res.status(401).json({ error: "unauthorized" });
+  if (!["clock_in", "clock_out"].includes(action)) return res.status(400).json({ error: "invalid_clock_action" });
+  if (laborEntryId && !uuidPattern.test(laborEntryId)) return res.status(400).json({ error: "invalid_labor_entry_id" });
+  if (scheduleItemId && !uuidPattern.test(scheduleItemId)) return res.status(400).json({ error: "invalid_labor_schedule_item_id" });
+  if (rateId && !uuidPattern.test(rateId)) return res.status(400).json({ error: "invalid_labor_rate_id" });
+
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+
+    const showResult = await client.query(`select id from shows where id = $1`, [showId]);
+    if (showResult.rowCount === 0) {
+      await client.query("rollback");
+      return res.status(404).json({ error: "not_found" });
+    }
+
+    if (scheduleItemId) {
+      const scheduleResult = await client.query(
+        `select id from show_schedule_items where id = $1 and show_id = $2`,
+        [scheduleItemId, showId]
+      );
+      if (scheduleResult.rowCount === 0) {
+        await client.query("rollback");
+        return res.status(400).json({ error: "invalid_labor_schedule_item_id" });
+      }
+    }
+
+    if (action === "clock_in") {
+      const openResult = await client.query(
+        `
+          select id
+          from show_labor_entries
+          where show_id = $1
+            and person_user_id = $2
+            and clock_out_at is null
+          order by clock_in_at desc nulls last, created_at desc
+          limit 1
+        `,
+        [showId, currentUserId]
+      );
+
+      if (openResult.rowCount === 0) {
+        await client.query(
+          `
+            insert into show_labor_entries (
+              show_id,
+              schedule_item_id,
+              person_user_id,
+              rate_id,
+              clock_in_at
+            )
+            values ($1, $2, $3, $4, now())
+          `,
+          [showId, scheduleItemId, currentUserId, rateId]
+        );
+      }
+    } else {
+      const result = await client.query(
+        `
+          update show_labor_entries
+          set
+            clock_out_at = now(),
+            updated_at = now()
+          where show_id = $1
+            and clock_out_at is null
+            and (
+              ($2::uuid is not null and id = $2::uuid)
+              or
+              ($2::uuid is null and person_user_id = $3)
+            )
+          returning id
+        `,
+        [showId, laborEntryId || null, currentUserId]
+      );
+
+      if (result.rowCount === 0) {
+        await client.query("rollback");
+        return res.status(400).json({ error: "no_open_labor_entry" });
+      }
+    }
+
+    await client.query("commit");
+
+    const show = await selectShowById(showId);
+    return res.json({ show });
+  } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
+    logRequestError(req, err, "Clocking show labor failed");
+    return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
   }
 }
 
@@ -2006,6 +2177,11 @@ export async function updateShow(req, res) {
   const normalizedScheduleItems = normalizeScheduleItems(body.schedule_items);
   if (normalizedScheduleItems.error) {
     return res.status(400).json({ error: normalizedScheduleItems.error });
+  }
+
+  const normalizedLaborEntries = normalizeLaborEntries(body.labor_entries, req.session?.user?.id);
+  if (normalizedLaborEntries.error) {
+    return res.status(400).json({ error: normalizedLaborEntries.error });
   }
 
   const normalizedShowEquipmentItems = normalizeShowEquipmentItems(body.show_equipment_items);
@@ -2173,6 +2349,95 @@ export async function updateShow(req, res) {
               item.selectedLaborBonusIds,
               item.notes,
               item.sortOrder,
+            ]
+          );
+        }
+      }
+    }
+
+    const laborEntries = normalizedLaborEntries.entries;
+
+    if (laborEntries) {
+      const linkedScheduleItemIds = [...new Set(laborEntries.map((entry) => entry.scheduleItemId).filter(Boolean))];
+      if (linkedScheduleItemIds.length > 0) {
+        const linkedScheduleItemsResult = await client.query(
+          `
+            select id
+            from show_schedule_items
+            where show_id = $1
+              and id = any($2::uuid[])
+          `,
+          [showId, linkedScheduleItemIds]
+        );
+
+        if (linkedScheduleItemsResult.rowCount !== linkedScheduleItemIds.length) {
+          await client.query("rollback");
+          return res.status(400).json({ error: "invalid_labor_schedule_item_id" });
+        }
+      }
+
+      const existingLaborEntryIds = laborEntries
+        .map((entry) => entry.id)
+        .filter(Boolean);
+
+      if (existingLaborEntryIds.length > 0) {
+        await client.query(
+          `
+            delete from show_labor_entries
+            where show_id = $1
+              and id <> all($2::uuid[])
+          `,
+          [showId, existingLaborEntryIds]
+        );
+      } else {
+        await client.query(`delete from show_labor_entries where show_id = $1`, [showId]);
+      }
+
+      for (const entry of laborEntries) {
+        if (entry.id) {
+          await client.query(
+            `
+              update show_labor_entries
+              set
+                schedule_item_id = $3,
+                person_user_id = $4,
+                rate_id = $5,
+                clock_in_at = $6::timestamptz,
+                clock_out_at = $7::timestamptz,
+                updated_at = now()
+              where show_id = $1
+                and id = $2
+            `,
+            [
+              showId,
+              entry.id,
+              entry.scheduleItemId,
+              entry.personUserId,
+              entry.rateId,
+              entry.clockInAt,
+              entry.clockOutAt,
+            ]
+          );
+        } else {
+          await client.query(
+            `
+              insert into show_labor_entries (
+                show_id,
+                schedule_item_id,
+                person_user_id,
+                rate_id,
+                clock_in_at,
+                clock_out_at
+              )
+              values ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz)
+            `,
+            [
+              showId,
+              entry.scheduleItemId,
+              entry.personUserId,
+              entry.rateId,
+              entry.clockInAt,
+              entry.clockOutAt,
             ]
           );
         }

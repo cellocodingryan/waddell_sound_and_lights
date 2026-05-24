@@ -393,6 +393,10 @@ create index if not exists show_labor_entries_schedule_item_idx
 create index if not exists show_labor_entries_rate_idx
   on show_labor_entries(rate_id);
 
+create index if not exists show_labor_entries_person_open_idx
+  on show_labor_entries(show_id, person_user_id)
+  where clock_out_at is null;
+
 create table if not exists custom_quotes (
   id uuid primary key default gen_random_uuid(),
   show_id uuid not null references shows(id) on delete cascade,

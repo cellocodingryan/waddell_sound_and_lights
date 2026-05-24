@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Loader2, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Clock, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
@@ -36,6 +36,7 @@ type ShowForm = {
   discount_percent: string;
   parameters: Record<string, string>;
   schedule_items: ScheduleItemForm[];
+  labor_entries: LaborEntryForm[];
   show_equipment_items: ShowEquipmentItemForm[];
 };
 
@@ -57,6 +58,24 @@ type ScheduleItemResponse = {
   labor_rate_id: string | null;
   selected_labor_bonus_ids: string[] | null;
   notes: string | null;
+};
+
+type LaborEntryForm = {
+  id: string | null;
+  schedule_item_id: string;
+  person_user_id: string;
+  rate_id: string;
+  clock_in_at: string;
+  clock_out_at: string;
+};
+
+type LaborEntryResponse = {
+  id: string;
+  schedule_item_id: string | null;
+  person_user_id: string | null;
+  rate_id: string | null;
+  clock_in_at: string | null;
+  clock_out_at: string | null;
 };
 
 type ShowEquipmentTargetType = "equipment" | "package";
@@ -168,6 +187,7 @@ type ShowResponse = {
   venue_name?: string | null;
   parameters?: ShowParameter[];
   schedule_items?: ScheduleItemResponse[];
+  labor_entries?: LaborEntryResponse[];
   show_equipment_items?: ShowEquipmentItemResponse[];
   labor_rates?: LaborRate[];
   inventory_items?: InventoryItemOption[];
@@ -186,6 +206,7 @@ const emptyForm: ShowForm = {
   discount_percent: "0",
   parameters: {},
   schedule_items: [],
+  labor_entries: [],
   show_equipment_items: [],
 };
 
@@ -375,27 +396,41 @@ function billableHours(hours: number, rate: LaborRate) {
   return Math.max(hours, minimumBillableHours(rate));
 }
 
-function laborCostForScheduleItem(item: ScheduleItemForm, laborRates: LaborRate[]) {
-  const rate = laborRates.find((candidate) => candidate.id === item.labor_rate_id);
+function laborCostForTimeRange(
+  startValue: string,
+  endValue: string,
+  rateId: string,
+  selectedLaborBonusIds: string[],
+  laborRates: LaborRate[]
+) {
+  const rate = laborRates.find((candidate) => candidate.id === rateId);
   if (!rate) return 0;
 
-  const actualHours = hoursBetween(item.starts_at, item.ends_at);
+  const actualHours = hoursBetween(startValue, endValue);
   const hours = billableHours(actualHours, rate);
   const overtimeAfterHours = rate.overtime_after_hours == null
     ? minimumBillableHours(rate)
     : numberFromInput(rate.overtime_after_hours);
   const overtimeByThreshold = overtimeAfterHours <= 0 ? hours : Math.max(hours - overtimeAfterHours, 0);
-  const overtimeByWindow = Math.min(overtimeWindowHours(item.starts_at, item.ends_at, rate.overtime_time_ranges ?? []), hours);
-  const overtimeHours = isOvertimeDay(item.starts_at, rate)
+  const overtimeByWindow = Math.min(overtimeWindowHours(startValue, endValue, rate.overtime_time_ranges ?? []), hours);
+  const overtimeHours = isOvertimeDay(startValue, rate)
     ? hours
     : Math.max(overtimeByThreshold, overtimeByWindow);
 
   const regularHours = Math.max(hours - overtimeHours, 0);
   const selectedBonusTotalCents = rate.bonuses
-    .filter((bonus) => item.selected_labor_bonus_ids.includes(bonus.id))
+    .filter((bonus) => selectedLaborBonusIds.includes(bonus.id))
     .reduce((total, bonus) => total + bonus.amount_cents, 0);
 
   return Math.round((regularHours * rate.rate_cents) + (overtimeHours * rate.rate_cents * 1.5)) + selectedBonusTotalCents;
+}
+
+function laborCostForScheduleItem(item: ScheduleItemForm, laborRates: LaborRate[]) {
+  return laborCostForTimeRange(item.starts_at, item.ends_at, item.labor_rate_id, item.selected_labor_bonus_ids, laborRates);
+}
+
+function laborCostForEntry(entry: LaborEntryForm, laborRates: LaborRate[]) {
+  return laborCostForTimeRange(entry.clock_in_at, entry.clock_out_at, entry.rate_id, [], laborRates);
 }
 
 function optionValue(parameterKey: string, optionKey: string) {
@@ -423,6 +458,14 @@ function formFromShow(show: ShowResponse): ShowForm {
       labor_rate_id: item.labor_rate_id ?? "",
       selected_labor_bonus_ids: item.selected_labor_bonus_ids ?? [],
       notes: item.notes ?? "",
+    })),
+    labor_entries: (show.labor_entries ?? []).map((entry) => ({
+      id: entry.id,
+      schedule_item_id: entry.schedule_item_id ?? "",
+      person_user_id: entry.person_user_id ?? "",
+      rate_id: entry.rate_id ?? "",
+      clock_in_at: toDatetimeLocal(entry.clock_in_at),
+      clock_out_at: toDatetimeLocal(entry.clock_out_at),
     })),
     show_equipment_items: (show.show_equipment_items ?? []).map((item) => ({
       id: item.id,
@@ -470,6 +513,7 @@ export default function ShowDetailPage() {
   const [createdAt, setCreatedAt] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [clocking, setClocking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const returnTo = getReturnTo(location.state);
@@ -483,7 +527,12 @@ export default function ShowDetailPage() {
   const laborCostCents = useMemo(() => (
     form.schedule_items.reduce((total, item) => total + laborCostForScheduleItem(item, laborRates), 0)
   ), [form.schedule_items, laborRates]);
-  const calculatedSubtotalCents = laborCostCents + equipmentCostCents;
+  const actualLaborCostCents = useMemo(() => (
+    form.labor_entries.reduce((total, entry) => total + laborCostForEntry(entry, laborRates), 0)
+  ), [form.labor_entries, laborRates]);
+  const hasActualLabor = form.labor_entries.some((entry) => entry.clock_in_at && entry.clock_out_at);
+  const effectiveLaborCostCents = hasActualLabor ? actualLaborCostCents : laborCostCents;
+  const calculatedSubtotalCents = effectiveLaborCostCents + equipmentCostCents;
   const agreedSubtotalCents = centsFromDollars(form.subtotal_override);
   const effectiveSubtotalCents = agreedSubtotalCents ?? calculatedSubtotalCents;
   const discountPercent = Math.min(Math.max(numberFromInput(form.discount_percent), 0), 100);
@@ -491,6 +540,7 @@ export default function ShowDetailPage() {
   const totalCents = Math.max(effectiveSubtotalCents - discountCents, 0);
   const selectedClients = clients.filter((client) => form.client_user_ids.includes(client.id));
   const availableClients = clients.filter((client) => !form.client_user_ids.includes(client.id));
+  const openLaborEntry = form.labor_entries.find((entry) => entry.clock_in_at && !entry.clock_out_at);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -731,6 +781,94 @@ export default function ShowDetailPage() {
     }));
   }
 
+  function addLaborEntry() {
+    setForm((current) => ({
+      ...current,
+      labor_entries: [
+        ...current.labor_entries,
+        {
+          id: null,
+          schedule_item_id: current.schedule_items[0]?.id ?? "",
+          person_user_id: user?.id ?? "",
+          rate_id: current.schedule_items[0]?.labor_rate_id ?? "",
+          clock_in_at: "",
+          clock_out_at: "",
+        },
+      ],
+    }));
+  }
+
+  function updateLaborEntry(index: number, updates: Partial<LaborEntryForm>) {
+    setForm((current) => ({
+      ...current,
+      labor_entries: current.labor_entries.map((entry, entryIndex) => (
+        entryIndex === index ? { ...entry, ...updates } : entry
+      )),
+    }));
+  }
+
+  function removeLaborEntry(index: number) {
+    setForm((current) => ({
+      ...current,
+      labor_entries: current.labor_entries.filter((_, entryIndex) => entryIndex !== index),
+    }));
+  }
+
+  function scheduleItemLabel(scheduleItem: ScheduleItemForm, index: number) {
+    const startsAt = scheduleItem.starts_at
+      ? new Date(scheduleItem.starts_at).toLocaleString()
+      : "time TBD";
+    return `#${index + 1} ${scheduleItem.item_type} - ${startsAt || "time TBD"}`;
+  }
+
+  async function runLaborClock(action: "clock_in" | "clock_out") {
+    if (!id) return;
+
+    setClocking(true);
+    setError(null);
+    setSavedMessage(null);
+
+    const defaultScheduleItem = form.schedule_items.find((item) => item.id && item.labor_rate_id)
+      ?? form.schedule_items.find((item) => item.id);
+
+    try {
+      const res = await fetch(`/api/quotes/shows/${id}/labor-clock`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action,
+          labor_entry_id: action === "clock_out" ? openLaborEntry?.id : undefined,
+          schedule_item_id: action === "clock_in" ? defaultScheduleItem?.id : undefined,
+          rate_id: action === "clock_in" ? defaultScheduleItem?.labor_rate_id : undefined,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not update actual work: ${data.error}` : "Could not update actual work.");
+        return;
+      }
+
+      const show: ShowResponse = data.show;
+      setForm(formFromShow(show));
+      setParameters(show.parameters ?? []);
+      setLaborRates(show.labor_rates ?? []);
+      setInventoryItems(show.inventory_items ?? []);
+      setPackages(show.packages ?? []);
+      setClients(show.clients ?? show.show_clients ?? []);
+      setVenues(show.venues ?? []);
+      setSavedMessage(action === "clock_in" ? "Clocked in." : "Clocked out. You can edit the actual times below.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setClocking(false);
+    }
+  }
+
   function addShowEquipmentItem(targetType: ShowEquipmentTargetType = "equipment") {
     const targetId = targetType === "package" ? packages[0]?.id ?? "" : inventoryItems[0]?.id ?? "";
 
@@ -800,6 +938,14 @@ export default function ShowDetailPage() {
             ...item,
             starts_at: fromDatetimeLocal(item.starts_at),
             ends_at: fromDatetimeLocal(item.ends_at),
+          })),
+          labor_entries: form.labor_entries.map((entry) => ({
+            ...entry,
+            schedule_item_id: entry.schedule_item_id || null,
+            person_user_id: entry.person_user_id || user?.id || null,
+            rate_id: entry.rate_id || null,
+            clock_in_at: fromDatetimeLocal(entry.clock_in_at),
+            clock_out_at: fromDatetimeLocal(entry.clock_out_at),
           })),
           show_equipment_items: form.show_equipment_items.map((item) => ({
             package_id: item.target_type === "package" ? item.target_id : null,
@@ -1415,6 +1561,137 @@ export default function ShowDetailPage() {
             <div className="mt-6 border-t border-white/10 pt-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
+                  <h2 className="text-lg font-semibold">Actual Work</h2>
+                  <p className="mt-1 text-sm text-white/55">Clock real work time and edit the actual in and out times after clocking out.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => runLaborClock(openLaborEntry ? "clock_out" : "clock_in")}
+                    disabled={clocking}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {clocking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
+                    {openLaborEntry ? "Clock out" : "Clock in"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addLaborEntry}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add actual time
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-4">
+                {form.labor_entries.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
+                    No actual work logged yet.
+                  </div>
+                )}
+
+                {form.labor_entries.map((entry, index) => {
+                  const actualHours = hoursBetween(entry.clock_in_at, entry.clock_out_at);
+                  const actualCostCents = laborCostForEntry(entry, laborRates);
+
+                  return (
+                    <div key={entry.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">
+                      <div className="grid gap-4 md:grid-cols-[minmax(12rem,1fr)_minmax(12rem,1fr)_2.5rem] md:items-end">
+                        <label className="text-sm text-white/75">
+                          Scheduled event
+                          <select
+                            value={entry.schedule_item_id}
+                            onChange={(event) => {
+                              const scheduleItem = form.schedule_items.find((item) => item.id === event.target.value);
+                              updateLaborEntry(index, {
+                                schedule_item_id: event.target.value,
+                                rate_id: scheduleItem?.labor_rate_id ?? entry.rate_id,
+                              });
+                            }}
+                            className={`${fieldClass()} h-10`}
+                          >
+                            <option value="">{form.schedule_items.length === 0 ? "No scheduled events yet" : "Not linked"}</option>
+                            {form.schedule_items.map((scheduleItem, scheduleIndex) => (
+                              scheduleItem.id && (
+                                <option key={scheduleItem.id} value={scheduleItem.id}>
+                                  {scheduleItemLabel(scheduleItem, scheduleIndex)}
+                                </option>
+                              )
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="text-sm text-white/75">
+                          Labor rate
+                          <select
+                            value={entry.rate_id}
+                            onChange={(event) => updateLaborEntry(index, { rate_id: event.target.value })}
+                            className={`${fieldClass()} h-10`}
+                          >
+                            <option value="">{laborRates.length === 0 ? "No labor rates available" : "No rate"}</option>
+                            {laborRates.map((rate) => (
+                              <option key={rate.id} value={rate.id}>
+                                {formatLaborRate(rate)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            onClick={() => removeLaborEntry(index)}
+                            aria-label="Remove actual work entry"
+                            title="Remove actual work"
+                            className="mt-1 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-red-300/25 bg-red-500/10 text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem_8rem]">
+                        <label className="text-sm text-white/75">
+                          Actual in
+                          <input
+                            type="datetime-local"
+                            value={entry.clock_in_at}
+                            onChange={(event) => updateLaborEntry(index, { clock_in_at: event.target.value })}
+                            className={fieldClass()}
+                          />
+                        </label>
+
+                        <label className="text-sm text-white/75">
+                          Actual out
+                          <input
+                            type="datetime-local"
+                            value={entry.clock_out_at}
+                            onChange={(event) => updateLaborEntry(index, { clock_out_at: event.target.value })}
+                            className={fieldClass()}
+                          />
+                        </label>
+
+                        <div className="rounded-xl border border-white/15 bg-black/30 px-3 py-2">
+                          <div className="text-xs uppercase tracking-wide text-white/45">Hours</div>
+                          <div className="mt-1 text-sm font-medium text-white">{actualHours.toFixed(2)}</div>
+                        </div>
+
+                        <div className="rounded-xl border border-white/15 bg-black/30 px-3 py-2">
+                          <div className="text-xs uppercase tracking-wide text-white/45">Cost</div>
+                          <div className="mt-1 text-sm font-medium text-white">{formatCurrencyFromCents(actualCostCents)}</div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-6 border-t border-white/10 pt-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
                   <h2 className="text-lg font-semibold">Equipment & Packages</h2>
                   <p className="mt-1 text-sm text-white/55">Add rental equipment or packages with quantity and optional custom pricing.</p>
                 </div>
@@ -1546,8 +1823,12 @@ export default function ShowDetailPage() {
               <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_1.2fr]">
                 <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
                   <div className="text-xs uppercase tracking-wide text-white/45">Labor</div>
-                  <div className="mt-2 text-2xl font-semibold">{formatCurrencyFromCents(laborCostCents)}</div>
-                  <p className="mt-1 text-xs text-white/45">Calculated from scheduled event times and selected labor rates.</p>
+                  <div className="mt-2 text-2xl font-semibold">{formatCurrencyFromCents(effectiveLaborCostCents)}</div>
+                  <p className="mt-1 text-xs text-white/45">
+                    {hasActualLabor
+                      ? `Actual: ${formatCurrencyFromCents(actualLaborCostCents)}. Estimate: ${formatCurrencyFromCents(laborCostCents)}.`
+                      : "Calculated from scheduled event times and selected labor rates."}
+                  </p>
                 </div>
 
                 <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
