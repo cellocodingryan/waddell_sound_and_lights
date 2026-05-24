@@ -29,6 +29,7 @@ type ShowParameter = {
 type ShowForm = {
   title: string;
   status: ShowStatus;
+  client_user_ids: string[];
   venue_id: string;
   location_text: string;
   subtotal_override: string;
@@ -138,10 +139,26 @@ type NewVenueForm = {
   contact_phone: string;
 };
 
+type ClientOption = {
+  id: string;
+  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  is_created?: boolean;
+};
+
+type NewClientForm = {
+  first_name: string;
+  last_name: string;
+  email: string;
+};
+
 type ShowResponse = {
   id: string;
   title?: string | null;
   status?: ShowStatus;
+  client_user_ids?: string[];
+  show_clients?: ClientOption[];
   venue_id?: string | null;
   location_text?: string | null;
   subtotal_override_cents?: number | null;
@@ -156,11 +173,13 @@ type ShowResponse = {
   inventory_items?: InventoryItemOption[];
   packages?: PackageOption[];
   venues?: VenueOption[];
+  clients?: ClientOption[];
 };
 
 const emptyForm: ShowForm = {
   title: "",
   status: "QUOTE",
+  client_user_ids: [],
   venue_id: "",
   location_text: "",
   subtotal_override: "",
@@ -180,6 +199,12 @@ const emptyNewVenueForm: NewVenueForm = {
   contact_name: "",
   contact_email: "",
   contact_phone: "",
+};
+
+const emptyNewClientForm: NewClientForm = {
+  first_name: "",
+  last_name: "",
+  email: "",
 };
 
 const scheduleItemTypeOptions: Array<{ value: ScheduleItemType; label: string }> = [
@@ -236,6 +261,12 @@ function formatCurrencyFromCents(cents: number | null | undefined) {
     style: "currency",
     currency: "USD",
   }).format((cents ?? 0) / 100);
+}
+
+function formatClientName(client: ClientOption) {
+  const name = [client.first_name, client.last_name].filter(Boolean).join(" ").trim();
+  if (name && client.email) return `${name} (${client.email})`;
+  return name || client.email || "Unnamed client";
 }
 
 function dollarsFromCents(cents: number | null | undefined) {
@@ -376,6 +407,7 @@ function formFromShow(show: ShowResponse): ShowForm {
   return {
     title: show.title ?? "",
     status: show.status ?? "QUOTE",
+    client_user_ids: show.client_user_ids ?? [],
     venue_id: show.venue_id ?? "",
     location_text: show.location_text ?? "",
     subtotal_override: dollarsFromCents(show.subtotal_override_cents),
@@ -426,6 +458,11 @@ export default function ShowDetailPage() {
   const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItemOption[]>([]);
   const [packages, setPackages] = useState<PackageOption[]>([]);
+  const [clients, setClients] = useState<ClientOption[]>([]);
+  const [selectedClientId, setSelectedClientId] = useState("");
+  const [addingClient, setAddingClient] = useState(false);
+  const [newClient, setNewClient] = useState<NewClientForm>(emptyNewClientForm);
+  const [creatingClient, setCreatingClient] = useState(false);
   const [venues, setVenues] = useState<VenueOption[]>([]);
   const [addingVenue, setAddingVenue] = useState(false);
   const [newVenue, setNewVenue] = useState<NewVenueForm>(emptyNewVenueForm);
@@ -452,6 +489,8 @@ export default function ShowDetailPage() {
   const discountPercent = Math.min(Math.max(numberFromInput(form.discount_percent), 0), 100);
   const discountCents = Math.round(effectiveSubtotalCents * (discountPercent / 100));
   const totalCents = Math.max(effectiveSubtotalCents - discountCents, 0);
+  const selectedClients = clients.filter((client) => form.client_user_ids.includes(client.id));
+  const availableClients = clients.filter((client) => !form.client_user_ids.includes(client.id));
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -505,6 +544,8 @@ export default function ShowDetailPage() {
         setLaborRates(show.labor_rates ?? []);
         setInventoryItems(show.inventory_items ?? []);
         setPackages(show.packages ?? []);
+        setClients(show.clients ?? show.show_clients ?? []);
+        setSelectedClientId("");
         setVenues(show.venues ?? []);
         setCreatedAt(show.created_at ?? "");
       } catch {
@@ -537,6 +578,71 @@ export default function ShowDetailPage() {
 
   function updateNewVenueField<K extends keyof NewVenueForm>(key: K, value: NewVenueForm[K]) {
     setNewVenue((current) => ({ ...current, [key]: value }));
+  }
+
+  function updateNewClientField<K extends keyof NewClientForm>(key: K, value: NewClientForm[K]) {
+    setNewClient((current) => ({ ...current, [key]: value }));
+  }
+
+  function addSelectedClient() {
+    if (!selectedClientId) return;
+
+    setForm((current) => ({
+      ...current,
+      client_user_ids: current.client_user_ids.includes(selectedClientId)
+        ? current.client_user_ids
+        : [...current.client_user_ids, selectedClientId],
+    }));
+    setSelectedClientId("");
+  }
+
+  function removeClient(clientId: string) {
+    setForm((current) => ({
+      ...current,
+      client_user_ids: current.client_user_ids.filter((id) => id !== clientId),
+    }));
+  }
+
+  async function createClient() {
+    setCreatingClient(true);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/quotes/clients", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(newClient),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.client?.id) {
+        setError(data.error ? `Could not create client: ${data.error}` : "Could not create client.");
+        return;
+      }
+
+      const client: ClientOption = data.client;
+      setClients((current) => {
+        const withoutDuplicate = current.filter((item) => item.id !== client.id);
+        return [...withoutDuplicate, client].sort((a, b) => formatClientName(a).localeCompare(formatClientName(b)));
+      });
+      setForm((current) => ({
+        ...current,
+        client_user_ids: current.client_user_ids.includes(client.id)
+          ? current.client_user_ids
+          : [...current.client_user_ids, client.id],
+      }));
+      setNewClient(emptyNewClientForm);
+      setAddingClient(false);
+      setSavedMessage("Client added.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setCreatingClient(false);
+    }
   }
 
   async function createVenue() {
@@ -716,6 +822,8 @@ export default function ShowDetailPage() {
       setLaborRates(show.labor_rates ?? []);
       setInventoryItems(show.inventory_items ?? []);
       setPackages(show.packages ?? []);
+      setClients(show.clients ?? show.show_clients ?? []);
+      setSelectedClientId("");
       setVenues(show.venues ?? []);
 
       if (stayOnPage) {
@@ -929,6 +1037,129 @@ export default function ShowDetailPage() {
                 />
               </label>
 
+            </div>
+
+            <div className="mt-4 rounded-xl border border-white/15 bg-black/20 p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold">Clients</h2>
+                  <p className="mt-1 text-xs text-white/45">Attach one or more clients to this show.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAddingClient((current) => !current)}
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add new client
+                </button>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                <label className="text-sm text-white/75">
+                  Select existing client
+                  <select
+                    value={selectedClientId}
+                    onChange={(event) => setSelectedClientId(event.target.value)}
+                    className={fieldClass()}
+                  >
+                    <option value="">{availableClients.length === 0 ? "No available clients" : "Choose client"}</option>
+                    {availableClients.map((client) => (
+                      <option key={client.id} value={client.id}>
+                        {formatClientName(client)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={addSelectedClient}
+                  disabled={!selectedClientId}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/75 transition hover:border-white/35 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add
+                </button>
+              </div>
+
+              {selectedClients.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-5 text-center text-sm text-white/55">
+                  No clients attached yet.
+                </div>
+              ) : (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {selectedClients.map((client) => (
+                    <div key={client.id} className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/75">
+                      <span>{formatClientName(client)}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeClient(client.id)}
+                        aria-label={`Remove ${formatClientName(client)}`}
+                        title="Remove client"
+                        className="text-white/45 transition hover:text-red-100"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {addingClient && (
+                <div className="mt-4 rounded-xl border border-white/15 bg-black/25 p-4">
+                  <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
+                    <label className="text-sm text-white/75">
+                      First name
+                      <input
+                        value={newClient.first_name}
+                        onChange={(event) => updateNewClientField("first_name", event.target.value)}
+                        className={fieldClass()}
+                      />
+                    </label>
+
+                    <label className="text-sm text-white/75">
+                      Last name
+                      <input
+                        value={newClient.last_name}
+                        onChange={(event) => updateNewClientField("last_name", event.target.value)}
+                        className={fieldClass()}
+                      />
+                    </label>
+
+                    <label className="text-sm text-white/75">
+                      Email
+                      <input
+                        value={newClient.email}
+                        onChange={(event) => updateNewClientField("email", event.target.value)}
+                        className={fieldClass()}
+                        inputMode="email"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingClient(false);
+                        setNewClient(emptyNewClientForm);
+                      }}
+                      className="inline-flex h-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={createClient}
+                      disabled={creatingClient || !newClient.first_name.trim()}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {creatingClient ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                      Save client
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {addingVenue && (

@@ -4,6 +4,7 @@ import { requireAuth } from "../auth/requireAuth.js";
 import {
   createLaborRate,
   createInventoryItem,
+  createClient,
   createQuoteRequest,
   createShow,
   createPackage,
@@ -15,6 +16,7 @@ import {
   deleteVenue,
   getShow,
   listInventoryItems,
+  listClients,
   listLaborRates,
   listPackages,
   listShows,
@@ -42,6 +44,9 @@ quotesRouter.get("/inventory-items", requireAuth, listInventoryItems);
 quotesRouter.post("/inventory-items", requireAuth, createInventoryItem);
 quotesRouter.patch("/inventory-items/:id", requireAuth, updateInventoryItem);
 quotesRouter.delete("/inventory-items/:id", requireAuth, deleteInventoryItem);
+
+quotesRouter.get("/clients", requireAuth, listClients);
+quotesRouter.post("/clients", requireAuth, createClient);
 
 quotesRouter.get("/venues", requireAuth, listVenues);
 quotesRouter.post("/venues", requireAuth, createVenue);

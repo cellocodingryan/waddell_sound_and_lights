@@ -320,6 +320,162 @@ function normalizeVenue(body) {
   };
 }
 
+function splitName(name) {
+  const parts = cleanText(name).split(/\s+/).filter(Boolean);
+  return {
+    firstName: parts[0] ?? null,
+    lastName: parts.length > 1 ? parts.slice(1).join(" ") : null,
+  };
+}
+
+function normalizeClientInput(body) {
+  const email = cleanText(body.email).toLowerCase() || null;
+  const firstName = cleanText(body.first_name) || null;
+  const lastName = cleanText(body.last_name) || null;
+
+  if (!firstName) return { error: "invalid_client_first_name" };
+  if (email && !isEmail(email)) return { error: "invalid_client_email" };
+
+  return {
+    client: {
+      email,
+      firstName,
+      lastName,
+    },
+  };
+}
+
+function normalizeClientUserIds(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return undefined;
+
+  const ids = [];
+  for (const item of value) {
+    const id = cleanText(item);
+    if (!uuidPattern.test(id)) return undefined;
+    ids.push(id);
+  }
+
+  return [...new Set(ids)];
+}
+
+async function getOrCreateClientUser(client, { email, firstName = null, lastName = null }) {
+  const cleanEmail = cleanText(email).toLowerCase() || null;
+
+  if (cleanEmail) {
+    const existing = await client.query(
+      `select id from users where email = $1`,
+      [cleanEmail]
+    );
+
+    if (existing.rows[0]) return existing.rows[0].id;
+  }
+
+  const created = await client.query(
+    `
+      insert into users (email, first_name, last_name, is_created, created_at)
+      values ($1, $2, $3, false, null)
+      returning id
+    `,
+    [cleanEmail, firstName, lastName]
+  );
+
+  return created.rows[0].id;
+}
+
+async function replaceShowClients(client, showId, clientUserIds) {
+  await client.query(`delete from show_clients where show_id = $1`, [showId]);
+
+  if (clientUserIds.length > 0) {
+    const params = [];
+    const placeholders = [];
+    let index = 1;
+
+    for (const clientUserId of clientUserIds) {
+      params.push(showId, clientUserId);
+      placeholders.push(`($${index++}, $${index++})`);
+    }
+
+    await client.query(
+      `
+        insert into show_clients (show_id, client_user_id)
+        values ${placeholders.join(", ")}
+        on conflict do nothing
+      `,
+      params
+    );
+  }
+
+  await client.query(
+    `
+      update shows
+      set client_user_id = $2,
+          updated_at = now()
+      where id = $1
+    `,
+    [showId, clientUserIds[0] ?? null]
+  );
+}
+
+export async function listClients(req, res) {
+  try {
+    const result = await pool.query(
+      `
+        select
+          id,
+          email,
+          first_name,
+          last_name,
+          is_created,
+          created_at
+        from users
+        order by lower(coalesce(first_name || ' ' || last_name, email)), lower(email)
+      `
+    );
+
+    return res.json({ clients: result.rows });
+  } catch (err) {
+    logRequestError(req, err, "Listing clients failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function createClient(req, res) {
+  const normalized = normalizeClientInput(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const input = normalized.client;
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+    const clientUserId = await getOrCreateClientUser(client, input);
+    const result = await client.query(
+      `
+        update users
+        set
+          email = coalesce($4, email),
+          first_name = coalesce($2, first_name),
+          last_name = coalesce($3, last_name)
+        where id = $1
+        returning id, email, first_name, last_name, is_created, created_at
+      `,
+      [clientUserId, input.firstName, input.lastName, input.email]
+    );
+
+    await client.query("commit");
+    return res.status(201).json({ client: result.rows[0] });
+  } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
+    logRequestError(req, err, "Creating client failed");
+    return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
+  }
+}
+
 export async function listVenues(req, res) {
   try {
     const result = await pool.query(
@@ -1127,6 +1283,13 @@ export async function createQuoteRequest(req, res) {
     );
     const showId = showIns.rows[0].id;
     const createdAt = showIns.rows[0].created_at;
+    const { firstName, lastName } = splitName(name);
+    const clientUserId = await getOrCreateClientUser(client, {
+      email,
+      firstName,
+      lastName,
+    });
+    await replaceShowClients(client, showId, [clientUserId]);
 
     // Resolve parameter ids by key
     const keys = [
@@ -1348,6 +1511,7 @@ export async function createShow(req, res) {
   const status = cleanText(body.status) || "QUOTE";
   const locationText = cleanText(body.location_text) || null;
   const venueId = cleanText(body.venue_id) || null;
+  const clientUserIds = normalizeClientUserIds(body.client_user_ids);
 
   if (!allowedShowStatus.has(status)) {
     return res.status(400).json({ error: "invalid_status" });
@@ -1357,26 +1521,42 @@ export async function createShow(req, res) {
     return res.status(400).json({ error: "invalid_venue_id" });
   }
 
+  if (!clientUserIds) {
+    return res.status(400).json({ error: "invalid_client_user_ids" });
+  }
+
+  const client = await pool.connect();
+
   try {
-    const result = await pool.query(
+    await client.query("begin");
+
+    const result = await client.query(
       `
         insert into shows (
           title,
           status,
           location_text,
+          client_user_id,
           venue_id
         )
-        values ($1, $2, $3, $4)
+        values ($1, $2, $3, $4, $5)
         returning id
       `,
-      [title, status, locationText, venueId]
+      [title, status, locationText, clientUserIds[0] ?? null, venueId]
     );
+    await replaceShowClients(client, result.rows[0].id, clientUserIds);
+    await client.query("commit");
 
     const show = await selectShowById(result.rows[0].id);
     return res.status(201).json({ show });
   } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
     logRequestError(req, err, "Creating show failed");
     return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
   }
 }
 
@@ -1458,6 +1638,8 @@ async function selectShowById(showId) {
     inventoryItemsResult,
     packagesResult,
     venuesResult,
+    showClientsResult,
+    clientsResult,
   ] = await Promise.all([
     pool.query(
       `
@@ -1669,6 +1851,35 @@ async function selectShowById(showId) {
         order by lower(name), name
       `
     ),
+    pool.query(
+      `
+        select
+          u.id,
+          u.email,
+          u.first_name,
+          u.last_name,
+          u.is_created,
+          u.created_at
+        from show_clients sc
+        join users u on u.id = sc.client_user_id
+        where sc.show_id = $1
+        order by lower(coalesce(u.first_name || ' ' || u.last_name, u.email)), lower(u.email)
+      `,
+      [showId]
+    ),
+    pool.query(
+      `
+        select
+          id,
+          email,
+          first_name,
+          last_name,
+          is_created,
+          created_at
+        from users
+        order by lower(coalesce(first_name || ' ' || last_name, email)), lower(email)
+      `
+    ),
   ]);
 
   const show = showResult.rows[0] ?? null;
@@ -1683,6 +1894,9 @@ async function selectShowById(showId) {
     inventory_items: inventoryItemsResult.rows,
     packages: packagesResult.rows,
     venues: venuesResult.rows,
+    show_clients: showClientsResult.rows,
+    client_user_ids: showClientsResult.rows.map((client) => client.id),
+    clients: clientsResult.rows,
   };
 }
 
@@ -1704,6 +1918,7 @@ export async function updateShow(req, res) {
   const status = cleanText(body.status);
   const locationText = cleanText(body.location_text) || null;
   const venueId = cleanText(body.venue_id) || null;
+  const clientUserIds = normalizeClientUserIds(body.client_user_ids);
   const subtotalOverrideCents = normalizeOptionalMoneyCents(body.subtotal_override_cents);
   const discountPercent = normalizeDiscountPercent(body.discount_percent);
 
@@ -1721,6 +1936,10 @@ export async function updateShow(req, res) {
 
   if (venueId && !uuidPattern.test(venueId)) {
     return res.status(400).json({ error: "invalid_venue_id" });
+  }
+
+  if (!clientUserIds) {
+    return res.status(400).json({ error: "invalid_client_user_ids" });
   }
 
   const normalizedScheduleItems = normalizeScheduleItems(body.schedule_items);
@@ -1753,13 +1972,14 @@ export async function updateShow(req, res) {
           status = $3,
           location_text = $4,
           venue_id = $5,
+          client_user_id = $8,
           subtotal_override_cents = $6,
           discount_percent = $7,
           updated_at = now()
         where id = $1
         returning id
       `,
-      [showId, title, status, locationText, venueId, subtotalOverrideCents, discountPercent]
+      [showId, title, status, locationText, venueId, subtotalOverrideCents, discountPercent, clientUserIds[0] ?? null]
     );
 
     if (updateResult.rowCount === 0) {
@@ -1770,6 +1990,8 @@ export async function updateShow(req, res) {
     const defs = await client.query(
       `select id, key from show_parameter_definitions where parent_id is null`
     );
+
+    await replaceShowClients(client, showId, clientUserIds);
 
     for (const definition of defs.rows) {
       const value = cleanText(parameterValues[definition.key]);

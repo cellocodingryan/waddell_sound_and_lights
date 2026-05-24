@@ -13,6 +13,9 @@ create table if not exists users (
   created_at timestamptz default now()
 );
 
+alter table users
+  alter column email drop not null;
+
 create table if not exists messages (
   id uuid primary key default gen_random_uuid(),
 
@@ -120,6 +123,23 @@ alter table shows
 alter table shows
   add constraint shows_discount_percent_check
   check (discount_percent >= 0 and discount_percent <= 100);
+
+create table if not exists show_clients (
+  show_id uuid not null references shows(id) on delete cascade,
+  client_user_id uuid not null references users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+
+  primary key (show_id, client_user_id)
+);
+
+insert into show_clients (show_id, client_user_id)
+select id, client_user_id
+from shows
+where client_user_id is not null
+on conflict do nothing;
+
+create index if not exists show_clients_client_user_idx
+  on show_clients(client_user_id);
 
 create table if not exists show_schedule_items (
   id uuid primary key default gen_random_uuid(),
