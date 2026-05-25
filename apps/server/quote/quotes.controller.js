@@ -147,6 +147,282 @@ function normalizeShowEquipmentItems(value) {
   return { items };
 }
 
+function numberFromDb(value) {
+  if (value == null || value === "") return 0;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function hoursBetween(startValue, endValue) {
+  if (!startValue || !endValue) return 0;
+
+  const start = new Date(startValue);
+  const end = new Date(endValue);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return 0;
+
+  return (end.getTime() - start.getTime()) / 36e5;
+}
+
+function minimumBillableHours(rate) {
+  const minimums = (rate.possible_minimum_hours ?? [])
+    .map((value) => numberFromDb(value))
+    .filter((value) => value > 0)
+    .sort((a, b) => a - b);
+
+  return minimums[0] ?? 0;
+}
+
+function billableHours(hours, rate) {
+  if (hours <= 0) return 0;
+  return Math.max(hours, minimumBillableHours(rate));
+}
+
+function dateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function minutesFromTime(value) {
+  const [hours = "0", minutes = "0"] = String(value ?? "").split(":");
+  return Number(hours) * 60 + Number(minutes);
+}
+
+function overlapMs(start, end, windowStart, windowEnd) {
+  const startMs = Math.max(start.getTime(), windowStart.getTime());
+  const endMs = Math.min(end.getTime(), windowEnd.getTime());
+  return Math.max(endMs - startMs, 0);
+}
+
+function overtimeWindowHours(startValue, endValue, ranges = []) {
+  if (!startValue || !endValue || ranges.length === 0) return 0;
+
+  const start = new Date(startValue);
+  const end = new Date(endValue);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return 0;
+
+  let totalMs = 0;
+  const cursor = new Date(start);
+  cursor.setHours(0, 0, 0, 0);
+  cursor.setDate(cursor.getDate() - 1);
+
+  const lastDay = new Date(end);
+  lastDay.setHours(0, 0, 0, 0);
+  lastDay.setDate(lastDay.getDate() + 1);
+
+  while (cursor <= lastDay) {
+    for (const range of ranges) {
+      const startMinutes = minutesFromTime(range.start);
+      const endMinutes = minutesFromTime(range.end);
+      const windowStart = new Date(cursor);
+      windowStart.setMinutes(startMinutes);
+      const windowEnd = new Date(cursor);
+      windowEnd.setMinutes(endMinutes);
+
+      if (endMinutes <= startMinutes) {
+        windowEnd.setDate(windowEnd.getDate() + 1);
+      }
+
+      totalMs += overlapMs(start, end, windowStart, windowEnd);
+    }
+
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return totalMs / 36e5;
+}
+
+function isOvertimeDay(startValue, rate) {
+  if (!startValue || (rate.overtime_days ?? []).length === 0) return false;
+
+  const start = new Date(startValue);
+  if (Number.isNaN(start.getTime())) return false;
+  return (rate.overtime_days ?? []).includes(dateKey(start));
+}
+
+function laborLineCostCents({ start, end, rate, selectedBonusIds = [] }) {
+  if (!rate) return 0;
+
+  const hours = billableHours(hoursBetween(start, end), rate);
+  const overtimeAfterHours = rate.overtime_after_hours == null
+    ? minimumBillableHours(rate)
+    : numberFromDb(rate.overtime_after_hours);
+  const overtimeByThreshold = overtimeAfterHours <= 0 ? hours : Math.max(hours - overtimeAfterHours, 0);
+  const overtimeByWindow = Math.min(overtimeWindowHours(start, end, rate.overtime_time_ranges ?? []), hours);
+  const overtimeHours = isOvertimeDay(start, rate)
+    ? hours
+    : Math.max(overtimeByThreshold, overtimeByWindow);
+  const regularHours = Math.max(hours - overtimeHours, 0);
+  const selectedBonusTotalCents = (rate.bonuses ?? [])
+    .filter((bonus) => selectedBonusIds.includes(bonus.id))
+    .reduce((total, bonus) => total + Number(bonus.amount_cents ?? 0), 0);
+
+  return Math.round(
+    (regularHours * Number(rate.rate_cents ?? 0))
+      + (overtimeHours * Number(rate.rate_cents ?? 0) * 1.5)
+  ) + selectedBonusTotalCents;
+}
+
+function formatClientDisplayName(client) {
+  const name = [client?.first_name, client?.last_name].filter(Boolean).join(" ").trim();
+  return name || client?.email || "";
+}
+
+function parameterMap(parameters = []) {
+  return Object.fromEntries(parameters.map((parameter) => [parameter.key, parameter.value ?? ""]));
+}
+
+function addDays(date, days) {
+  const next = new Date(date);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+function dateOnly(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
+}
+
+function buildShowDocument(show, documentType) {
+  const params = parameterMap(show.parameters);
+  const today = new Date();
+  const client = show.show_clients?.[0] ?? null;
+  const clientName = formatClientDisplayName(client) || params.name || "Client";
+  const eventDate = show.event_date ? dateOnly(show.event_date) : params.date || null;
+  const job = show.title || params.service || params.pkg || "Event production";
+  const venueParts = [
+    show.venue_name,
+    show.location_text,
+    params.location,
+  ].filter(Boolean);
+  const venueLabel = venueParts[0] ?? "Venue TBD";
+  const rateById = new Map((show.labor_rates ?? []).map((rate) => [rate.id, rate]));
+  const equipmentLines = (show.show_equipment_items ?? []).map((item) => {
+    const description = item.package_name || item.equipment_name || "Equipment";
+    const quantity = Number(item.quantity ?? 0);
+    const defaultPrice = item.package_id
+      ? Number(item.package_default_rental_price_cents ?? 0)
+      : Number(item.equipment_default_rental_price_cents ?? 0);
+    const unitPriceCents = item.price_cents == null ? defaultPrice : Number(item.price_cents);
+
+    return {
+      kind: "equipment",
+      quantity,
+      description,
+      unit_price_cents: unitPriceCents,
+      total_cents: unitPriceCents * quantity,
+    };
+  });
+
+  const completeActualEntries = (show.labor_entries ?? []).filter((entry) => entry.clock_in_at && entry.clock_out_at);
+  const useActualLabor = documentType === "invoice" && completeActualEntries.length > 0;
+  const laborLines = useActualLabor
+    ? completeActualEntries.map((entry) => {
+        const rate = rateById.get(entry.rate_id);
+        const hours = billableHours(hoursBetween(entry.clock_in_at, entry.clock_out_at), rate ?? {});
+        return {
+          kind: "labor",
+          quantity: Math.round(hours * 100) / 100,
+          description: `Actual labor${rate?.name ? ` - ${rate.name}` : ""}`,
+          unit_price_cents: Number(rate?.rate_cents ?? 0),
+          total_cents: laborLineCostCents({ start: entry.clock_in_at, end: entry.clock_out_at, rate }),
+        };
+      })
+    : (show.schedule_items ?? []).filter((item) => item.labor_rate_id).map((item) => {
+        const rate = rateById.get(item.labor_rate_id);
+        const hours = billableHours(hoursBetween(item.starts_at, item.ends_at), rate ?? {});
+        return {
+          kind: "labor",
+          quantity: Math.round(hours * 100) / 100,
+          description: `${item.item_type || "Scheduled"} labor${rate?.name ? ` - ${rate.name}` : ""}`,
+          unit_price_cents: Number(rate?.rate_cents ?? 0),
+          total_cents: laborLineCostCents({
+            start: item.starts_at,
+            end: item.ends_at,
+            rate,
+            selectedBonusIds: item.selected_labor_bonus_ids ?? [],
+          }),
+        };
+      });
+
+  const lines = [...laborLines, ...equipmentLines].filter((line) => line.quantity > 0 || line.total_cents > 0);
+  const calculatedSubtotalCents = lines.reduce((total, line) => total + line.total_cents, 0);
+  const fixedPriceCents = show.subtotal_override_cents == null ? null : Number(show.subtotal_override_cents);
+  const fixedPriceSavingsCents = fixedPriceCents == null
+    ? 0
+    : Math.max(calculatedSubtotalCents - fixedPriceCents, 0);
+  const fixedPriceDiscountPercent = calculatedSubtotalCents > 0
+    ? Math.round((fixedPriceSavingsCents / calculatedSubtotalCents) * 10000) / 100
+    : 0;
+  const subtotalCents = fixedPriceCents ?? calculatedSubtotalCents;
+  const discountPercent = numberFromDb(show.discount_percent);
+  const discountCents = Math.round(subtotalCents * (discountPercent / 100));
+  const totalCents = Math.max(subtotalCents - discountCents, 0);
+  const scheduledLabor = (show.schedule_items ?? []).map((item) => ({
+    type: item.item_type || "show",
+    starts_at: item.starts_at,
+    ends_at: item.ends_at,
+    notes: item.notes || "",
+  }));
+
+  const titleByType = {
+    quote: "QUOTE",
+    invoice: "INVOICE",
+    contract: "EVENT SERVICES CONTRACT",
+  };
+  const prefixByType = {
+    quote: "QTE",
+    invoice: "INV",
+    contract: "CTR",
+  };
+  const termsByType = {
+    quote: "Quote is valid for 14 days and subject to final schedule, venue, and production requirements.",
+    invoice: "Payment due within 30 days unless otherwise agreed.",
+    contract: "Waddell Sound and Lights agrees to provide the labor and equipment listed in this agreement for the event shown above. Client agrees to the listed services and total price. Any changes must be approved by both parties.",
+  };
+
+  return {
+    type: documentType,
+    title: titleByType[documentType],
+    number: `${prefixByType[documentType]}-${String(show.id).slice(0, 8).toUpperCase()}`,
+    issue_date: dateOnly(today),
+    due_date: documentType === "invoice" ? dateOnly(addDays(today, 30)) : null,
+    expiration_date: documentType === "quote" ? dateOnly(addDays(today, 14)) : null,
+    company: {
+      name: "Waddell Sound and Lights",
+      tagline: "Live Event Production",
+    },
+    client: {
+      name: clientName,
+      email: client?.email || params.email || "",
+      phone: params.phone || "",
+    },
+    show: {
+      id: show.id,
+      title: show.title,
+      job,
+      event_date: eventDate,
+      venue: venueLabel,
+      notes: params.notes || "",
+    },
+    lines,
+    scheduled_labor: scheduledLabor,
+    totals: {
+      calculated_subtotal_cents: calculatedSubtotalCents,
+      fixed_price_cents: fixedPriceCents,
+      fixed_price_savings_cents: fixedPriceSavingsCents,
+      fixed_price_discount_percent: fixedPriceDiscountPercent,
+      subtotal_cents: subtotalCents,
+      discount_percent: discountPercent,
+      discount_cents: discountCents,
+      total_cents: totalCents,
+    },
+    terms: termsByType[documentType],
+  };
+}
+
 function normalizeHourValue(value) {
   if (value === null || value === undefined || value === "") return null;
 
@@ -2032,6 +2308,24 @@ export async function getShow(req, res) {
     return res.json({ show });
   } catch (err) {
     logRequestError(req, err, "Fetching show failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function getShowDocument(req, res) {
+  const showId = cleanText(req.params.id);
+  const documentType = cleanText(req.query.type) || "quote";
+
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+  if (!["quote", "invoice", "contract"].includes(documentType)) return res.status(400).json({ error: "invalid_document_type" });
+
+  try {
+    const show = await selectShowById(showId);
+    if (!show) return res.status(404).json({ error: "not_found" });
+
+    return res.json({ document: buildShowDocument(show, documentType) });
+  } catch (err) {
+    logRequestError(req, err, "Generating show document failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

@@ -20,6 +20,7 @@ const LogoutPage = lazy(() => import('./pages/Logout.tsx'));
 const Messages = lazy(() => import('./pages/Messages.tsx'));
 const Shows = lazy(() => import('./pages/Shows.tsx'));
 const ShowDetail = lazy(() => import('./pages/ShowDetail.tsx'));
+const ShowDocument = lazy(() => import('./pages/ShowDocument.tsx'));
 const AddQuote = lazy(() => import('./pages/AddQuote.tsx'));
 const Settings = lazy(() => import('./pages/Settings.tsx'));
 
@@ -53,6 +54,7 @@ const router = createBrowserRouter([
       { path: 'deleted-shows', element: withSuspense(<Shows view="deleted" />) },
       { path: 'shows/new', element: withSuspense(<AddQuote />) },
       { path: 'shows/:id', element: withSuspense(<ShowDetail />) },
+      { path: 'shows/:id/document', element: withSuspense(<ShowDocument />) },
       { path: 'settings', element: withSuspense(<Settings />) },
       { path: 'Packages', element: <Navigate to="/packages" replace /> },
       { path: 'About', element: <Navigate to="/about" replace /> },

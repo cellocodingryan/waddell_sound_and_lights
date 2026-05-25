@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Clock, Loader2, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Clock, FileSignature, FileText, Loader2, Plus, ReceiptText, Save, Trash2 } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
@@ -917,7 +917,7 @@ export default function ShowDetailPage() {
   }
 
   async function saveShow({ stayOnPage }: { stayOnPage: boolean }) {
-    if (!id) return;
+    if (!id) return false;
 
     setSaving(true);
     setError(null);
@@ -958,7 +958,7 @@ export default function ShowDetailPage() {
 
       if (!res.ok) {
         setError("Failed to save show.");
-        return;
+        return false;
       }
 
       const data = await res.json();
@@ -977,10 +977,21 @@ export default function ShowDetailPage() {
       } else {
         navigate(withSavedParam(returnTo));
       }
+      return true;
     } catch {
       setError("Unable to reach the server.");
+      return false;
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function generateDocument(documentType: "quote" | "invoice" | "contract") {
+    if (!id) return;
+
+    const saved = await saveShow({ stayOnPage: true });
+    if (saved) {
+      navigate(`/shows/${id}/document?type=${documentType}`);
     }
   }
 
@@ -1106,6 +1117,38 @@ export default function ShowDetailPage() {
               {createdAt ? `Created ${new Date(createdAt).toLocaleString()}` : "Update show details."}
             </p>
           </div>
+
+          {id && id !== "new" && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => generateDocument("quote")}
+                disabled={saving}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <FileText className="h-4 w-4" />
+                Generate quote
+              </button>
+              <button
+                type="button"
+                onClick={() => generateDocument("invoice")}
+                disabled={saving}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <ReceiptText className="h-4 w-4" />
+                Generate invoice
+              </button>
+              <button
+                type="button"
+                onClick={() => generateDocument("contract")}
+                disabled={saving}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <FileSignature className="h-4 w-4" />
+                Generate contract
+              </button>
+            </div>
+          )}
         </div>
 
         {loading && (

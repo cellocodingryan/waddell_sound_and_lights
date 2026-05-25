@@ -21,3 +21,18 @@
 .animate-saved-toast {
   animation: saved-toast 3.5s ease-in-out forwards;
 }
+
+@media print {
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #fff !important;
+  }
+
+  @page {
+    margin: 0.5in;
+  }
+}

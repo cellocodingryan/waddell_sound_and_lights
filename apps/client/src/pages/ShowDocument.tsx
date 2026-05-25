@@ -1,0 +1,375 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ArrowLeft, Loader2, Printer } from "lucide-react";
+import { useAuth } from "../AuthContext";
+
+type DocumentType = "quote" | "invoice" | "contract";
+
+type DocumentLine = {
+  kind: "labor" | "equipment";
+  quantity: number;
+  description: string;
+  unit_price_cents: number;
+  total_cents: number;
+};
+
+type ScheduledLaborItem = {
+  type: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  notes: string;
+};
+
+type ShowDocument = {
+  type: DocumentType;
+  title: string;
+  number: string;
+  issue_date: string | null;
+  due_date: string | null;
+  expiration_date: string | null;
+  company: {
+    name: string;
+    tagline: string;
+  };
+  client: {
+    name: string;
+    email: string;
+    phone: string;
+  };
+  show: {
+    id: string;
+    title: string | null;
+    job: string;
+    event_date: string | null;
+    venue: string;
+    notes: string;
+  };
+  lines: DocumentLine[];
+  scheduled_labor: ScheduledLaborItem[];
+  totals: {
+    calculated_subtotal_cents: number;
+    fixed_price_cents: number | null;
+    fixed_price_savings_cents: number;
+    fixed_price_discount_percent: number;
+    subtotal_cents: number;
+    discount_percent: number;
+    discount_cents: number;
+    total_cents: number;
+  };
+  terms: string;
+};
+
+function formatCurrency(cents: number | null | undefined) {
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+  }).format((cents ?? 0) / 100);
+}
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return "";
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return "";
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+}
+
+function quantityLabel(value: number) {
+  if (!Number.isFinite(value) || value <= 0) return "";
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function formatPercent(value: number) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function formatDateTime(value: string | null | undefined) {
+  if (!value) return "TBD";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "TBD";
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function formatScheduledType(value: string) {
+  return value
+    .split(" ")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+export default function ShowDocumentPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { user, loading: authLoading } = useAuth();
+  const requestedDocumentType = searchParams.get("type");
+  const documentType: DocumentType = requestedDocumentType === "invoice" || requestedDocumentType === "contract"
+    ? requestedDocumentType
+    : "quote";
+  const [document, setDocument] = useState<ShowDocument | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const showPath = useMemo(() => (id ? `/shows/${id}` : "/upcoming-shows"), [id]);
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      navigate("/login", { replace: true });
+    }
+  }, [user, authLoading, navigate]);
+
+  useEffect(() => {
+    if (!user || authLoading || !id) return;
+
+    let cancelled = false;
+
+    async function loadDocument() {
+      setLoading(true);
+      setError(null);
+
+      try {
+        const url = new URL(`/api/quotes/shows/${id}/document`, window.location.origin);
+        url.searchParams.set("type", documentType);
+
+        const res = await fetch(url.toString(), {
+          credentials: "include",
+        });
+
+        if (res.status === 404) {
+          setError("Show not found.");
+          return;
+        }
+
+        if (!res.ok) {
+          setError("Failed to generate document.");
+          return;
+        }
+
+        const data = await res.json();
+        if (!cancelled) setDocument(data.document ?? null);
+      } catch {
+        if (!cancelled) setError("Unable to reach the server.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadDocument();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading, id, documentType]);
+
+  return (
+    <div className="min-h-screen bg-neutral-950 px-4 pb-12 pt-28 text-white md:px-6 print:bg-white print:p-0">
+      <main className="mx-auto max-w-6xl print:mx-0 print:max-w-none">
+        <div className="no-print mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Link to={showPath} className="inline-flex items-center gap-2 text-sm text-white/65 hover:text-white">
+            <ArrowLeft className="h-4 w-4" />
+            Show
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={!document}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Printer className="h-4 w-4" />
+            Print / Save PDF
+          </button>
+        </div>
+
+        {loading && (
+          <div className="flex items-center justify-center rounded-xl border border-white/15 bg-white/10 py-16">
+            <div className="inline-flex items-center gap-2 text-sm text-white/75">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Generating document...
+            </div>
+          </div>
+        )}
+
+        {!loading && error && (
+          <div className="rounded-xl border border-red-500/60 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+            {error}
+          </div>
+        )}
+
+        {!loading && !error && document && (
+          <section className="mx-auto min-h-[1123px] w-full max-w-[794px] bg-white p-8 text-neutral-900 shadow-2xl print:min-h-0 print:max-w-none print:shadow-none">
+            <header className="flex flex-col gap-6 border-b-4 border-teal-500 pb-6 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <div className="text-4xl font-semibold tracking-normal text-neutral-700">{document.title}</div>
+                <div className="mt-3 text-sm text-neutral-500">{document.number}</div>
+              </div>
+
+              <div className="text-left sm:text-right">
+                <div className="text-xl font-semibold">{document.company.name}</div>
+                <div className="mt-1 text-sm text-neutral-500">{document.company.tagline}</div>
+              </div>
+            </header>
+
+            <div className="mt-7 grid gap-6 sm:grid-cols-2">
+              <div>
+                <div className="text-xs font-semibold uppercase text-teal-700">Bill To</div>
+                <div className="mt-2 text-base font-semibold">{document.client.name}</div>
+                {document.client.email && <div className="mt-1 text-sm text-neutral-600">{document.client.email}</div>}
+                {document.client.phone && <div className="mt-1 text-sm text-neutral-600">{document.client.phone}</div>}
+              </div>
+
+              <div className="grid gap-2 text-sm sm:justify-end">
+                <div className="grid grid-cols-[8rem_1fr] gap-3">
+                  <span className="text-neutral-500">Issue date</span>
+                  <span className="font-medium">{formatDate(document.issue_date)}</span>
+                </div>
+                {document.expiration_date && (
+                  <div className="grid grid-cols-[8rem_1fr] gap-3">
+                    <span className="text-neutral-500">Expires</span>
+                    <span className="font-medium">{formatDate(document.expiration_date)}</span>
+                  </div>
+                )}
+                {document.due_date && (
+                  <div className="grid grid-cols-[8rem_1fr] gap-3">
+                    <span className="text-neutral-500">Due date</span>
+                    <span className="font-medium">{formatDate(document.due_date)}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <table className="mt-7 w-full border-collapse text-sm">
+              <thead>
+                <tr className="bg-teal-600 text-left text-white">
+                  <th className="w-24 px-3 py-2 font-semibold">Qty</th>
+                  <th className="px-3 py-2 font-semibold">Description</th>
+                  <th className="w-32 px-3 py-2 text-right font-semibold">Unit</th>
+                  <th className="w-32 px-3 py-2 text-right font-semibold">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="border border-teal-200 px-3 py-2" />
+                  <td className="border border-teal-200 px-3 py-2">
+                    <div className="font-semibold">{document.show.job}</div>
+                    <div className="mt-1 text-xs text-neutral-500">
+                      {[formatDate(document.show.event_date), document.show.venue].filter(Boolean).join(" • ")}
+                    </div>
+                  </td>
+                  <td className="border border-teal-200 px-3 py-2 text-right" />
+                  <td className="border border-teal-200 px-3 py-2 text-right" />
+                </tr>
+
+                {document.lines.map((line, index) => (
+                  <tr key={`${line.kind}-${index}`} className={index % 2 === 0 ? "bg-neutral-50" : "bg-white"}>
+                    <td className="border border-teal-200 px-3 py-2">{quantityLabel(line.quantity)}</td>
+                    <td className="border border-teal-200 px-3 py-2">{line.description}</td>
+                    <td className="border border-teal-200 px-3 py-2 text-right">{formatCurrency(line.unit_price_cents)}</td>
+                    <td className="border border-teal-200 px-3 py-2 text-right">{formatCurrency(line.total_cents)}</td>
+                  </tr>
+                ))}
+
+                {document.lines.length === 0 && (
+                  <tr>
+                    <td className="border border-teal-200 px-3 py-8 text-center text-neutral-500" colSpan={4}>
+                      No billable lines have been added to this show yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+
+            <div className="mt-6 flex justify-end">
+              <div className="w-full max-w-xs text-sm">
+                <div className="flex justify-between border border-teal-200 px-3 py-2">
+                  <span>{document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span>
+                  <span className="font-medium">{formatCurrency(document.totals.calculated_subtotal_cents)}</span>
+                </div>
+                {document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 && (
+                  <div className="flex justify-between border-x border-b border-teal-200 px-3 py-2 text-teal-800">
+                    <span>Discount ({formatPercent(document.totals.fixed_price_discount_percent)}% off)</span>
+                    <span className="font-medium">-{formatCurrency(document.totals.fixed_price_savings_cents)}</span>
+                  </div>
+                )}
+                {document.totals.discount_cents > 0 && (
+                  <div className="flex justify-between border-x border-b border-teal-200 px-3 py-2">
+                    <span>Additional discount ({formatPercent(document.totals.discount_percent)}%)</span>
+                    <span className="font-medium">-{formatCurrency(document.totals.discount_cents)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between border-x border-b border-teal-200 bg-neutral-100 px-3 py-2 text-base font-semibold">
+                  <span>Total</span>
+                  <span>{formatCurrency(document.totals.total_cents)}</span>
+                </div>
+              </div>
+            </div>
+
+            {document.type === "contract" && (
+              <section className="mt-7">
+                <div className="mb-3 text-xs font-semibold uppercase text-teal-700">Labor Schedule Included</div>
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-teal-600 text-left text-white">
+                      <th className="w-32 px-3 py-2 font-semibold">Work</th>
+                      <th className="px-3 py-2 font-semibold">Scheduled Start</th>
+                      <th className="px-3 py-2 font-semibold">Scheduled End</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {document.scheduled_labor.length > 0 ? document.scheduled_labor.map((item, index) => (
+                      <tr key={`${item.type}-${item.starts_at ?? index}`} className={index % 2 === 0 ? "bg-neutral-50" : "bg-white"}>
+                        <td className="border border-teal-200 px-3 py-2 font-medium">{formatScheduledType(item.type)}</td>
+                        <td className="border border-teal-200 px-3 py-2">{formatDateTime(item.starts_at)}</td>
+                        <td className="border border-teal-200 px-3 py-2">{formatDateTime(item.ends_at)}</td>
+                      </tr>
+                    )) : (
+                      <tr>
+                        <td className="border border-teal-200 px-3 py-5 text-center text-neutral-500" colSpan={3}>
+                          No scheduled labor events have been added.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            <footer className="mt-10 border-t border-neutral-200 pt-6">
+              <div>
+                <div className="text-xs font-semibold uppercase text-teal-700">Terms</div>
+                <p className="mt-2 text-sm text-neutral-600">{document.terms}</p>
+              </div>
+
+              {document.type === "contract" && (
+                <div className="mt-12 grid gap-x-12 gap-y-10 sm:grid-cols-2">
+                  <div>
+                    <div className="h-12 border-b border-neutral-500" />
+                    <div className="mt-2 text-sm font-medium">Waddell Sound and Lights</div>
+                    <div className="mt-4 h-8 border-b border-neutral-500" />
+                    <div className="mt-2 text-xs text-neutral-500">Date</div>
+                  </div>
+                  <div>
+                    <div className="h-12 border-b border-neutral-500" />
+                    <div className="mt-2 text-sm font-medium">{document.client.name}</div>
+                    <div className="mt-4 h-8 border-b border-neutral-500" />
+                    <div className="mt-2 text-xs text-neutral-500">Date</div>
+                  </div>
+                </div>
+              )}
+            </footer>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}

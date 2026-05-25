@@ -17,6 +17,7 @@ import {
   deleteShow,
   deleteVenue,
   getShow,
+  getShowDocument,
   listInventoryItems,
   listClients,
   listLaborRates,
@@ -66,6 +67,7 @@ quotesRouter.delete("/packages/:id", requireAuth, deletePackage);
 quotesRouter.get("/shows", requireAuth, listShows);
 quotesRouter.post("/shows", requireAuth, createShow);
 quotesRouter.get("/shows/:id", requireAuth, getShow);
+quotesRouter.get("/shows/:id/document", requireAuth, getShowDocument);
 quotesRouter.post("/shows/:id/labor-clock", requireAuth, clockShowLabor);
 quotesRouter.patch("/shows/:id", requireAuth, updateShow);
 quotesRouter.patch("/shows/:id/restore", requireAuth, restoreShow);
