@@ -264,6 +264,17 @@ function laborLineCostCents({ start, end, rate, selectedBonusIds = [] }) {
   ) + selectedBonusTotalCents;
 }
 
+function payableActualStart(entry, rate, scheduleById) {
+  if (rate?.pays_before_scheduled_time) return entry.clock_in_at;
+
+  const scheduledStart = scheduleById.get(entry.schedule_item_id)?.starts_at;
+  if (!entry.clock_in_at || !scheduledStart) return entry.clock_in_at;
+
+  return new Date(entry.clock_in_at) < new Date(scheduledStart)
+    ? scheduledStart
+    : entry.clock_in_at;
+}
+
 function formatClientDisplayName(client) {
   const name = [client?.first_name, client?.last_name].filter(Boolean).join(" ").trim();
   return name || client?.email || "";
@@ -299,6 +310,7 @@ function buildShowDocument(show, documentType) {
   ].filter(Boolean);
   const venueLabel = venueParts[0] ?? "Venue TBD";
   const rateById = new Map((show.labor_rates ?? []).map((rate) => [rate.id, rate]));
+  const scheduleById = new Map((show.schedule_items ?? []).map((item) => [item.id, item]));
   const equipmentLines = (show.show_equipment_items ?? []).map((item) => {
     const description = item.package_name || item.equipment_name || "Equipment";
     const quantity = Number(item.quantity ?? 0);
@@ -318,34 +330,67 @@ function buildShowDocument(show, documentType) {
 
   const completeActualEntries = (show.labor_entries ?? []).filter((entry) => entry.clock_in_at && entry.clock_out_at);
   const useActualLabor = documentType === "invoice" && completeActualEntries.length > 0;
+  const scheduledLaborLines = (show.schedule_items ?? []).filter((item) => item.labor_rate_id).flatMap((item) => {
+    const rate = rateById.get(item.labor_rate_id);
+    const hours = billableHours(hoursBetween(item.starts_at, item.ends_at), rate ?? {});
+    const selectedBonusIds = item.selected_labor_bonus_ids ?? [];
+    const showBonusSubItems = documentType === "invoice";
+    const laborLine = {
+      kind: "labor",
+      quantity: Math.round(hours * 100) / 100,
+      description: `${item.item_type || "Scheduled"} labor${rate?.name ? ` - ${rate.name}` : ""}`,
+      unit_price_cents: Number(rate?.rate_cents ?? 0),
+      total_cents: laborLineCostCents({
+        start: item.starts_at,
+        end: item.ends_at,
+        rate,
+        selectedBonusIds: showBonusSubItems ? [] : selectedBonusIds,
+      }),
+    };
+
+    if (!showBonusSubItems) return [laborLine];
+
+    const bonusLines = (rate?.bonuses ?? [])
+      .filter((bonus) => selectedBonusIds.includes(bonus.id))
+      .map((bonus) => ({
+        kind: "labor_bonus",
+        quantity: 1,
+        description: `Bonus - ${bonus.name}`,
+        unit_price_cents: Number(bonus.amount_cents ?? 0),
+        total_cents: Number(bonus.amount_cents ?? 0),
+        is_sub_item: true,
+      }));
+
+    return [laborLine, ...bonusLines];
+  });
+
   const laborLines = useActualLabor
-    ? completeActualEntries.map((entry) => {
+    ? completeActualEntries.flatMap((entry) => {
         const rate = rateById.get(entry.rate_id);
-        const hours = billableHours(hoursBetween(entry.clock_in_at, entry.clock_out_at), rate ?? {});
-        return {
+        const selectedBonusIds = scheduleById.get(entry.schedule_item_id)?.selected_labor_bonus_ids ?? [];
+        const billedStart = payableActualStart(entry, rate, scheduleById);
+        const hours = billableHours(hoursBetween(billedStart, entry.clock_out_at), rate ?? {});
+        const actualLaborLine = {
           kind: "labor",
           quantity: Math.round(hours * 100) / 100,
           description: `Actual labor${rate?.name ? ` - ${rate.name}` : ""}`,
           unit_price_cents: Number(rate?.rate_cents ?? 0),
-          total_cents: laborLineCostCents({ start: entry.clock_in_at, end: entry.clock_out_at, rate }),
+          total_cents: laborLineCostCents({ start: billedStart, end: entry.clock_out_at, rate }),
         };
+        const bonusLines = (rate?.bonuses ?? [])
+          .filter((bonus) => selectedBonusIds.includes(bonus.id))
+          .map((bonus) => ({
+            kind: "labor_bonus",
+            quantity: 1,
+            description: `Bonus - ${bonus.name}`,
+            unit_price_cents: Number(bonus.amount_cents ?? 0),
+            total_cents: Number(bonus.amount_cents ?? 0),
+            is_sub_item: true,
+          }));
+
+        return [actualLaborLine, ...bonusLines];
       })
-    : (show.schedule_items ?? []).filter((item) => item.labor_rate_id).map((item) => {
-        const rate = rateById.get(item.labor_rate_id);
-        const hours = billableHours(hoursBetween(item.starts_at, item.ends_at), rate ?? {});
-        return {
-          kind: "labor",
-          quantity: Math.round(hours * 100) / 100,
-          description: `${item.item_type || "Scheduled"} labor${rate?.name ? ` - ${rate.name}` : ""}`,
-          unit_price_cents: Number(rate?.rate_cents ?? 0),
-          total_cents: laborLineCostCents({
-            start: item.starts_at,
-            end: item.ends_at,
-            rate,
-            selectedBonusIds: item.selected_labor_bonus_ids ?? [],
-          }),
-        };
-      });
+    : scheduledLaborLines;
 
   const lines = [...laborLines, ...equipmentLines].filter((line) => line.quantity > 0 || line.total_cents > 0);
   const calculatedSubtotalCents = lines.reduce((total, line) => total + line.total_cents, 0);
@@ -508,6 +553,7 @@ function normalizeUuidArray(value) {
 function normalizeLaborRate(body) {
   const name = cleanText(body.name);
   const rateCents = Number(body.rate_cents);
+  const paysBeforeScheduledTime = body.pays_before_scheduled_time === true;
   const possibleMinimumHours = normalizeHourArray(body.possible_minimum_hours);
   const overtimeDays = normalizeOvertimeDays(body.overtime_days);
   const overtimeTimeRanges = normalizeOvertimeTimeRanges(body.overtime_time_ranges);
@@ -549,6 +595,7 @@ function normalizeLaborRate(body) {
     laborRate: {
       name,
       rateCents,
+      paysBeforeScheduledTime,
       possibleMinimumHours,
       overtimeDays,
       overtimeTimeRanges,
@@ -1073,6 +1120,7 @@ const laborRateSelect = `
     lr.id,
     lr.name,
     lr.rate_cents,
+    lr.pays_before_scheduled_time,
     lr.possible_minimum_hours,
     lr.overtime_days,
     lr.overtime_time_ranges,
@@ -1243,6 +1291,7 @@ export async function createLaborRate(req, res) {
         insert into labor_rates (
           name,
           rate_cents,
+          pays_before_scheduled_time,
           possible_minimum_hours,
           overtime_days,
           overtime_time_ranges,
@@ -1251,12 +1300,13 @@ export async function createLaborRate(req, res) {
           two_point_five_time_after_hours,
           triple_time_after_hours
         )
-        values ($1, $2, $3::numeric(6,2)[], $4::text[], $5::jsonb, $6, $7, $8, $9)
+        values ($1, $2, $3, $4::numeric(6,2)[], $5::text[], $6::jsonb, $7, $8, $9, $10)
         returning *
       `,
       [
         rate.name,
         rate.rateCents,
+        rate.paysBeforeScheduledTime,
         rate.possibleMinimumHours,
         rate.overtimeDays,
         JSON.stringify(rate.overtimeTimeRanges),
@@ -1305,13 +1355,14 @@ export async function updateLaborRate(req, res) {
         set
           name = $2,
           rate_cents = $3,
-          possible_minimum_hours = $4::numeric(6,2)[],
-          overtime_days = $5::text[],
-          overtime_time_ranges = $6::jsonb,
-          overtime_after_hours = $7,
-          double_time_after_hours = $8,
-          two_point_five_time_after_hours = $9,
-          triple_time_after_hours = $10,
+          pays_before_scheduled_time = $4,
+          possible_minimum_hours = $5::numeric(6,2)[],
+          overtime_days = $6::text[],
+          overtime_time_ranges = $7::jsonb,
+          overtime_after_hours = $8,
+          double_time_after_hours = $9,
+          two_point_five_time_after_hours = $10,
+          triple_time_after_hours = $11,
           updated_at = now()
         where id = $1
         returning *
@@ -1320,6 +1371,7 @@ export async function updateLaborRate(req, res) {
         id,
         rate.name,
         rate.rateCents,
+        rate.paysBeforeScheduledTime,
         rate.possibleMinimumHours,
         rate.overtimeDays,
         JSON.stringify(rate.overtimeTimeRanges),
@@ -2163,6 +2215,7 @@ async function selectShowById(showId) {
           lr.id,
           lr.name,
           lr.rate_cents,
+          lr.pays_before_scheduled_time,
           lr.possible_minimum_hours,
           lr.overtime_days,
           lr.overtime_time_ranges,

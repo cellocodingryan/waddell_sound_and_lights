@@ -33,6 +33,7 @@ type LaborRate = {
   id: string;
   name: string;
   rate_cents: number;
+  pays_before_scheduled_time: boolean;
   possible_minimum_hours: Array<string | number> | null;
   overtime_days: string[] | null;
   overtime_time_ranges: OvertimeTimeRange[] | null;
@@ -58,6 +59,7 @@ type LaborRateForm = {
   id: string | null;
   name: string;
   rate: string;
+  pays_before_scheduled_time: boolean;
   possible_minimum_hours: string;
   overtime_days: string[];
   overtime_time_ranges: OvertimeTimeRangeForm[];
@@ -173,6 +175,7 @@ const emptyLaborRateForm: LaborRateForm = {
   id: null,
   name: "",
   rate: "",
+  pays_before_scheduled_time: false,
   possible_minimum_hours: "",
   overtime_days: [],
   overtime_time_ranges: [],
@@ -231,6 +234,7 @@ function laborRateToForm(rate: LaborRate): LaborRateForm {
     id: rate.id,
     name: rate.name,
     rate: String((rate.rate_cents / 100).toFixed(2)),
+    pays_before_scheduled_time: rate.pays_before_scheduled_time ?? false,
     possible_minimum_hours: joinValues(rate.possible_minimum_hours),
     overtime_days: rate.overtime_days ?? [],
     overtime_time_ranges: (rate.overtime_time_ranges ?? []).map((range) => ({
@@ -314,6 +318,7 @@ function laborRatePayload(form: LaborRateForm) {
   return {
     name: form.name.trim(),
     rate_cents: Math.round(Number(form.rate) * 100),
+    pays_before_scheduled_time: form.pays_before_scheduled_time,
     possible_minimum_hours: parseNumberList(form.possible_minimum_hours),
     overtime_days: form.overtime_days.filter(Boolean),
     overtime_time_ranges: form.overtime_time_ranges.filter((range) => range.start && range.end),
@@ -1641,6 +1646,19 @@ export default function SettingsPage() {
                             />
                           </label>
                         </div>
+
+                        <label className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-white/15 bg-black/20 px-3 py-3 text-sm text-white/75">
+                          <span>
+                            <span className="block font-medium text-white">Pay time before scheduled start</span>
+                            <span className="mt-1 block text-xs text-white/45">Include early clock-in time in actual labor billing.</span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={rate.pays_before_scheduled_time}
+                            onChange={(event) => updateLaborRateForm(index, { pays_before_scheduled_time: event.target.checked })}
+                            className="h-4 w-4 shrink-0 accent-white"
+                          />
+                        </label>
 
                         <div className="mt-4 grid gap-4 lg:grid-cols-2">
                           <div className="rounded-xl border border-white/15 bg-black/20">

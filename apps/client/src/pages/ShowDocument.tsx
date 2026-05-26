@@ -6,11 +6,12 @@ import { useAuth } from "../AuthContext";
 type DocumentType = "quote" | "invoice" | "contract";
 
 type DocumentLine = {
-  kind: "labor" | "equipment";
+  kind: "labor" | "labor_bonus" | "equipment";
   quantity: number;
   description: string;
   unit_price_cents: number;
   total_cents: number;
+  is_sub_item?: boolean;
 };
 
 type ScheduledLaborItem = {
@@ -272,9 +273,13 @@ export default function ShowDocumentPage() {
 
                 {document.lines.map((line, index) => (
                   <tr key={`${line.kind}-${index}`} className={index % 2 === 0 ? "bg-neutral-50" : "bg-white"}>
-                    <td className="border border-teal-200 px-3 py-2">{quantityLabel(line.quantity)}</td>
-                    <td className="border border-teal-200 px-3 py-2">{line.description}</td>
-                    <td className="border border-teal-200 px-3 py-2 text-right">{formatCurrency(line.unit_price_cents)}</td>
+                    <td className="border border-teal-200 px-3 py-2">{line.is_sub_item ? "" : quantityLabel(line.quantity)}</td>
+                    <td className={`border border-teal-200 px-3 py-2 ${line.is_sub_item ? "pl-8 text-neutral-600" : ""}`}>
+                      {line.description}
+                    </td>
+                    <td className="border border-teal-200 px-3 py-2 text-right">
+                      {line.is_sub_item ? "" : formatCurrency(line.unit_price_cents)}
+                    </td>
                     <td className="border border-teal-200 px-3 py-2 text-right">{formatCurrency(line.total_cents)}</td>
                   </tr>
                 ))}

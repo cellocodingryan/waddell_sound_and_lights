@@ -100,6 +100,7 @@ type LaborRate = {
   id: string;
   name: string;
   rate_cents: number;
+  pays_before_scheduled_time: boolean;
   possible_minimum_hours: Array<string | number> | null;
   overtime_days: string[] | null;
   overtime_time_ranges: OvertimeTimeRange[] | null;
@@ -429,8 +430,24 @@ function laborCostForScheduleItem(item: ScheduleItemForm, laborRates: LaborRate[
   return laborCostForTimeRange(item.starts_at, item.ends_at, item.labor_rate_id, item.selected_labor_bonus_ids, laborRates);
 }
 
-function laborCostForEntry(entry: LaborEntryForm, laborRates: LaborRate[]) {
-  return laborCostForTimeRange(entry.clock_in_at, entry.clock_out_at, entry.rate_id, [], laborRates);
+function laborCostForEntry(entry: LaborEntryForm, laborRates: LaborRate[], scheduleItems: ScheduleItemForm[]) {
+  const rate = laborRates.find((candidate) => candidate.id === entry.rate_id);
+  const scheduleItem = scheduleItems.find((item) => item.id === entry.schedule_item_id);
+  const scheduledStart = scheduleItem?.starts_at;
+  const billedStart = !rate?.pays_before_scheduled_time
+    && entry.clock_in_at
+    && scheduledStart
+    && new Date(entry.clock_in_at) < new Date(scheduledStart)
+    ? scheduledStart
+    : entry.clock_in_at;
+
+  return laborCostForTimeRange(
+    billedStart,
+    entry.clock_out_at,
+    entry.rate_id,
+    scheduleItem?.selected_labor_bonus_ids ?? [],
+    laborRates
+  );
 }
 
 function optionValue(parameterKey: string, optionKey: string) {
@@ -528,8 +545,8 @@ export default function ShowDetailPage() {
     form.schedule_items.reduce((total, item) => total + laborCostForScheduleItem(item, laborRates), 0)
   ), [form.schedule_items, laborRates]);
   const actualLaborCostCents = useMemo(() => (
-    form.labor_entries.reduce((total, entry) => total + laborCostForEntry(entry, laborRates), 0)
-  ), [form.labor_entries, laborRates]);
+    form.labor_entries.reduce((total, entry) => total + laborCostForEntry(entry, laborRates, form.schedule_items), 0)
+  ), [form.labor_entries, form.schedule_items, laborRates]);
   const hasActualLabor = form.labor_entries.some((entry) => entry.clock_in_at && entry.clock_out_at);
   const effectiveLaborCostCents = hasActualLabor ? actualLaborCostCents : laborCostCents;
   const calculatedSubtotalCents = effectiveLaborCostCents + equipmentCostCents;
@@ -1637,7 +1654,7 @@ export default function ShowDetailPage() {
 
                 {form.labor_entries.map((entry, index) => {
                   const actualHours = hoursBetween(entry.clock_in_at, entry.clock_out_at);
-                  const actualCostCents = laborCostForEntry(entry, laborRates);
+                  const actualCostCents = laborCostForEntry(entry, laborRates, form.schedule_items);
 
                   return (
                     <div key={entry.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">

@@ -206,6 +206,7 @@ create table if not exists labor_rates (
 
   name text not null,
   rate_cents int not null check (rate_cents >= 0),
+  pays_before_scheduled_time boolean not null default false,
   possible_minimum_hours numeric(6,2)[] not null default '{}'::numeric(6,2)[],
   overtime_days text[] not null default '{}'::text[],
   overtime_after_hours numeric(6,2),
@@ -228,6 +229,9 @@ create table if not exists labor_rate_bonuses (
 
 create index if not exists labor_rate_bonuses_labor_rate_idx
   on labor_rate_bonuses(labor_rate_id);
+
+alter table labor_rates
+  add column if not exists pays_before_scheduled_time boolean not null default false;
 
 alter table labor_rates
   add column if not exists overtime_days text[] not null default '{}'::text[];
