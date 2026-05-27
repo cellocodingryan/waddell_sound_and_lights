@@ -174,7 +174,18 @@ function minimumBillableHours(rate) {
 
 function billableHours(hours, rate) {
   if (hours <= 0) return 0;
-  return Math.max(hours, minimumBillableHours(rate));
+
+  let chargeableHours = hours;
+  if (rate.charges_by_hour) {
+    const wholeHours = Math.floor(hours);
+    const partialMinutes = (hours - wholeHours) * 60;
+    const thresholdMinutes = Number(rate.hourly_rounding_threshold_minutes ?? 1);
+    chargeableHours = partialMinutes > 0 && partialMinutes + 1e-9 >= thresholdMinutes
+      ? wholeHours + 1
+      : wholeHours;
+  }
+
+  return Math.max(chargeableHours, minimumBillableHours(rate));
 }
 
 function dateKey(date) {
@@ -241,26 +252,46 @@ function isOvertimeDay(startValue, rate) {
   return (rate.overtime_days ?? []).includes(dateKey(start));
 }
 
+function workedTimePremiumHours(hours, rate) {
+  const overtimeAfterHours = rate.overtime_after_hours == null
+    ? minimumBillableHours(rate)
+    : numberFromDb(rate.overtime_after_hours);
+  const tiers = [
+    { threshold: overtimeAfterHours, multiplier: 1.5 },
+    { threshold: rate.double_time_after_hours, multiplier: 2 },
+    { threshold: rate.two_point_five_time_after_hours, multiplier: 2.5 },
+    { threshold: rate.triple_time_after_hours, multiplier: 3 },
+  ].filter((tier) => tier.threshold != null && Number.isFinite(Number(tier.threshold)));
+  const boundaries = [...new Set([
+    0,
+    hours,
+    ...tiers.map((tier) => Math.min(Math.max(numberFromDb(tier.threshold), 0), hours)),
+  ])].sort((a, b) => a - b);
+
+  return boundaries.slice(0, -1).reduce((total, segmentStart, index) => {
+    const segmentEnd = boundaries[index + 1];
+    const multiplier = tiers.reduce((highest, tier) => (
+      segmentStart >= numberFromDb(tier.threshold) ? Math.max(highest, tier.multiplier) : highest
+    ), 1);
+
+    return total + ((segmentEnd - segmentStart) * (multiplier - 1));
+  }, 0);
+}
+
 function laborLineCostCents({ start, end, rate, selectedBonusIds = [] }) {
   if (!rate) return 0;
 
   const hours = billableHours(hoursBetween(start, end), rate);
-  const overtimeAfterHours = rate.overtime_after_hours == null
-    ? minimumBillableHours(rate)
-    : numberFromDb(rate.overtime_after_hours);
-  const overtimeByThreshold = overtimeAfterHours <= 0 ? hours : Math.max(hours - overtimeAfterHours, 0);
-  const overtimeByWindow = Math.min(overtimeWindowHours(start, end, rate.overtime_time_ranges ?? []), hours);
-  const overtimeHours = isOvertimeDay(start, rate)
-    ? hours
-    : Math.max(overtimeByThreshold, overtimeByWindow);
-  const regularHours = Math.max(hours - overtimeHours, 0);
+  const workedTimePremium = workedTimePremiumHours(hours, rate);
+  const timeOfDayPremium = Math.min(overtimeWindowHours(start, end, rate.overtime_time_ranges ?? []), hours) * 0.5;
+  const overtimeDatePremium = isOvertimeDay(start, rate) ? hours * 0.5 : 0;
   const selectedBonusTotalCents = (rate.bonuses ?? [])
     .filter((bonus) => selectedBonusIds.includes(bonus.id))
     .reduce((total, bonus) => total + Number(bonus.amount_cents ?? 0), 0);
 
   return Math.round(
-    (regularHours * Number(rate.rate_cents ?? 0))
-      + (overtimeHours * Number(rate.rate_cents ?? 0) * 1.5)
+    (hours + workedTimePremium + timeOfDayPremium + overtimeDatePremium)
+      * Number(rate.rate_cents ?? 0)
   ) + selectedBonusTotalCents;
 }
 
@@ -554,6 +585,10 @@ function normalizeLaborRate(body) {
   const name = cleanText(body.name);
   const rateCents = Number(body.rate_cents);
   const paysBeforeScheduledTime = body.pays_before_scheduled_time === true;
+  const chargesByHour = body.charges_by_hour === true;
+  const hourlyRoundingThresholdMinutes = body.hourly_rounding_threshold_minutes == null
+    ? 1
+    : Number(body.hourly_rounding_threshold_minutes);
   const possibleMinimumHours = normalizeHourArray(body.possible_minimum_hours);
   const overtimeDays = normalizeOvertimeDays(body.overtime_days);
   const overtimeTimeRanges = normalizeOvertimeTimeRanges(body.overtime_time_ranges);
@@ -564,6 +599,11 @@ function normalizeLaborRate(body) {
   const rawBonuses = body.bonuses == null ? [] : body.bonuses;
 
   if (!name || !Number.isInteger(rateCents) || rateCents < 0) return { error: "invalid_labor_rate" };
+  if (
+    !Number.isInteger(hourlyRoundingThresholdMinutes)
+    || hourlyRoundingThresholdMinutes < 0
+    || hourlyRoundingThresholdMinutes > 59
+  ) return { error: "invalid_hourly_rounding_threshold_minutes" };
   if (!possibleMinimumHours) return { error: "invalid_minimum_hours" };
   if (!overtimeDays) return { error: "invalid_overtime_days" };
   if (!overtimeTimeRanges) return { error: "invalid_overtime_time_ranges" };
@@ -596,6 +636,8 @@ function normalizeLaborRate(body) {
       name,
       rateCents,
       paysBeforeScheduledTime,
+      chargesByHour,
+      hourlyRoundingThresholdMinutes,
       possibleMinimumHours,
       overtimeDays,
       overtimeTimeRanges,
@@ -1121,6 +1163,8 @@ const laborRateSelect = `
     lr.name,
     lr.rate_cents,
     lr.pays_before_scheduled_time,
+    lr.charges_by_hour,
+    lr.hourly_rounding_threshold_minutes,
     lr.possible_minimum_hours,
     lr.overtime_days,
     lr.overtime_time_ranges,
@@ -1292,6 +1336,8 @@ export async function createLaborRate(req, res) {
           name,
           rate_cents,
           pays_before_scheduled_time,
+          charges_by_hour,
+          hourly_rounding_threshold_minutes,
           possible_minimum_hours,
           overtime_days,
           overtime_time_ranges,
@@ -1300,13 +1346,15 @@ export async function createLaborRate(req, res) {
           two_point_five_time_after_hours,
           triple_time_after_hours
         )
-        values ($1, $2, $3, $4::numeric(6,2)[], $5::text[], $6::jsonb, $7, $8, $9, $10)
+        values ($1, $2, $3, $4, $5, $6::numeric(6,2)[], $7::text[], $8::jsonb, $9, $10, $11, $12)
         returning *
       `,
       [
         rate.name,
         rate.rateCents,
         rate.paysBeforeScheduledTime,
+        rate.chargesByHour,
+        rate.hourlyRoundingThresholdMinutes,
         rate.possibleMinimumHours,
         rate.overtimeDays,
         JSON.stringify(rate.overtimeTimeRanges),
@@ -1356,13 +1404,15 @@ export async function updateLaborRate(req, res) {
           name = $2,
           rate_cents = $3,
           pays_before_scheduled_time = $4,
-          possible_minimum_hours = $5::numeric(6,2)[],
-          overtime_days = $6::text[],
-          overtime_time_ranges = $7::jsonb,
-          overtime_after_hours = $8,
-          double_time_after_hours = $9,
-          two_point_five_time_after_hours = $10,
-          triple_time_after_hours = $11,
+          charges_by_hour = $5,
+          hourly_rounding_threshold_minutes = $6,
+          possible_minimum_hours = $7::numeric(6,2)[],
+          overtime_days = $8::text[],
+          overtime_time_ranges = $9::jsonb,
+          overtime_after_hours = $10,
+          double_time_after_hours = $11,
+          two_point_five_time_after_hours = $12,
+          triple_time_after_hours = $13,
           updated_at = now()
         where id = $1
         returning *
@@ -1372,6 +1422,8 @@ export async function updateLaborRate(req, res) {
         rate.name,
         rate.rateCents,
         rate.paysBeforeScheduledTime,
+        rate.chargesByHour,
+        rate.hourlyRoundingThresholdMinutes,
         rate.possibleMinimumHours,
         rate.overtimeDays,
         JSON.stringify(rate.overtimeTimeRanges),
@@ -2216,6 +2268,8 @@ async function selectShowById(showId) {
           lr.name,
           lr.rate_cents,
           lr.pays_before_scheduled_time,
+          lr.charges_by_hour,
+          lr.hourly_rounding_threshold_minutes,
           lr.possible_minimum_hours,
           lr.overtime_days,
           lr.overtime_time_ranges,

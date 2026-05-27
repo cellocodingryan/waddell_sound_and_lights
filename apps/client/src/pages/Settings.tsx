@@ -34,6 +34,8 @@ type LaborRate = {
   name: string;
   rate_cents: number;
   pays_before_scheduled_time: boolean;
+  charges_by_hour: boolean;
+  hourly_rounding_threshold_minutes: number;
   possible_minimum_hours: Array<string | number> | null;
   overtime_days: string[] | null;
   overtime_time_ranges: OvertimeTimeRange[] | null;
@@ -60,6 +62,8 @@ type LaborRateForm = {
   name: string;
   rate: string;
   pays_before_scheduled_time: boolean;
+  charges_by_hour: boolean;
+  hourly_rounding_threshold_minutes: string;
   possible_minimum_hours: string;
   overtime_days: string[];
   overtime_time_ranges: OvertimeTimeRangeForm[];
@@ -176,6 +180,8 @@ const emptyLaborRateForm: LaborRateForm = {
   name: "",
   rate: "",
   pays_before_scheduled_time: false,
+  charges_by_hour: false,
+  hourly_rounding_threshold_minutes: "1",
   possible_minimum_hours: "",
   overtime_days: [],
   overtime_time_ranges: [],
@@ -235,6 +241,8 @@ function laborRateToForm(rate: LaborRate): LaborRateForm {
     name: rate.name,
     rate: String((rate.rate_cents / 100).toFixed(2)),
     pays_before_scheduled_time: rate.pays_before_scheduled_time ?? false,
+    charges_by_hour: rate.charges_by_hour ?? false,
+    hourly_rounding_threshold_minutes: String(rate.hourly_rounding_threshold_minutes ?? 1),
     possible_minimum_hours: joinValues(rate.possible_minimum_hours),
     overtime_days: rate.overtime_days ?? [],
     overtime_time_ranges: (rate.overtime_time_ranges ?? []).map((range) => ({
@@ -319,6 +327,8 @@ function laborRatePayload(form: LaborRateForm) {
     name: form.name.trim(),
     rate_cents: Math.round(Number(form.rate) * 100),
     pays_before_scheduled_time: form.pays_before_scheduled_time,
+    charges_by_hour: form.charges_by_hour,
+    hourly_rounding_threshold_minutes: Number(form.hourly_rounding_threshold_minutes || 1),
     possible_minimum_hours: parseNumberList(form.possible_minimum_hours),
     overtime_days: form.overtime_days.filter(Boolean),
     overtime_time_ranges: form.overtime_time_ranges.filter((range) => range.start && range.end),
@@ -1659,6 +1669,34 @@ export default function SettingsPage() {
                             className="h-4 w-4 shrink-0 accent-white"
                           />
                         </label>
+
+                        <div className="mt-4 grid gap-4 rounded-xl border border-white/15 bg-black/20 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_12rem] sm:items-end">
+                          <label className="flex items-center justify-between gap-4 text-sm text-white/75">
+                            <span>
+                              <span className="block font-medium text-white">Charge by full hour</span>
+                              <span className="mt-1 block text-xs text-white/45">Off bills exact minutes worked.</span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={rate.charges_by_hour}
+                              onChange={(event) => updateLaborRateForm(index, { charges_by_hour: event.target.checked })}
+                              className="h-4 w-4 shrink-0 accent-white"
+                            />
+                          </label>
+                          <label className="text-sm text-white/75">
+                            Minutes to round up
+                            <input
+                              type="number"
+                              min="0"
+                              max="59"
+                              step="1"
+                              disabled={!rate.charges_by_hour}
+                              value={rate.hourly_rounding_threshold_minutes}
+                              onChange={(event) => updateLaborRateForm(index, { hourly_rounding_threshold_minutes: event.target.value })}
+                              className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 disabled:opacity-45 focus:border-white/45"
+                            />
+                          </label>
+                        </div>
 
                         <div className="mt-4 grid gap-4 lg:grid-cols-2">
                           <div className="rounded-xl border border-white/15 bg-black/20">

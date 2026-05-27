@@ -101,6 +101,8 @@ type LaborRate = {
   name: string;
   rate_cents: number;
   pays_before_scheduled_time: boolean;
+  charges_by_hour: boolean;
+  hourly_rounding_threshold_minutes: number;
   possible_minimum_hours: Array<string | number> | null;
   overtime_days: string[] | null;
   overtime_time_ranges: OvertimeTimeRange[] | null;
@@ -274,6 +276,7 @@ function formatLaborRate(rate: LaborRate) {
   if ((rate.overtime_time_ranges ?? []).length > 0) {
     details.push(`OT windows: ${(rate.overtime_time_ranges ?? []).map((range) => `${range.start}-${range.end}`).join(", ")}`);
   }
+  if (rate.charges_by_hour) details.push(`Hourly rounding at ${rate.hourly_rounding_threshold_minutes ?? 1}m`);
 
   return `${rate.name} - ${amount}${details.length ? ` (${details.join("; ")})` : ""}`;
 }
@@ -383,6 +386,32 @@ function isOvertimeDay(startValue: string, rate: LaborRate) {
   return (rate.overtime_days ?? []).includes(dateKey(start));
 }
 
+function workedTimePremiumHours(hours: number, rate: LaborRate) {
+  const overtimeAfterHours = rate.overtime_after_hours == null
+    ? minimumBillableHours(rate)
+    : numberFromInput(rate.overtime_after_hours);
+  const tiers = [
+    { threshold: overtimeAfterHours, multiplier: 1.5 },
+    { threshold: rate.double_time_after_hours, multiplier: 2 },
+    { threshold: rate.two_point_five_time_after_hours, multiplier: 2.5 },
+    { threshold: rate.triple_time_after_hours, multiplier: 3 },
+  ].filter((tier) => tier.threshold != null && Number.isFinite(Number(tier.threshold)));
+  const boundaries = [...new Set([
+    0,
+    hours,
+    ...tiers.map((tier) => Math.min(Math.max(numberFromInput(tier.threshold), 0), hours)),
+  ])].sort((a, b) => a - b);
+
+  return boundaries.slice(0, -1).reduce((total, segmentStart, index) => {
+    const segmentEnd = boundaries[index + 1];
+    const multiplier = tiers.reduce((highest, tier) => (
+      segmentStart >= numberFromInput(tier.threshold) ? Math.max(highest, tier.multiplier) : highest
+    ), 1);
+
+    return total + ((segmentEnd - segmentStart) * (multiplier - 1));
+  }, 0);
+}
+
 function minimumBillableHours(rate: LaborRate) {
   const minimums = (rate.possible_minimum_hours ?? [])
     .map((value) => numberFromInput(value))
@@ -394,7 +423,18 @@ function minimumBillableHours(rate: LaborRate) {
 
 function billableHours(hours: number, rate: LaborRate) {
   if (hours <= 0) return 0;
-  return Math.max(hours, minimumBillableHours(rate));
+
+  let chargeableHours = hours;
+  if (rate.charges_by_hour) {
+    const wholeHours = Math.floor(hours);
+    const partialMinutes = (hours - wholeHours) * 60;
+    const thresholdMinutes = rate.hourly_rounding_threshold_minutes ?? 1;
+    chargeableHours = partialMinutes > 0 && partialMinutes + 1e-9 >= thresholdMinutes
+      ? wholeHours + 1
+      : wholeHours;
+  }
+
+  return Math.max(chargeableHours, minimumBillableHours(rate));
 }
 
 function laborCostForTimeRange(
@@ -409,21 +449,16 @@ function laborCostForTimeRange(
 
   const actualHours = hoursBetween(startValue, endValue);
   const hours = billableHours(actualHours, rate);
-  const overtimeAfterHours = rate.overtime_after_hours == null
-    ? minimumBillableHours(rate)
-    : numberFromInput(rate.overtime_after_hours);
-  const overtimeByThreshold = overtimeAfterHours <= 0 ? hours : Math.max(hours - overtimeAfterHours, 0);
-  const overtimeByWindow = Math.min(overtimeWindowHours(startValue, endValue, rate.overtime_time_ranges ?? []), hours);
-  const overtimeHours = isOvertimeDay(startValue, rate)
-    ? hours
-    : Math.max(overtimeByThreshold, overtimeByWindow);
-
-  const regularHours = Math.max(hours - overtimeHours, 0);
+  const workedTimePremium = workedTimePremiumHours(hours, rate);
+  const timeOfDayPremium = Math.min(overtimeWindowHours(startValue, endValue, rate.overtime_time_ranges ?? []), hours) * 0.5;
+  const overtimeDatePremium = isOvertimeDay(startValue, rate) ? hours * 0.5 : 0;
   const selectedBonusTotalCents = rate.bonuses
     .filter((bonus) => selectedLaborBonusIds.includes(bonus.id))
     .reduce((total, bonus) => total + bonus.amount_cents, 0);
 
-  return Math.round((regularHours * rate.rate_cents) + (overtimeHours * rate.rate_cents * 1.5)) + selectedBonusTotalCents;
+  return Math.round(
+    (hours + workedTimePremium + timeOfDayPremium + overtimeDatePremium) * rate.rate_cents
+  ) + selectedBonusTotalCents;
 }
 
 function laborCostForScheduleItem(item: ScheduleItemForm, laborRates: LaborRate[]) {

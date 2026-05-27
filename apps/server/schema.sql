@@ -207,6 +207,9 @@ create table if not exists labor_rates (
   name text not null,
   rate_cents int not null check (rate_cents >= 0),
   pays_before_scheduled_time boolean not null default false,
+  charges_by_hour boolean not null default false,
+  hourly_rounding_threshold_minutes int not null default 1
+    check (hourly_rounding_threshold_minutes between 0 and 59),
   possible_minimum_hours numeric(6,2)[] not null default '{}'::numeric(6,2)[],
   overtime_days text[] not null default '{}'::text[],
   overtime_after_hours numeric(6,2),
@@ -232,6 +235,19 @@ create index if not exists labor_rate_bonuses_labor_rate_idx
 
 alter table labor_rates
   add column if not exists pays_before_scheduled_time boolean not null default false;
+
+alter table labor_rates
+  add column if not exists charges_by_hour boolean not null default false;
+
+alter table labor_rates
+  add column if not exists hourly_rounding_threshold_minutes int not null default 1;
+
+alter table labor_rates
+  drop constraint if exists labor_rates_hourly_rounding_threshold_minutes_check;
+
+alter table labor_rates
+  add constraint labor_rates_hourly_rounding_threshold_minutes_check
+  check (hourly_rounding_threshold_minutes between 0 and 59);
 
 alter table labor_rates
   add column if not exists overtime_days text[] not null default '{}'::text[];
