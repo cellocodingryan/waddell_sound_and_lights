@@ -17,7 +17,10 @@ export async function exchangeToken(params) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = data.error_description || data.error || "google_token_error";
-    throw new Error(message);
+    const error = new Error(message);
+    error.statusCode = response.status;
+    error.googleError = data.error;
+    throw error;
   }
 
   return data;
@@ -62,6 +65,29 @@ export async function storeToken(userId, token) {
   );
 }
 
+export async function deleteStoredToken(userId) {
+  await pool.query(
+    `delete from user_google_calendar_tokens where user_id = $1`,
+    [userId]
+  );
+}
+
+function reconnectRequiredError() {
+  const error = new Error("google_calendar_reconnect_required");
+  error.statusCode = 409;
+  return error;
+}
+
+function shouldClearStoredToken(err) {
+  const googleError = String(err?.googleError ?? "").toLowerCase();
+  const message = String(err?.message ?? "").toLowerCase();
+
+  return googleError === "invalid_grant"
+    || message.includes("expired")
+    || message.includes("revoked")
+    || message.includes("invalid grant");
+}
+
 export async function getAccessToken(userId) {
   const token = await getStoredToken(userId);
   if (!token) {
@@ -75,17 +101,26 @@ export async function getAccessToken(userId) {
   }
 
   if (!token.refresh_token) {
-    const error = new Error("google_calendar_reconnect_required");
-    error.statusCode = 409;
-    throw error;
+    await deleteStoredToken(userId);
+    throw reconnectRequiredError();
   }
 
-  const refreshed = await exchangeToken({
-    client_id: GOOGLE_CLIENT_ID,
-    client_secret: GOOGLE_CLIENT_SECRET,
-    refresh_token: token.refresh_token,
-    grant_type: "refresh_token",
-  });
+  let refreshed;
+  try {
+    refreshed = await exchangeToken({
+      client_id: GOOGLE_CLIENT_ID,
+      client_secret: GOOGLE_CLIENT_SECRET,
+      refresh_token: token.refresh_token,
+      grant_type: "refresh_token",
+    });
+  } catch (err) {
+    if (shouldClearStoredToken(err)) {
+      await deleteStoredToken(userId);
+      throw reconnectRequiredError();
+    }
+
+    throw err;
+  }
 
   await storeToken(userId, refreshed);
   return refreshed.access_token;

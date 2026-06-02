@@ -9,12 +9,16 @@ create table if not exists users (
   password_hash text,
   first_name text,
   last_name text,
+  phone text,
   is_created boolean not null default false,
   created_at timestamptz default now()
 );
 
 alter table users
   alter column email drop not null;
+
+alter table users
+  add column if not exists phone text;
 
 create table if not exists messages (
   id uuid primary key default gen_random_uuid(),

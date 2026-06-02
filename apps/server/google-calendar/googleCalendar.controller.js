@@ -117,6 +117,15 @@ export async function getGoogleCalendarStatus(req, res) {
       calendar_summary: calendar?.summary ?? GOOGLE_CALENDAR_SUMMARY,
     });
   } catch (err) {
+    if (err.statusCode === 409 && err.message === "google_calendar_reconnect_required") {
+      return res.json({
+        configured: true,
+        connected: false,
+        calendar_id: null,
+        calendar_summary: GOOGLE_CALENDAR_SUMMARY,
+      });
+    }
+
     logRequestError(req, err, "Fetching Google Calendar status failed");
     return res.status(500).json({ error: "server_error" });
   }

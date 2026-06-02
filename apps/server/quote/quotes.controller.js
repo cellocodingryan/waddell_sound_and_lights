@@ -332,6 +332,9 @@ function buildShowDocument(show, documentType) {
   const today = new Date();
   const client = show.show_clients?.[0] ?? null;
   const clientName = formatClientDisplayName(client) || params.name || "Client";
+  const additionalClientNames = documentType === "invoice"
+    ? (show.show_clients ?? []).slice(1).map(formatClientDisplayName).filter(Boolean)
+    : [];
   const eventDate = show.event_date ? dateOnly(show.event_date) : params.date || null;
   const job = show.title || params.service || params.pkg || "Event production";
   const venueParts = [
@@ -473,7 +476,8 @@ function buildShowDocument(show, documentType) {
     client: {
       name: clientName,
       email: client?.email || params.email || "",
-      phone: params.phone || "",
+      phone: client?.phone || params.phone || "",
+      additional_names: additionalClientNames,
     },
     show: {
       id: show.id,
@@ -737,6 +741,8 @@ function normalizeClientInput(body) {
   const email = cleanText(body.email).toLowerCase() || null;
   const firstName = cleanText(body.first_name) || null;
   const lastName = cleanText(body.last_name) || null;
+  const phone = cleanText(body.phone) || null;
+  const hasPhone = Object.prototype.hasOwnProperty.call(body, "phone");
 
   if (!firstName) return { error: "invalid_client_first_name" };
   if (email && !isEmail(email)) return { error: "invalid_client_email" };
@@ -746,6 +752,8 @@ function normalizeClientInput(body) {
       email,
       firstName,
       lastName,
+      phone,
+      hasPhone,
     },
   };
 }
@@ -764,8 +772,9 @@ function normalizeClientUserIds(value) {
   return [...new Set(ids)];
 }
 
-async function getOrCreateClientUser(client, { email, firstName = null, lastName = null }) {
+async function getOrCreateClientUser(client, { email, firstName = null, lastName = null, phone = null }) {
   const cleanEmail = cleanText(email).toLowerCase() || null;
+  const cleanPhone = cleanText(phone) || null;
 
   if (cleanEmail) {
     const existing = await client.query(
@@ -773,16 +782,21 @@ async function getOrCreateClientUser(client, { email, firstName = null, lastName
       [cleanEmail]
     );
 
-    if (existing.rows[0]) return existing.rows[0].id;
+    if (existing.rows[0]) {
+      if (cleanPhone) {
+        await client.query(`update users set phone = $2 where id = $1`, [existing.rows[0].id, cleanPhone]);
+      }
+      return existing.rows[0].id;
+    }
   }
 
   const created = await client.query(
     `
-      insert into users (email, first_name, last_name, is_created, created_at)
-      values ($1, $2, $3, false, null)
+      insert into users (email, first_name, last_name, phone, is_created, created_at)
+      values ($1, $2, $3, $4, false, null)
       returning id
     `,
-    [cleanEmail, firstName, lastName]
+    [cleanEmail, firstName, lastName, cleanPhone]
   );
 
   return created.rows[0].id;
@@ -831,6 +845,7 @@ export async function listClients(req, res) {
           email,
           first_name,
           last_name,
+          phone,
           is_created,
           created_at
         from users
@@ -861,11 +876,12 @@ export async function createClient(req, res) {
         set
           email = coalesce($4, email),
           first_name = coalesce($2, first_name),
-          last_name = coalesce($3, last_name)
+          last_name = coalesce($3, last_name),
+          phone = case when $6 then $5 else phone end
         where id = $1
-        returning id, email, first_name, last_name, is_created, created_at
+        returning id, email, first_name, last_name, phone, is_created, created_at
       `,
-      [clientUserId, input.firstName, input.lastName, input.email]
+      [clientUserId, input.firstName, input.lastName, input.email, input.phone, input.hasPhone]
     );
 
     await client.query("commit");
@@ -903,11 +919,12 @@ export async function updateClient(req, res) {
         set
           email = $2,
           first_name = $3,
-          last_name = $4
+          last_name = $4,
+          phone = case when $6 then $5 else phone end
         where id = $1
-        returning id, email, first_name, last_name, is_created, created_at
+        returning id, email, first_name, last_name, phone, is_created, created_at
       `,
-      [id, input.email, input.firstName, input.lastName]
+      [id, input.email, input.firstName, input.lastName, input.phone, input.hasPhone]
     );
 
     return res.json({ client: result.rows[0] });
@@ -1769,6 +1786,7 @@ export async function createQuoteRequest(req, res) {
       email,
       firstName,
       lastName,
+      phone,
     });
     await replaceShowClients(client, showId, [clientUserId]);
 
@@ -2365,12 +2383,14 @@ async function selectShowById(showId) {
           u.email,
           u.first_name,
           u.last_name,
+          u.phone,
           u.is_created,
           u.created_at
         from show_clients sc
+        join shows s on s.id = sc.show_id
         join users u on u.id = sc.client_user_id
         where sc.show_id = $1
-        order by lower(coalesce(u.first_name || ' ' || u.last_name, u.email)), lower(u.email)
+        order by (u.id = s.client_user_id) desc, sc.created_at, lower(coalesce(u.first_name || ' ' || u.last_name, u.email)), lower(u.email)
       `,
       [showId]
     ),
@@ -2381,6 +2401,7 @@ async function selectShowById(showId) {
           email,
           first_name,
           last_name,
+          phone,
           is_created,
           created_at
         from users

@@ -163,6 +163,7 @@ type Client = {
   email: string | null;
   first_name: string | null;
   last_name: string | null;
+  phone: string | null;
   is_created: boolean;
   created_at: string | null;
 };
@@ -172,6 +173,7 @@ type ClientForm = {
   email: string;
   first_name: string;
   last_name: string;
+  phone: string;
   is_created: boolean;
 };
 
@@ -228,6 +230,7 @@ const emptyClientForm: ClientForm = {
   email: "",
   first_name: "",
   last_name: "",
+  phone: "",
   is_created: false,
 };
 
@@ -306,6 +309,7 @@ function clientToForm(client: Client): ClientForm {
     email: client.email ?? "",
     first_name: client.first_name ?? "",
     last_name: client.last_name ?? "",
+    phone: client.phone ?? "",
     is_created: client.is_created,
   };
 }
@@ -395,6 +399,7 @@ function clientPayload(form: ClientForm) {
     first_name: form.first_name.trim(),
     last_name: form.last_name.trim(),
     email: form.email.trim(),
+    phone: form.phone.trim(),
   };
 }
 
@@ -2563,7 +2568,7 @@ export default function SettingsPage() {
 
                         {expanded && (
                           <>
-                            <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
+                            <div className="mt-4 grid gap-4 md:grid-cols-2">
                               <label className="text-sm text-white/75">
                                 First name
                                 <input
@@ -2589,6 +2594,16 @@ export default function SettingsPage() {
                                   onChange={(event) => updateClientForm(index, { email: event.target.value })}
                                   className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
                                   inputMode="email"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Phone
+                                <input
+                                  value={client.phone}
+                                  onChange={(event) => updateClientForm(index, { phone: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  inputMode="tel"
                                 />
                               </label>
                             </div>

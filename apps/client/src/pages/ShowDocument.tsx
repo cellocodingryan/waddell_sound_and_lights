@@ -36,6 +36,7 @@ type ShowDocument = {
     name: string;
     email: string;
     phone: string;
+    additional_names: string[];
   };
   show: {
     id: string;
@@ -107,6 +108,118 @@ function formatScheduledType(value: string) {
     .split(" ")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");
+}
+
+function InvoiceDocument({ document }: { document: ShowDocument }) {
+  return (
+    <section className="mx-auto min-h-[1123px] w-full max-w-[794px] bg-white px-8 py-10 font-['Times_New_Roman',Times,serif] text-[#111] shadow-2xl sm:px-[60px] print:min-h-0 print:max-w-none print:shadow-none">
+      <header className="bg-[#cfe6fb] px-4 py-[18px] text-center text-[42px] font-bold leading-tight tracking-normal">
+        {document.title}
+      </header>
+
+      <div className="mt-[18px] flex flex-col gap-2 text-sm sm:flex-row sm:items-start sm:justify-between">
+        <div className="font-semibold">{document.number}</div>
+        <div className="text-left sm:text-right">
+          <div>Date sent: {formatDate(document.issue_date)}</div>
+          {document.due_date && <div className="mt-1">Payment due: {formatDate(document.due_date)}</div>}
+        </div>
+      </div>
+
+      <div className="mt-[30px] grid gap-6 sm:grid-cols-2">
+        <div className="min-h-[90px] border border-[#d9d9d9] bg-[#efefef] px-[18px] py-4">
+          <div className="mb-[6px] font-bold">From</div>
+          <div>{document.company.name}</div>
+          {document.company.tagline && <div>({document.company.tagline})</div>}
+        </div>
+
+        <div className="min-h-[90px] border border-[#d9d9d9] bg-[#efefef] px-[18px] py-4">
+          <div className="mb-[6px] font-bold">To</div>
+          <div>{document.client.name}</div>
+          {document.client.email && <div>{document.client.email}</div>}
+          {document.client.phone && <div>{document.client.phone}</div>}
+          {document.client.additional_names.map((name, index) => (
+            <div key={`${name}-${index}`}>Client {index + 2}: {name}</div>
+          ))}
+          {document.show.venue && <div>Venue: {document.show.venue}</div>}
+        </div>
+      </div>
+
+      <table className="mt-[26px] w-full border-collapse text-sm">
+        <thead>
+          <tr>
+            <th className="w-20 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Qty</th>
+            <th className="border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Description</th>
+            <th className="w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Rate</th>
+            <th className="w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td className="border border-[#d9d9d9] px-2 py-[10px]" />
+            <td className="border border-[#d9d9d9] px-2 py-[10px]">
+              <div className="font-bold">{document.show.job}</div>
+              <div className="mt-1 text-xs text-neutral-600">
+                {[formatDate(document.show.event_date), document.show.venue].filter(Boolean).join(" • ")}
+              </div>
+            </td>
+            <td className="border border-[#d9d9d9] px-2 py-[10px]" />
+            <td className="border border-[#d9d9d9] px-2 py-[10px]" />
+          </tr>
+
+          {document.lines.map((line, index) => (
+            <tr key={`${line.kind}-${index}`}>
+              <td className="border border-[#d9d9d9] px-2 py-[10px]">
+                {line.is_sub_item ? "" : quantityLabel(line.quantity)}
+              </td>
+              <td className={`border border-[#d9d9d9] px-2 py-[10px] ${line.is_sub_item ? "pl-7 text-neutral-600" : ""}`}>
+                {line.description}
+              </td>
+              <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">
+                {line.is_sub_item ? "" : formatCurrency(line.unit_price_cents)}
+              </td>
+              <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">{formatCurrency(line.total_cents)}</td>
+            </tr>
+          ))}
+
+          {document.lines.length === 0 && (
+            <tr>
+              <td className="border border-[#d9d9d9] px-2 py-8 text-center text-neutral-600" colSpan={4}>
+                No billable lines have been added to this show yet.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+
+      <div className="ml-auto mt-6 w-full max-w-[360px] border border-[#d9d9d9] text-sm">
+        <div className="grid grid-cols-[1fr_160px]">
+          <span className="px-3 py-[10px]">{document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span>
+          <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">{formatCurrency(document.totals.calculated_subtotal_cents)}</span>
+        </div>
+        {document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 && (
+          <div className="grid grid-cols-[1fr_160px] border-t border-[#d9d9d9]">
+            <span className="px-3 py-[10px]">Discount ({formatPercent(document.totals.fixed_price_discount_percent)}% off)</span>
+            <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">-{formatCurrency(document.totals.fixed_price_savings_cents)}</span>
+          </div>
+        )}
+        {document.totals.discount_cents > 0 && (
+          <div className="grid grid-cols-[1fr_160px] border-t border-[#d9d9d9]">
+            <span className="px-3 py-[10px]">Additional discount ({formatPercent(document.totals.discount_percent)}%)</span>
+            <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">-{formatCurrency(document.totals.discount_cents)}</span>
+          </div>
+        )}
+        <div className="grid grid-cols-[1fr_160px] border-t border-[#d9d9d9] font-bold">
+          <span className="px-3 py-[10px]">Total</span>
+          <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">{formatCurrency(document.totals.total_cents)}</span>
+        </div>
+      </div>
+
+      <footer className="mt-11 w-full max-w-[420px] border border-[#d9d9d9] px-[18px] py-4 text-sm">
+        <div className="mb-[10px] font-bold">PAYMENT TERMS</div>
+        <p>{document.terms}</p>
+      </footer>
+    </section>
+  );
 }
 
 export default function ShowDocumentPage() {
@@ -207,7 +320,9 @@ export default function ShowDocumentPage() {
           </div>
         )}
 
-        {!loading && !error && document && (
+        {!loading && !error && document && (document.type === "invoice" ? (
+          <InvoiceDocument document={document} />
+        ) : (
           <section className="mx-auto min-h-[1123px] w-full max-w-[794px] bg-white p-8 text-neutral-900 shadow-2xl print:min-h-0 print:max-w-none print:shadow-none">
             <header className="flex flex-col gap-6 border-b-4 border-teal-500 pb-6 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -227,6 +342,11 @@ export default function ShowDocumentPage() {
                 <div className="mt-2 text-base font-semibold">{document.client.name}</div>
                 {document.client.email && <div className="mt-1 text-sm text-neutral-600">{document.client.email}</div>}
                 {document.client.phone && <div className="mt-1 text-sm text-neutral-600">{document.client.phone}</div>}
+                {document.client.additional_names.map((name, index) => (
+                  <div key={`${name}-${index}`} className="mt-2 text-sm font-medium text-neutral-800">
+                    Client {index + 2}: {name}
+                  </div>
+                ))}
               </div>
 
               <div className="grid gap-2 text-sm sm:justify-end">
@@ -373,7 +493,7 @@ export default function ShowDocumentPage() {
               )}
             </footer>
           </section>
-        )}
+        ))}
       </main>
     </div>
   );

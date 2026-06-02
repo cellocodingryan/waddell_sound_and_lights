@@ -1,4 +1,4 @@
-import { getAccessToken } from "./googleCalendar.tokens.js";
+import { deleteStoredToken, getAccessToken } from "./googleCalendar.tokens.js";
 
 const GOOGLE_CALENDAR_API = "https://www.googleapis.com/calendar/v3";
 
@@ -20,6 +20,14 @@ async function googleCalendarRequest(userId, path, options = {}) {
   const durationMs = Date.now() - startedAt;
 
   if (!response.ok) {
+    if (isGoogleCalendarAuthError(response, data)) {
+      await deleteStoredToken(userId);
+
+      const error = new Error("google_calendar_reconnect_required");
+      error.statusCode = 409;
+      throw error;
+    }
+
     const message = data.error?.message || data.error || "google_calendar_api_error";
     const error = new Error(message);
     error.statusCode = response.status;
@@ -27,6 +35,15 @@ async function googleCalendarRequest(userId, path, options = {}) {
   }
 
   return data;
+}
+
+function isGoogleCalendarAuthError(response, data) {
+  if (response.status === 401) return true;
+  if (response.status !== 403) return false;
+
+  return (data.error?.errors ?? []).some((error) => (
+    error.reason === "authError"
+  ));
 }
 
 export async function listOwnedGoogleCalendars(userId) {
