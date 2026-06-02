@@ -472,7 +472,7 @@ export default function ShowDocumentPage() {
             <footer className="mt-10 border-t border-neutral-200 pt-6">
               <div>
                 <div className="text-xs font-semibold uppercase text-teal-700">Terms</div>
-                <p className="mt-2 text-sm text-neutral-600">{document.terms}</p>
+                <p className="mt-2 whitespace-pre-line text-sm text-neutral-600">{document.terms}</p>
               </div>
 
               {document.type === "contract" && (

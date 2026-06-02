@@ -459,7 +459,13 @@ function buildShowDocument(show, documentType) {
   const termsByType = {
     quote: "Quote is valid for 14 days and subject to final schedule, venue, and production requirements.",
     invoice: "Payment due within 30 days unless otherwise agreed.",
-    contract: "Waddell Sound and Lights agrees to provide the labor and equipment listed in this agreement for the event shown above. Client agrees to the listed services and total price. Any changes must be approved by both parties.",
+    contract: [
+      "Waddell Sound and Lights will provide the labor, equipment, and production services listed in this agreement for the event, schedule, and venue shown above. Client is responsible for providing safe and timely access to the venue, adequate power, load-in/load-out access, and any venue permissions required for the work.",
+      "Client agrees to the listed services and total price. Changes to schedule, location, equipment, labor, event scope, or show requirements may affect pricing and must be approved by both parties before the change is considered part of this agreement.",
+      "Client is responsible for loss, theft, or damage to Waddell Sound and Lights equipment caused by the client, guests, venue, other vendors, weather exposure, unsafe conditions, or conditions outside normal use while the equipment is on site.",
+      "Cancellation more than 24 hours before showtime may be subject to any non-refundable costs already incurred, including booked labor, rentals, travel, or purchased materials. Payment in full is required if the event is cancelled within 24 hours of showtime.",
+      "Outdoor events require suitable protection from weather and unsafe conditions. Waddell Sound and Lights may pause, modify, or stop services if weather, power, staging, crowd conditions, or venue conditions create a safety risk.",
+    ].join("\n\n"),
   };
 
   return {
