@@ -1,0 +1,160 @@
+import { pool } from "../db/pool.js";
+import { logRequestError } from "../utils/logging.js";
+import {
+  cleanText,
+  getPackageItemPriceSum,
+  normalizePackage,
+  packageSelect,
+  replacePackageItems,
+} from "../quote/quotes.controller.js";
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export async function listPackages(req, res) {
+  try {
+    const result = await pool.query(`
+      ${packageSelect}
+      group by p.id
+      order by lower(p.package_name), p.package_name
+    `);
+    return res.json({ packages: result.rows });
+  } catch (err) {
+    logRequestError(req, err, "Listing packages failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function createPackage(req, res) {
+  const normalized = normalizePackage(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const packageInput = normalized.package;
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+
+    const summedPriceCents = await getPackageItemPriceSum(client, packageInput.items);
+    if (summedPriceCents === undefined) {
+      await client.query("rollback");
+      return res.status(400).json({ error: "invalid_inventory_item_id" });
+    }
+
+    const result = await client.query(
+      `
+        insert into packages (
+          package_name,
+          default_rental_price_cents
+        )
+        values ($1, $2)
+        returning *
+      `,
+      [
+        packageInput.packageName,
+        packageInput.defaultRentalPriceCents ?? summedPriceCents,
+      ]
+    );
+
+    const packageId = result.rows[0].id;
+    await replacePackageItems(client, packageId, packageInput.items);
+
+    const packageResult = await client.query(
+      `
+        ${packageSelect}
+        where p.id = $1
+        group by p.id
+      `,
+      [packageId]
+    );
+
+    await client.query("commit");
+    return res.status(201).json({ package: packageResult.rows[0] });
+  } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
+    logRequestError(req, err, "Creating package failed");
+    return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
+  }
+}
+
+export async function updatePackage(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_package_id" });
+
+  const normalized = normalizePackage(req.body ?? {});
+  if (normalized.error) return res.status(400).json({ error: normalized.error });
+
+  const packageInput = normalized.package;
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+
+    const summedPriceCents = await getPackageItemPriceSum(client, packageInput.items);
+    if (summedPriceCents === undefined) {
+      await client.query("rollback");
+      return res.status(400).json({ error: "invalid_inventory_item_id" });
+    }
+
+    const updateResult = await client.query(
+      `
+        update packages
+        set
+          package_name = $2,
+          default_rental_price_cents = $3,
+          updated_at = now()
+        where id = $1
+        returning *
+      `,
+      [
+        id,
+        packageInput.packageName,
+        packageInput.defaultRentalPriceCents ?? summedPriceCents,
+      ]
+    );
+
+    if (updateResult.rowCount === 0) {
+      await client.query("rollback");
+      return res.status(404).json({ error: "not_found" });
+    }
+
+    await replacePackageItems(client, id, packageInput.items);
+
+    const packageResult = await client.query(
+      `
+        ${packageSelect}
+        where p.id = $1
+        group by p.id
+      `,
+      [id]
+    );
+
+    await client.query("commit");
+    return res.json({ package: packageResult.rows[0] });
+  } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
+    logRequestError(req, err, "Updating package failed");
+    return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
+  }
+}
+
+export async function deletePackage(req, res) {
+  const id = cleanText(req.params.id);
+  if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_package_id" });
+
+  try {
+    const result = await pool.query(`delete from packages where id = $1`, [id]);
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ ok: true });
+  } catch (err) {
+    logRequestError(req, err, "Deleting package failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}

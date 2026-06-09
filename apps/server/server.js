@@ -7,12 +7,17 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "./db/pool.js";
 import { authRouter } from "./auth/auth.routes.js";
-import { requireAuth } from "./auth/requireAuth.js";
 import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
 import { messagesRouter } from "./contact/messages.routes.js";
-import { quotesRouter } from "./quote/quotes.routes.js";
+import { clientsRouter } from "./clients/clients.routes.js";
 import { googleCalendarRouter } from "./google-calendar/googleCalendar.routes.js";
+import { inventoryRouter } from "./inventory/inventory.routes.js";
+import { laborRatesRouter } from "./labor-rates/laborRates.routes.js";
+import { packagesRouter } from "./packages/packages.routes.js";
+import { quoteRequestsRouter } from "./quotes/quotes.routes.js";
+import { showsRouter } from "./shows/shows.routes.js";
+import { venuesRouter } from "./venues/venues.routes.js";
 import {
   logProcessError,
   logRequestError,
@@ -86,7 +91,13 @@ app.use(express.static('../client/dist'));
 app.use("/api/auth", authRouter);
 app.use("/api/contact", quickRouter);
 app.use("/api/email/",messagesRouter);
-app.use("/api/quotes/",quotesRouter);
+app.use("/api/quotes", quoteRequestsRouter);
+app.use("/api/shows", showsRouter);
+app.use("/api/labor-rates", laborRatesRouter);
+app.use("/api/inventory-items", inventoryRouter);
+app.use("/api/clients", clientsRouter);
+app.use("/api/venues", venuesRouter);
+app.use("/api/packages", packagesRouter);
 app.use("/api/google-calendar", googleCalendarRouter);
 
 app.use(express.static(dist, { index: false }));

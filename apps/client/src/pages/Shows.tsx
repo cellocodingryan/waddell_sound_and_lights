@@ -134,7 +134,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
       setError(null);
 
       try {
-        const url = new URL("/api/quotes/shows", window.location.origin);
+        const url = new URL("/api/shows", window.location.origin);
         url.searchParams.set("view", view);
 
         const res = await fetch(url.toString(), {
@@ -185,10 +185,10 @@ export default function ShowsPage({ view }: { view: ShowView }) {
 
     try {
       const endpoint = action === "restore"
-        ? `/api/quotes/shows/${showId}/restore`
+        ? `/api/shows/${showId}/restore`
         : action === "permanent-delete"
-          ? `/api/quotes/shows/${showId}/permanent`
-          : `/api/quotes/shows/${showId}`;
+          ? `/api/shows/${showId}/permanent`
+          : `/api/shows/${showId}`;
       const method = action === "restore" ? "PATCH" : "DELETE";
       const res = await fetch(endpoint, {
         method,

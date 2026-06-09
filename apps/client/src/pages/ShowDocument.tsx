@@ -252,7 +252,7 @@ export default function ShowDocumentPage() {
       setError(null);
 
       try {
-        const url = new URL(`/api/quotes/shows/${id}/document`, window.location.origin);
+        const url = new URL(`/api/shows/${id}/document`, window.location.origin);
         url.searchParams.set("type", documentType);
 
         const res = await fetch(url.toString(), {

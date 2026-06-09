@@ -38,7 +38,7 @@ export default function AddQuotePage() {
     setError(null);
 
     try {
-      const res = await fetch("/api/quotes/shows", {
+      const res = await fetch("/api/shows", {
         method: "POST",
         credentials: "include",
         headers: {

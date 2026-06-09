@@ -558,7 +558,7 @@ export default function SettingsPage() {
       setClientsLoading(true);
 
       try {
-        const res = await fetch("/api/quotes/clients", {
+        const res = await fetch("/api/clients", {
           credentials: "include",
         });
         const data = await res.json();
@@ -589,7 +589,7 @@ export default function SettingsPage() {
       setVenuesLoading(true);
 
       try {
-        const res = await fetch("/api/quotes/venues", {
+        const res = await fetch("/api/venues", {
           credentials: "include",
         });
         const data = await res.json();
@@ -620,7 +620,7 @@ export default function SettingsPage() {
       setPackagesLoading(true);
 
       try {
-        const res = await fetch("/api/quotes/packages", {
+        const res = await fetch("/api/packages", {
           credentials: "include",
         });
         const data = await res.json();
@@ -651,7 +651,7 @@ export default function SettingsPage() {
       setInventoryLoading(true);
 
       try {
-        const res = await fetch("/api/quotes/inventory-items", {
+        const res = await fetch("/api/inventory-items", {
           credentials: "include",
         });
         const data = await res.json();
@@ -682,7 +682,7 @@ export default function SettingsPage() {
       setLaborRatesLoading(true);
 
       try {
-        const res = await fetch("/api/quotes/labor-rates", {
+        const res = await fetch("/api/labor-rates", {
           credentials: "include",
         });
         const data = await res.json();
@@ -898,7 +898,7 @@ export default function SettingsPage() {
     setLaborRatesMessage(null);
 
     try {
-      const res = await fetch(form.id ? `/api/quotes/labor-rates/${form.id}` : "/api/quotes/labor-rates", {
+      const res = await fetch(form.id ? `/api/labor-rates/${form.id}` : "/api/labor-rates", {
         method: form.id ? "PATCH" : "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -938,7 +938,7 @@ export default function SettingsPage() {
     setLaborRatesMessage(null);
 
     try {
-      const res = await fetch(`/api/quotes/labor-rates/${form.id}`, {
+      const res = await fetch(`/api/labor-rates/${form.id}`, {
         method: "DELETE",
         credentials: "include",
       });
@@ -978,7 +978,7 @@ export default function SettingsPage() {
     setInventoryMessage(null);
 
     try {
-      const res = await fetch(form.id ? `/api/quotes/inventory-items/${form.id}` : "/api/quotes/inventory-items", {
+      const res = await fetch(form.id ? `/api/inventory-items/${form.id}` : "/api/inventory-items", {
         method: form.id ? "PATCH" : "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -1018,7 +1018,7 @@ export default function SettingsPage() {
     setInventoryMessage(null);
 
     try {
-      const res = await fetch(`/api/quotes/inventory-items/${form.id}`, {
+      const res = await fetch(`/api/inventory-items/${form.id}`, {
         method: "DELETE",
         credentials: "include",
       });
@@ -1098,7 +1098,7 @@ export default function SettingsPage() {
     setPackagesMessage(null);
 
     try {
-      const res = await fetch(form.id ? `/api/quotes/packages/${form.id}` : "/api/quotes/packages", {
+      const res = await fetch(form.id ? `/api/packages/${form.id}` : "/api/packages", {
         method: form.id ? "PATCH" : "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -1138,7 +1138,7 @@ export default function SettingsPage() {
     setPackagesMessage(null);
 
     try {
-      const res = await fetch(`/api/quotes/packages/${form.id}`, {
+      const res = await fetch(`/api/packages/${form.id}`, {
         method: "DELETE",
         credentials: "include",
       });
@@ -1178,7 +1178,7 @@ export default function SettingsPage() {
     setVenuesMessage(null);
 
     try {
-      const res = await fetch(form.id ? `/api/quotes/venues/${form.id}` : "/api/quotes/venues", {
+      const res = await fetch(form.id ? `/api/venues/${form.id}` : "/api/venues", {
         method: form.id ? "PATCH" : "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -1218,7 +1218,7 @@ export default function SettingsPage() {
     setVenuesMessage(null);
 
     try {
-      const res = await fetch(`/api/quotes/venues/${form.id}`, {
+      const res = await fetch(`/api/venues/${form.id}`, {
         method: "DELETE",
         credentials: "include",
       });
@@ -1258,7 +1258,7 @@ export default function SettingsPage() {
     setClientsMessage(null);
 
     try {
-      const res = await fetch(form.id ? `/api/quotes/clients/${form.id}` : "/api/quotes/clients", {
+      const res = await fetch(form.id ? `/api/clients/${form.id}` : "/api/clients", {
         method: form.id ? "PATCH" : "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -1298,7 +1298,7 @@ export default function SettingsPage() {
     setClientsMessage(null);
 
     try {
-      const res = await fetch(`/api/quotes/clients/${form.id}`, {
+      const res = await fetch(`/api/clients/${form.id}`, {
         method: "DELETE",
         credentials: "include",
       });

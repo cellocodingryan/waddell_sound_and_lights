@@ -623,7 +623,7 @@ export default function ShowDetailPage() {
       setSavedMessage(null);
 
       try {
-        const res = await fetch(`/api/quotes/shows/${id}`, {
+        const res = await fetch(`/api/shows/${id}`, {
           credentials: "include",
         });
 
@@ -710,7 +710,7 @@ export default function ShowDetailPage() {
     setError(null);
 
     try {
-      const res = await fetch("/api/quotes/clients", {
+      const res = await fetch("/api/clients", {
         method: "POST",
         credentials: "include",
         headers: {
@@ -752,7 +752,7 @@ export default function ShowDetailPage() {
     setError(null);
 
     try {
-      const res = await fetch("/api/quotes/venues", {
+      const res = await fetch("/api/venues", {
         method: "POST",
         credentials: "include",
         headers: {
@@ -884,7 +884,7 @@ export default function ShowDetailPage() {
       ?? form.schedule_items.find((item) => item.id);
 
     try {
-      const res = await fetch(`/api/quotes/shows/${id}/labor-clock`, {
+      const res = await fetch(`/api/shows/${id}/labor-clock`, {
         method: "POST",
         credentials: "include",
         headers: {
@@ -976,7 +976,7 @@ export default function ShowDetailPage() {
     setSavedMessage(null);
 
     try {
-      const res = await fetch(`/api/quotes/shows/${id}`, {
+      const res = await fetch(`/api/shows/${id}`, {
         method: "PATCH",
         credentials: "include",
         headers: {

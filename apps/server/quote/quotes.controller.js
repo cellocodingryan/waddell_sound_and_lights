@@ -15,7 +15,7 @@ const allowedShowStatus = new Set(["QUOTE", "CONFIRMED", "CANCELLED"]);
 const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "prep"]);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function cleanText(v) {
+export function cleanText(v) {
   if (v == null) return "";
   return String(v).trim();
 }
@@ -327,7 +327,7 @@ function dateOnly(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
 }
 
-function buildShowDocument(show, documentType) {
+export function buildShowDocument(show, documentType) {
   const params = parameterMap(show.parameters);
   const today = new Date();
   const client = show.show_clients?.[0] ?? null;
@@ -591,7 +591,7 @@ function normalizeUuidArray(value) {
   return [...new Set(ids)];
 }
 
-function normalizeLaborRate(body) {
+export function normalizeLaborRate(body) {
   const name = cleanText(body.name);
   const rateCents = Number(body.rate_cents);
   const paysBeforeScheduledTime = body.pays_before_scheduled_time === true;
@@ -679,7 +679,7 @@ function normalizeDiscountPercent(value) {
   return Math.round(number * 100) / 100;
 }
 
-function normalizeInventoryItem(body) {
+export function normalizeInventoryItem(body) {
   const name = cleanText(body.name);
   const totalQuantity = Number(body.total_quantity);
   const costCents = normalizeMoneyCents(body.cost_cents);
@@ -700,7 +700,7 @@ function normalizeInventoryItem(body) {
   };
 }
 
-function normalizeVenue(body) {
+export function normalizeVenue(body) {
   const name = cleanText(body.name);
   const addressLine1 = cleanText(body.address_line1) || null;
   const addressLine2 = cleanText(body.address_line2) || null;
@@ -735,7 +735,7 @@ function normalizeVenue(body) {
   };
 }
 
-function splitName(name) {
+export function splitName(name) {
   const parts = cleanText(name).split(/\s+/).filter(Boolean);
   return {
     firstName: parts[0] ?? null,
@@ -743,7 +743,7 @@ function splitName(name) {
   };
 }
 
-function normalizeClientInput(body) {
+export function normalizeClientInput(body) {
   const email = cleanText(body.email).toLowerCase() || null;
   const firstName = cleanText(body.first_name) || null;
   const lastName = cleanText(body.last_name) || null;
@@ -764,7 +764,7 @@ function normalizeClientInput(body) {
   };
 }
 
-function normalizeClientUserIds(value) {
+export function normalizeClientUserIds(value) {
   if (value == null) return [];
   if (!Array.isArray(value)) return undefined;
 
@@ -778,7 +778,7 @@ function normalizeClientUserIds(value) {
   return [...new Set(ids)];
 }
 
-async function getOrCreateClientUser(client, { email, firstName = null, lastName = null, phone = null }) {
+export async function getOrCreateClientUser(client, { email, firstName = null, lastName = null, phone = null }) {
   const cleanEmail = cleanText(email).toLowerCase() || null;
   const cleanPhone = cleanText(phone) || null;
 
@@ -808,7 +808,7 @@ async function getOrCreateClientUser(client, { email, firstName = null, lastName
   return created.rows[0].id;
 }
 
-async function replaceShowClients(client, showId, clientUserIds) {
+export async function replaceShowClients(client, showId, clientUserIds) {
   await client.query(`delete from show_clients where show_id = $1`, [showId]);
 
   if (clientUserIds.length > 0) {
@@ -1145,7 +1145,7 @@ export async function deleteVenue(req, res) {
   }
 }
 
-function normalizePackage(body) {
+export function normalizePackage(body) {
   const packageName = cleanText(body.package_name);
   const rawItems = Array.isArray(body.items) ? body.items : undefined;
   const defaultRentalPriceCents = body.default_rental_price_cents == null
@@ -1180,7 +1180,7 @@ function normalizePackage(body) {
   };
 }
 
-const laborRateSelect = `
+export const laborRateSelect = `
   select
     lr.id,
     lr.name,
@@ -1212,7 +1212,7 @@ const laborRateSelect = `
   left join labor_rate_bonuses lrb on lrb.labor_rate_id = lr.id
 `;
 
-const inventoryItemSelect = `
+export const inventoryItemSelect = `
   select
     id,
     name,
@@ -1224,7 +1224,7 @@ const inventoryItemSelect = `
   from inventory_item
 `;
 
-const packageSelect = `
+export const packageSelect = `
   select
     p.id,
     p.package_name,
@@ -1248,7 +1248,7 @@ const packageSelect = `
   left join inventory_item ii on ii.id = pii.inventory_item_id
 `;
 
-async function getPackageItemPriceSum(client, items) {
+export async function getPackageItemPriceSum(client, items) {
   if (items.length === 0) return 0;
 
   const itemIds = items.map((item) => item.inventoryItemId);
@@ -1269,7 +1269,7 @@ async function getPackageItemPriceSum(client, items) {
   ), 0);
 }
 
-async function replacePackageItems(client, packageId, items) {
+export async function replacePackageItems(client, packageId, items) {
   await client.query(`delete from package_inventory_items where package_id = $1`, [packageId]);
 
   if (items.length === 0) return;
@@ -1292,7 +1292,7 @@ async function replacePackageItems(client, packageId, items) {
   );
 }
 
-async function replaceLaborRateBonuses(client, laborRateId, bonuses) {
+export async function replaceLaborRateBonuses(client, laborRateId, bonuses) {
   await client.query(`delete from labor_rate_bonuses where labor_rate_id = $1`, [laborRateId]);
 
   if (bonuses.length === 0) return;
@@ -1315,7 +1315,7 @@ async function replaceLaborRateBonuses(client, laborRateId, bonuses) {
   );
 }
 
-async function selectLaborRateById(client, laborRateId) {
+export async function selectLaborRateById(client, laborRateId) {
   const result = await client.query(
     `
       ${laborRateSelect}

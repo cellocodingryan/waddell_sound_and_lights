@@ -61,7 +61,7 @@ export default function RequestQuote() {
     if (form.company) return; // honeypot
     setStatus({ state: "submitting" });
 
-    const url = new URL("/api/quotes/quotes", window.location.origin);
+    const url = new URL("/api/quotes", window.location.origin);
     url.searchParams.set("source", "quote_page");
     const qs = new URLSearchParams(window.location.search);
     qs.forEach((v, k) => url.searchParams.set(k, v));
