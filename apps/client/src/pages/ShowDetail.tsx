@@ -43,8 +43,15 @@ type ShowForm = {
 type ScheduleItemForm = {
   id: string | null;
   item_type: ScheduleItemType;
+  start_date: string;
+  start_year: string;
+  start_time: string;
+  end_date: string;
+  end_year: string;
+  end_time: string;
   starts_at: string;
   ends_at: string;
+  auto_end_at: string;
   labor_rate_id: string;
   selected_labor_bonus_ids: string[];
   notes: string;
@@ -250,6 +257,203 @@ function fromDatetimeLocal(value: string) {
   if (!value) return "";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+function pad2(value: number) {
+  return String(value).padStart(2, "0");
+}
+
+function datePartFromDatetimeLocal(value: string) {
+  return value.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
+}
+
+function yearFromDatePart(value: string) {
+  return value.match(/^(\d{4})-\d{2}-\d{2}$/)?.[1] ?? "";
+}
+
+function yearFromDatetimeLocal(value: string) {
+  return yearFromDatePart(datePartFromDatetimeLocal(value));
+}
+
+function timePartFromDatetimeLocal(value: string) {
+  return value.match(/T(\d{2}:\d{2})/)?.[1] ?? "";
+}
+
+function monthDayFromDatePart(value: string) {
+  const match = value.match(/^\d{4}-(\d{2})-(\d{2})$/);
+  return match ? `${match[1]}/${match[2]}` : "";
+}
+
+function monthDayFromDatetimeLocal(value: string) {
+  return monthDayFromDatePart(datePartFromDatetimeLocal(value));
+}
+
+function parseScheduleYear(value: string) {
+  const year = Number(value.trim());
+  return Number.isInteger(year) && year >= 1900 && year <= 9999 ? year : new Date().getFullYear();
+}
+
+function parseMonthDay(value: string, year = new Date().getFullYear()) {
+  const text = value.trim();
+  const match = text.match(/^(\d{1,2})(?:\D+)?(\d{1,2})$/);
+  if (!match) return "";
+
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  if (!Number.isInteger(month) || !Number.isInteger(day)) return "";
+
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return "";
+
+  return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
+function formatMonthDayInput(value: string, year = new Date().getFullYear()) {
+  const datePart = parseMonthDay(value, year);
+  return monthDayFromDatePart(datePart) || value.trim();
+}
+
+function nextDatePart(value: string) {
+  const date = new Date(`${value}T00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+
+  date.setDate(date.getDate() + 1);
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function schedulePartsFromDatetimeLocal(value: string) {
+  const datePart = datePartFromDatetimeLocal(value);
+
+  return {
+    date: monthDayFromDatePart(datePart),
+    year: yearFromDatePart(datePart) || String(new Date().getFullYear()),
+    time: timePartFromDatetimeLocal(value),
+  };
+}
+
+function maxMinimumHours(rate: LaborRate | undefined) {
+  return Math.max(
+    0,
+    ...(rate?.possible_minimum_hours ?? []).map((value) => numberFromInput(value))
+  );
+}
+
+function addHoursToDatetimeLocal(value: string, hours: number) {
+  if (!value || hours <= 0) return "";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  date.setMinutes(date.getMinutes() + Math.round(hours * 60));
+  return toDatetimeLocal(date.toISOString());
+}
+
+function autoScheduleEndAt(item: ScheduleItemForm, laborRates: LaborRate[]) {
+  const hours = maxMinimumHours(laborRates.find((rate) => rate.id === item.labor_rate_id));
+  return addHoursToDatetimeLocal(item.starts_at, hours);
+}
+
+function normalizeScheduleDateTime(item: ScheduleItemForm, laborRates: LaborRate[] = []) {
+  const startDate = item.start_date;
+  const startYear = item.start_year || String(new Date().getFullYear());
+  const startTime = item.start_time;
+  let endDate = item.end_date || startDate;
+  let endYear = item.end_year || startYear;
+  const endTime = item.end_time;
+  const startDatePart = parseMonthDay(startDate, parseScheduleYear(startYear));
+  let startsAt = startDatePart && startTime ? `${startDatePart}T${startTime}` : "";
+  const previousAutoEndAt = item.auto_end_at;
+  let autoEndAt = "";
+
+  if (startDate && !item.end_date) {
+    endDate = startDate;
+  }
+  if (startYear && !item.end_year) {
+    endYear = startYear;
+  }
+
+  let endDatePart = parseMonthDay(endDate, parseScheduleYear(endYear));
+  let endsAt = endDatePart && endTime ? `${endDatePart}T${endTime}` : "";
+  const nextItem = {
+    ...item,
+    start_date: startDate,
+    start_year: startYear,
+    end_date: endDate,
+    end_year: endYear,
+    starts_at: startsAt,
+    ends_at: endsAt,
+  };
+  const shouldAutoFillEnd = !item.ends_at
+    || !endsAt
+    || (!!previousAutoEndAt && item.ends_at === previousAutoEndAt);
+
+  if (shouldAutoFillEnd) {
+    autoEndAt = autoScheduleEndAt(nextItem, laborRates);
+
+    if (autoEndAt) {
+      const autoEnd = schedulePartsFromDatetimeLocal(autoEndAt);
+      endDate = autoEnd.date;
+      endYear = autoEnd.year;
+      endsAt = autoEndAt;
+      nextItem.end_date = endDate;
+      nextItem.end_year = endYear;
+      nextItem.end_time = autoEnd.time;
+      nextItem.ends_at = endsAt;
+    }
+  }
+
+  if (startsAt && endTime) {
+    if (!endsAt) {
+      endDate = startDate;
+      endDatePart = startDatePart;
+      endYear = startYear;
+      endsAt = endDatePart && endTime ? `${endDatePart}T${endTime}` : "";
+    }
+
+    if (endsAt && new Date(endsAt) < new Date(startsAt)) {
+      endDatePart = endTime < startTime ? nextDatePart(startDatePart) : startDatePart;
+
+      endDate = monthDayFromDatePart(endDatePart);
+      endYear = yearFromDatePart(endDatePart);
+      endsAt = endDatePart && endTime ? `${endDatePart}T${endTime}` : "";
+    }
+  }
+
+  if (endsAt && startsAt && new Date(endsAt) < new Date(startsAt)) {
+    endDate = startDate;
+    endYear = startYear;
+    endsAt = startDatePart && startTime ? `${startDatePart}T${startTime}` : "";
+  }
+
+  return {
+    ...nextItem,
+    start_date: startDate,
+    start_year: startYear,
+    end_date: endDate,
+    end_year: endYear,
+    starts_at: startsAt,
+    ends_at: endsAt,
+    auto_end_at: autoEndAt,
+  };
+}
+
+function shiftDatetimeLocal(value: string, minutes: number) {
+  if (!value) return "";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  date.setMinutes(date.getMinutes() + minutes);
+  return toDatetimeLocal(date.toISOString());
+}
+
+function actualDefaultsForScheduleItem(scheduleItem: ScheduleItemForm | undefined) {
+  return {
+    schedule_item_id: scheduleItem?.id ?? "",
+    rate_id: scheduleItem?.labor_rate_id ?? "",
+    clock_in_at: shiftDatetimeLocal(scheduleItem?.starts_at ?? "", -15),
+    clock_out_at: scheduleItem?.ends_at ?? "",
+  };
 }
 
 function fieldClass() {
@@ -505,8 +709,15 @@ function formFromShow(show: ShowResponse): ShowForm {
     schedule_items: (show.schedule_items ?? []).map((item) => ({
       id: item.id,
       item_type: item.item_type ?? "show",
+      start_date: monthDayFromDatetimeLocal(toDatetimeLocal(item.starts_at)),
+      start_year: yearFromDatetimeLocal(toDatetimeLocal(item.starts_at)) || String(new Date().getFullYear()),
+      start_time: timePartFromDatetimeLocal(toDatetimeLocal(item.starts_at)),
+      end_date: monthDayFromDatetimeLocal(toDatetimeLocal(item.ends_at)),
+      end_year: yearFromDatetimeLocal(toDatetimeLocal(item.ends_at)) || yearFromDatetimeLocal(toDatetimeLocal(item.starts_at)) || String(new Date().getFullYear()),
+      end_time: timePartFromDatetimeLocal(toDatetimeLocal(item.ends_at)),
       starts_at: toDatetimeLocal(item.starts_at),
       ends_at: toDatetimeLocal(item.ends_at),
+      auto_end_at: "",
       labor_rate_id: item.labor_rate_id ?? "",
       selected_labor_bonus_ids: item.selected_labor_bonus_ids ?? [],
       notes: item.notes ?? "",
@@ -789,8 +1000,15 @@ export default function ShowDetailPage() {
         {
           id: null,
           item_type: itemType,
+          start_date: "",
+          start_year: String(new Date().getFullYear()),
+          start_time: "",
+          end_date: "",
+          end_year: String(new Date().getFullYear()),
+          end_time: "",
           starts_at: "",
           ends_at: "",
+          auto_end_at: "",
           labor_rate_id: "",
           selected_labor_bonus_ids: [],
           notes: "",
@@ -802,9 +1020,26 @@ export default function ShowDetailPage() {
   function updateScheduleItem(index: number, updates: Partial<ScheduleItemForm>) {
     setForm((current) => ({
       ...current,
-      schedule_items: current.schedule_items.map((item, itemIndex) => (
-        itemIndex === index ? { ...item, ...updates } : item
-      )),
+      schedule_items: current.schedule_items.map((item, itemIndex) => {
+        if (itemIndex !== index) return item;
+
+        const nextUpdates = { ...updates };
+        if (updates.start_date !== undefined && (!item.end_date || item.end_date === item.start_date)) {
+          nextUpdates.end_date = updates.start_date;
+        }
+        if (updates.start_year !== undefined && (!item.end_year || item.end_year === item.start_year)) {
+          nextUpdates.end_year = updates.start_year;
+        }
+        if (
+          updates.end_date !== undefined
+          || updates.end_year !== undefined
+          || updates.end_time !== undefined
+        ) {
+          nextUpdates.auto_end_at = "";
+        }
+
+        return normalizeScheduleDateTime({ ...item, ...nextUpdates }, laborRates);
+      }),
     }));
   }
 
@@ -834,20 +1069,24 @@ export default function ShowDetailPage() {
   }
 
   function addLaborEntry() {
-    setForm((current) => ({
-      ...current,
-      labor_entries: [
-        ...current.labor_entries,
-        {
-          id: null,
-          schedule_item_id: current.schedule_items[0]?.id ?? "",
-          person_user_id: user?.id ?? "",
-          rate_id: current.schedule_items[0]?.labor_rate_id ?? "",
-          clock_in_at: "",
-          clock_out_at: "",
-        },
-      ],
-    }));
+    setForm((current) => {
+      const defaultScheduleItem = current.schedule_items.find((item) => item.id && item.labor_rate_id)
+        ?? current.schedule_items.find((item) => item.id)
+        ?? current.schedule_items[0];
+      const defaults = actualDefaultsForScheduleItem(defaultScheduleItem);
+
+      return {
+        ...current,
+        labor_entries: [
+          ...current.labor_entries,
+          {
+            id: null,
+            person_user_id: user?.id ?? "",
+            ...defaults,
+          },
+        ],
+      };
+    });
   }
 
   function updateLaborEntry(index: number, updates: Partial<LaborEntryForm>) {
@@ -987,9 +1226,13 @@ export default function ShowDetailPage() {
           subtotal_override_cents: centsFromDollars(form.subtotal_override),
           discount_percent: numberFromInput(form.discount_percent),
           schedule_items: form.schedule_items.map((item) => ({
-            ...item,
+            id: item.id,
+            item_type: item.item_type,
             starts_at: fromDatetimeLocal(item.starts_at),
             ends_at: fromDatetimeLocal(item.ends_at),
+            labor_rate_id: item.labor_rate_id,
+            selected_labor_bonus_ids: item.selected_labor_bonus_ids,
+            notes: item.notes,
           })),
           labor_entries: form.labor_entries.map((entry) => ({
             ...entry,
@@ -1595,23 +1838,77 @@ export default function ShowDetailPage() {
                       </div>
                     </div>
 
-                    <div className="mt-4 grid gap-4 md:grid-cols-2">
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(7rem,1fr)_5.5rem_minmax(8rem,1fr)_minmax(7rem,1fr)_5.5rem_minmax(8rem,1fr)]">
                       <label className="text-sm text-white/75">
-                        Starts at
+                        Start date
                         <input
-                          type="datetime-local"
-                          value={item.starts_at}
-                          onChange={(event) => updateScheduleItem(index, { starts_at: event.target.value })}
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="MM/DD"
+                          value={item.start_date}
+                          onChange={(event) => updateScheduleItem(index, { start_date: event.target.value })}
+                          onBlur={(event) => updateScheduleItem(index, {
+                            start_date: formatMonthDayInput(event.target.value, parseScheduleYear(item.start_year)),
+                          })}
                           className={fieldClass()}
                         />
                       </label>
 
                       <label className="text-sm text-white/75">
-                        Ends at
+                        Year
                         <input
-                          type="datetime-local"
-                          value={item.ends_at}
-                          onChange={(event) => updateScheduleItem(index, { ends_at: event.target.value })}
+                          type="text"
+                          inputMode="numeric"
+                          tabIndex={-1}
+                          value={item.start_year}
+                          onChange={(event) => updateScheduleItem(index, { start_year: event.target.value })}
+                          className={fieldClass()}
+                        />
+                      </label>
+
+                      <label className="text-sm text-white/75">
+                        Start time
+                        <input
+                          type="time"
+                          value={item.start_time}
+                          onChange={(event) => updateScheduleItem(index, { start_time: event.target.value })}
+                          className={fieldClass()}
+                        />
+                      </label>
+
+                      <label className="text-sm text-white/75">
+                        End date
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          placeholder={item.start_date || "MM/DD"}
+                          value={item.end_date}
+                          onChange={(event) => updateScheduleItem(index, { end_date: event.target.value })}
+                          onBlur={(event) => updateScheduleItem(index, {
+                            end_date: formatMonthDayInput(event.target.value, parseScheduleYear(item.end_year || item.start_year)),
+                          })}
+                          className={fieldClass()}
+                        />
+                      </label>
+
+                      <label className="text-sm text-white/75">
+                        Year
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          tabIndex={-1}
+                          value={item.end_year}
+                          onChange={(event) => updateScheduleItem(index, { end_year: event.target.value })}
+                          className={fieldClass()}
+                        />
+                      </label>
+
+                      <label className="text-sm text-white/75">
+                        End time
+                        <input
+                          type="time"
+                          value={item.end_time}
+                          onChange={(event) => updateScheduleItem(index, { end_time: event.target.value })}
                           className={fieldClass()}
                         />
                       </label>
@@ -1701,6 +1998,7 @@ export default function ShowDetailPage() {
                             onChange={(event) => {
                               const scheduleItem = form.schedule_items.find((item) => item.id === event.target.value);
                               updateLaborEntry(index, {
+                                ...actualDefaultsForScheduleItem(scheduleItem),
                                 schedule_item_id: event.target.value,
                                 rate_id: scheduleItem?.labor_rate_id ?? entry.rate_id,
                               });
