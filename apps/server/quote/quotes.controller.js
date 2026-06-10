@@ -172,6 +172,15 @@ function minimumBillableHours(rate) {
   return minimums[0] ?? 0;
 }
 
+function billableMinimumHours(chargeableHours, rate) {
+  const minimums = (rate.possible_minimum_hours ?? [])
+    .map((value) => numberFromDb(value))
+    .filter((value) => value > 0)
+    .sort((a, b) => a - b);
+
+  return minimums.find((minimum) => chargeableHours <= minimum) ?? chargeableHours;
+}
+
 function billableHours(hours, rate) {
   if (hours <= 0) return 0;
 
@@ -185,7 +194,7 @@ function billableHours(hours, rate) {
       : wholeHours;
   }
 
-  return Math.max(chargeableHours, minimumBillableHours(rate));
+  return billableMinimumHours(chargeableHours, rate);
 }
 
 function dateKey(date) {

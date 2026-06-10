@@ -712,6 +712,15 @@ function minimumBillableHours(rate: LaborRate) {
   return minimums[0] ?? 0;
 }
 
+function billableMinimumHours(chargeableHours: number, rate: LaborRate) {
+  const minimums = (rate.possible_minimum_hours ?? [])
+    .map((value) => numberFromInput(value))
+    .filter((value) => value > 0)
+    .sort((a, b) => a - b);
+
+  return minimums.find((minimum) => chargeableHours <= minimum) ?? chargeableHours;
+}
+
 function billableHours(hours: number, rate: LaborRate) {
   if (hours <= 0) return 0;
 
@@ -725,7 +734,7 @@ function billableHours(hours: number, rate: LaborRate) {
       : wholeHours;
   }
 
-  return Math.max(chargeableHours, minimumBillableHours(rate));
+  return billableMinimumHours(chargeableHours, rate);
 }
 
 function laborCostForTimeRange(
