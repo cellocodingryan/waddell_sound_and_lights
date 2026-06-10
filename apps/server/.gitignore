@@ -17,6 +17,7 @@ pnpm-debug.log*
 pids/
 *.pid
 *.seed
+uploads/
 lib-cov/
 
 # Build / output

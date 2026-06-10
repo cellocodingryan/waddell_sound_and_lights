@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Loader2, Printer } from "lucide-react";
 import { useAuth } from "../AuthContext";
@@ -242,48 +242,57 @@ export default function ShowDocumentPage() {
     }
   }, [user, authLoading, navigate]);
 
+  const loadDocument = useCallback(async (signal?: AbortSignal) => {
+    if (!id) return;
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const url = new URL(`/api/shows/${id}/document`, window.location.origin);
+      url.searchParams.set("type", documentType);
+      url.searchParams.set("regenerate", String(Date.now()));
+
+      const res = await fetch(url.toString(), {
+        credentials: "include",
+        cache: "no-store",
+        signal,
+      });
+
+      if (signal?.aborted) return;
+
+      if (res.status === 404) {
+        setError("Show not found.");
+        return;
+      }
+
+      if (!res.ok) {
+        setError("Failed to generate document.");
+        return;
+      }
+
+      const data = await res.json();
+      if (signal?.aborted) return;
+      setDocument(data.document ?? null);
+    } catch (err) {
+      if (signal?.aborted || err instanceof DOMException && err.name === "AbortError") return;
+      setError("Unable to reach the server.");
+    } finally {
+      if (signal?.aborted) return;
+      setLoading(false);
+    }
+  }, [documentType, id]);
+
   useEffect(() => {
     if (!user || authLoading || !id) return;
 
-    let cancelled = false;
-
-    async function loadDocument() {
-      setLoading(true);
-      setError(null);
-
-      try {
-        const url = new URL(`/api/shows/${id}/document`, window.location.origin);
-        url.searchParams.set("type", documentType);
-
-        const res = await fetch(url.toString(), {
-          credentials: "include",
-        });
-
-        if (res.status === 404) {
-          setError("Show not found.");
-          return;
-        }
-
-        if (!res.ok) {
-          setError("Failed to generate document.");
-          return;
-        }
-
-        const data = await res.json();
-        if (!cancelled) setDocument(data.document ?? null);
-      } catch {
-        if (!cancelled) setError("Unable to reach the server.");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    loadDocument();
+    const controller = new AbortController();
+    void loadDocument(controller.signal);
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [user, authLoading, id, documentType]);
+  }, [user, authLoading, id, documentType, loadDocument]);
 
   return (
     <div className="min-h-screen bg-neutral-950 px-4 pb-12 pt-28 text-white md:px-6 print:bg-white print:p-0">
@@ -297,7 +306,7 @@ export default function ShowDocumentPage() {
           <button
             type="button"
             onClick={() => window.print()}
-            disabled={!document}
+            disabled={!document || loading}
             className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Printer className="h-4 w-4" />

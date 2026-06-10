@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Clock, FileSignature, FileText, Loader2, Plus, ReceiptText, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Clock, Download, FileDown, FileSignature, FileText, Image, Loader2, Plus, ReceiptText, Save, Trash2, Upload, Video } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
@@ -182,6 +182,21 @@ type NewClientForm = {
   email: string;
 };
 
+type MediaUpload = {
+  id: string;
+  show_id: string | null;
+  venue_id: string | null;
+  uploaded_by_user_id: string | null;
+  filename: string;
+  original_filename: string;
+  mime_type: string;
+  byte_size: number | null;
+  taken_at: string | null;
+  uploaded_at: string;
+  view_url: string;
+  download_url: string;
+};
+
 type ShowResponse = {
   id: string;
   title?: string | null;
@@ -204,6 +219,7 @@ type ShowResponse = {
   packages?: PackageOption[];
   venues?: VenueOption[];
   clients?: ClientOption[];
+  media_uploads?: MediaUpload[];
 };
 
 const emptyForm: ShowForm = {
@@ -277,6 +293,49 @@ function yearFromDatetimeLocal(value: string) {
 
 function timePartFromDatetimeLocal(value: string) {
   return value.match(/T(\d{2}:\d{2})/)?.[1] ?? "";
+}
+
+function localDateFromFile(file: File) {
+  const date = new Date(file.lastModified);
+  if (Number.isNaN(date.getTime())) return "";
+
+  return [
+    date.getFullYear(),
+    pad2(date.getMonth() + 1),
+    pad2(date.getDate()),
+  ].join("-");
+}
+
+function timestampFromFile(file: File) {
+  const date = new Date(file.lastModified);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+function formatFileSize(value: number | null | undefined) {
+  if (!value || value < 1) return "";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
+  return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+function formatMediaDate(value: string | null | undefined) {
+  if (!value) return "Date unknown";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Date unknown";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function isImage(media: MediaUpload) {
+  return media.mime_type.startsWith("image/");
+}
+
+function isVideo(media: MediaUpload) {
+  return media.mime_type.startsWith("video/");
+}
+
+function isPdf(media: MediaUpload) {
+  return media.mime_type === "application/pdf" || media.original_filename.toLowerCase().endsWith(".pdf");
 }
 
 function monthDayFromDatePart(value: string) {
@@ -774,6 +833,12 @@ export default function ShowDetailPage() {
   const [newVenue, setNewVenue] = useState<NewVenueForm>(emptyNewVenueForm);
   const [creatingVenue, setCreatingVenue] = useState(false);
   const [createdAt, setCreatedAt] = useState("");
+  const [mediaUploads, setMediaUploads] = useState<MediaUpload[]>([]);
+  const [mediaUploading, setMediaUploading] = useState(false);
+  const [mediaAutoUploading, setMediaAutoUploading] = useState(false);
+  const [mediaDeleteId, setMediaDeleteId] = useState<string | null>(null);
+  const [mediaDeleteConfirmation, setMediaDeleteConfirmation] = useState("");
+  const [mediaDeletingId, setMediaDeletingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [clocking, setClocking] = useState(false);
@@ -860,6 +925,7 @@ export default function ShowDetailPage() {
         setClients(show.clients ?? show.show_clients ?? []);
         setSelectedClientId("");
         setVenues(show.venues ?? []);
+        setMediaUploads(show.media_uploads ?? []);
         setCreatedAt(show.created_at ?? "");
       } catch {
         if (!cancelled) setError("Unable to reach the server.");
@@ -989,6 +1055,137 @@ export default function ShowDetailPage() {
       setError("Unable to reach the server.");
     } finally {
       setCreatingVenue(false);
+    }
+  }
+
+  function mergeMediaUploads(nextMedia: MediaUpload[]) {
+    setMediaUploads((current) => {
+      const byId = new Map(current.map((media) => [media.id, media]));
+      nextMedia.forEach((media) => byId.set(media.id, media));
+      return Array.from(byId.values()).sort((a, b) => {
+        const aDate = new Date(a.taken_at || a.uploaded_at).getTime();
+        const bDate = new Date(b.taken_at || b.uploaded_at).getTime();
+        return bDate - aDate;
+      });
+    });
+  }
+
+  async function uploadMediaFiles(files: FileList | null) {
+    if (!id || !files || files.length === 0) return;
+
+    setMediaUploading(true);
+    setError(null);
+    setSavedMessage(null);
+
+    const selectedFiles = Array.from(files);
+    const body = new FormData();
+    selectedFiles.forEach((file) => body.append("media", file));
+    body.append("taken_at", JSON.stringify(selectedFiles.map(timestampFromFile)));
+
+    try {
+      const res = await fetch(`/api/shows/${id}/media`, {
+        method: "POST",
+        credentials: "include",
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not upload media: ${data.error}` : "Could not upload media.");
+        return;
+      }
+
+      const media = (data.media ?? []) as MediaUpload[];
+      mergeMediaUploads(media);
+      setSavedMessage(`Uploaded ${media.length} media file${media.length === 1 ? "" : "s"}.`);
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setMediaUploading(false);
+    }
+  }
+
+  async function autoMatchMediaFiles(files: FileList | null) {
+    if (!id || !files || files.length === 0) return;
+
+    setMediaAutoUploading(true);
+    setError(null);
+    setSavedMessage(null);
+
+    const selectedFiles = Array.from(files);
+    const body = new FormData();
+    selectedFiles.forEach((file) => body.append("media", file));
+    body.append("capture_dates", JSON.stringify(selectedFiles.map(localDateFromFile)));
+    body.append("taken_at", JSON.stringify(selectedFiles.map(timestampFromFile)));
+
+    try {
+      const res = await fetch("/api/shows/media/auto-match", {
+        method: "POST",
+        credentials: "include",
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not auto-match media: ${data.error}` : "Could not auto-match media.");
+        return;
+      }
+
+      const matched = (data.media ?? []) as MediaUpload[];
+      const currentShowMedia = matched.filter((media) => media.show_id === id);
+      const unmatched = Array.isArray(data.unmatched) ? data.unmatched.length : 0;
+
+      mergeMediaUploads(currentShowMedia);
+      setSavedMessage(`Auto-matched ${matched.length} file${matched.length === 1 ? "" : "s"}${unmatched ? `; ${unmatched} had no show on that date` : ""}.`);
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setMediaAutoUploading(false);
+    }
+  }
+
+  function beginMediaDelete(mediaId: string) {
+    setMediaDeleteId(mediaId);
+    setMediaDeleteConfirmation("");
+    setSavedMessage(null);
+  }
+
+  function cancelMediaDelete() {
+    setMediaDeleteId(null);
+    setMediaDeleteConfirmation("");
+  }
+
+  async function deleteMedia(media: MediaUpload) {
+    if (!id || mediaDeleteConfirmation !== "DELETE MEDIA") return;
+
+    setMediaDeletingId(media.id);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/media/${media.id}`, {
+        method: "DELETE",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ confirmation: mediaDeleteConfirmation }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not delete media: ${data.error}` : "Could not delete media.");
+        return;
+      }
+
+      setMediaUploads((current) => current.filter((item) => item.id !== media.id));
+      setMediaDeleteId(null);
+      setMediaDeleteConfirmation("");
+      setSavedMessage("Media deleted.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setMediaDeletingId(null);
     }
   }
 
@@ -1152,6 +1349,7 @@ export default function ShowDetailPage() {
       setPackages(show.packages ?? []);
       setClients(show.clients ?? show.show_clients ?? []);
       setVenues(show.venues ?? []);
+      setMediaUploads(show.media_uploads ?? []);
       setSavedMessage(action === "clock_in" ? "Clocked in." : "Clocked out. You can edit the actual times below.");
     } catch {
       setError("Unable to reach the server.");
@@ -1266,6 +1464,7 @@ export default function ShowDetailPage() {
       setClients(show.clients ?? show.show_clients ?? []);
       setSelectedClientId("");
       setVenues(show.venues ?? []);
+      setMediaUploads(show.media_uploads ?? []);
 
       if (stayOnPage) {
         setSavedMessage("Show saved.");
@@ -1762,6 +1961,164 @@ export default function ShowDetailPage() {
                 </div>
               </div>
             )}
+
+            <div className="mt-6 border-t border-white/10 pt-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold">Media</h2>
+                  <p className="mt-1 text-sm text-white/55">Photos, video, PDFs, and files attached to this show.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <label className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white ${mediaUploading ? "cursor-not-allowed opacity-60" : ""}`}>
+                    {mediaUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                    Upload here
+                    <input
+                      type="file"
+                      multiple
+                      className="sr-only"
+                      disabled={mediaUploading}
+                      onChange={(event) => {
+                        void uploadMediaFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <label className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 ${mediaAutoUploading ? "cursor-not-allowed opacity-60" : ""}`}>
+                    {mediaAutoUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
+                    Auto-match dates
+                    <input
+                      type="file"
+                      multiple
+                      className="sr-only"
+                      disabled={mediaAutoUploading}
+                      onChange={(event) => {
+                        void autoMatchMediaFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {mediaUploads.length === 0 ? (
+                <div className="mt-4 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
+                  No media attached yet.
+                </div>
+              ) : (
+                <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {mediaUploads.map((media) => {
+                    const fileSize = formatFileSize(media.byte_size);
+                    const title = media.original_filename || media.filename;
+                    const confirmingDelete = mediaDeleteId === media.id;
+                    const deleting = mediaDeletingId === media.id;
+                    const deleteEnabled = mediaDeleteConfirmation === "DELETE MEDIA";
+
+                    return (
+                      <article key={media.id} className="overflow-hidden rounded-xl border border-white/15 bg-black/20">
+                        <div className="flex aspect-video items-center justify-center bg-black/35">
+                          {isImage(media) ? (
+                            <img
+                              src={media.view_url}
+                              alt={title}
+                              className="h-full w-full object-cover"
+                              loading="lazy"
+                            />
+                          ) : isVideo(media) ? (
+                            <video
+                              src={media.view_url}
+                              controls
+                              className="h-full w-full object-contain"
+                            />
+                          ) : isPdf(media) ? (
+                            <iframe
+                              src={media.view_url}
+                              title={title}
+                              className="h-full w-full border-0 bg-white"
+                            />
+                          ) : (
+                            <div className="flex flex-col items-center gap-2 text-white/65">
+                              <FileDown className="h-8 w-8" />
+                              <span className="px-4 text-center text-xs">{media.mime_type || "Download file"}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="p-3">
+                          <div className="flex items-start gap-2">
+                            {isImage(media) ? (
+                              <Image className="mt-0.5 h-4 w-4 shrink-0 text-white/55" />
+                            ) : isVideo(media) ? (
+                              <Video className="mt-0.5 h-4 w-4 shrink-0 text-white/55" />
+                            ) : (
+                              <FileText className="mt-0.5 h-4 w-4 shrink-0 text-white/55" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-sm font-medium text-white" title={title}>{title}</div>
+                              <div className="mt-1 text-xs text-white/45">
+                                {formatMediaDate(media.taken_at || media.uploaded_at)}{fileSize ? ` · ${fileSize}` : ""}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <a
+                              href={isImage(media) || isVideo(media) || isPdf(media) ? media.view_url : media.download_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white/80 transition hover:border-white/40 hover:text-white"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              View
+                            </a>
+                            <a
+                              href={media.download_url}
+                              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white/80 transition hover:border-white/40 hover:text-white"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              Download
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => confirmingDelete ? cancelMediaDelete() : beginMediaDelete(media.id)}
+                              disabled={deleting}
+                              className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-300/25 bg-red-500/10 px-3 py-2 text-xs text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              {confirmingDelete ? "Cancel delete" : "Delete"}
+                            </button>
+                          </div>
+
+                          {confirmingDelete && (
+                            <div className="mt-3 rounded-xl border border-red-300/25 bg-red-500/10 p-3">
+                              <div className="text-xs font-medium text-red-100">Permanent delete</div>
+                              <p className="mt-1 text-xs text-red-100/70">
+                                Type DELETE MEDIA to remove this file from the show and storage.
+                              </p>
+                              <input
+                                value={mediaDeleteConfirmation}
+                                onChange={(event) => setMediaDeleteConfirmation(event.target.value)}
+                                className="mt-3 w-full rounded-xl border border-red-200/25 bg-black/40 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/30 focus:border-red-100/60"
+                                placeholder="DELETE MEDIA"
+                                autoComplete="off"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void deleteMedia(media)}
+                                disabled={!deleteEnabled || deleting}
+                                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-red-200/40 bg-red-200 px-3 py-2 text-sm font-medium text-black transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                                Permanently delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             <div className="mt-6 border-t border-white/10 pt-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

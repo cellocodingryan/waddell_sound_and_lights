@@ -11,13 +11,27 @@ import {
   restoreShow,
   updateShow,
 } from "./shows.controller.js";
+import {
+  autoMatchShowMedia,
+  deleteShowMedia,
+  listShowMedia,
+  mediaUpload,
+  serveShowMedia,
+  uploadShowMedia,
+} from "./media.controller.js";
 
 export const showsRouter = Router();
 
 showsRouter.get("/", requireAuth, listShows);
 showsRouter.post("/", requireAuth, createShow);
+showsRouter.post("/media/auto-match", requireAuth, mediaUpload.array("media"), autoMatchShowMedia);
 showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
+showsRouter.get("/:id/media", requireAuth, listShowMedia);
+showsRouter.post("/:id/media", requireAuth, mediaUpload.array("media"), uploadShowMedia);
+showsRouter.get("/:id/media/:mediaId/content", requireAuth, serveShowMedia);
+showsRouter.get("/:id/media/:mediaId/download", requireAuth, serveShowMedia);
+showsRouter.delete("/:id/media/:mediaId", requireAuth, deleteShowMedia);
 showsRouter.post("/:id/labor-clock", requireAuth, clockShowLabor);
 showsRouter.patch("/:id", requireAuth, updateShow);
 showsRouter.patch("/:id/restore", requireAuth, restoreShow);

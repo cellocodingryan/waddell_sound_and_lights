@@ -445,6 +445,24 @@ create table if not exists media_uploads (
   filename text not null
 );
 
+alter table media_uploads
+  add column if not exists original_filename text;
+
+alter table media_uploads
+  add column if not exists storage_path text;
+
+alter table media_uploads
+  add column if not exists mime_type text;
+
+alter table media_uploads
+  add column if not exists byte_size bigint;
+
+alter table media_uploads
+  add column if not exists taken_at timestamptz;
+
+alter table media_uploads
+  add column if not exists uploaded_at timestamptz not null default now();
+
 create index if not exists media_uploads_venue_idx
   on media_uploads(venue_id);
 

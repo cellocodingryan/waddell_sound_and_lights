@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, Plus, RotateCcw, Trash2, UserRound } from "lucide-react";
+import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, Plus, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
@@ -81,6 +81,26 @@ function formatDate(value: string | null) {
   }).format(parsed);
 }
 
+function pad2(value: number) {
+  return String(value).padStart(2, "0");
+}
+
+function localDateFromFile(file: File) {
+  const date = new Date(file.lastModified);
+  if (Number.isNaN(date.getTime())) return "";
+
+  return [
+    date.getFullYear(),
+    pad2(date.getMonth() + 1),
+    pad2(date.getDate()),
+  ].join("-");
+}
+
+function timestampFromFile(file: File) {
+  const date = new Date(file.lastModified);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
 export default function ShowsPage({ view }: { view: ShowView }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -89,6 +109,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
   const [shows, setShows] = useState<ShowRow[]>([]);
   const [showsLoading, setShowsLoading] = useState(true);
   const [actionShowId, setActionShowId] = useState<string | null>(null);
+  const [mediaAutoUploading, setMediaAutoUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -215,6 +236,42 @@ export default function ShowsPage({ view }: { view: ShowView }) {
     }
   }
 
+  async function autoMatchMediaFiles(files: FileList | null) {
+    if (!files || files.length === 0) return;
+
+    setMediaAutoUploading(true);
+    setError(null);
+    setSavedMessage(null);
+
+    const selectedFiles = Array.from(files);
+    const body = new FormData();
+    selectedFiles.forEach((file) => body.append("media", file));
+    body.append("capture_dates", JSON.stringify(selectedFiles.map(localDateFromFile)));
+    body.append("taken_at", JSON.stringify(selectedFiles.map(timestampFromFile)));
+
+    try {
+      const res = await fetch("/api/shows/media/auto-match", {
+        method: "POST",
+        credentials: "include",
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not auto-match media: ${data.error}` : "Could not auto-match media.");
+        return;
+      }
+
+      const matchedCount = Array.isArray(data.media) ? data.media.length : 0;
+      const unmatchedCount = Array.isArray(data.unmatched) ? data.unmatched.length : 0;
+      setSavedMessage(`Auto-matched ${matchedCount} file${matchedCount === 1 ? "" : "s"}${unmatchedCount ? `; ${unmatchedCount} had no show on that date` : ""}.`);
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setMediaAutoUploading(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
       <main className="mx-auto max-w-7xl">
@@ -230,14 +287,30 @@ export default function ShowsPage({ view }: { view: ShowView }) {
           </div>
 
           <div className="flex flex-col gap-3 sm:items-end">
-            <Link
-              to="/shows/new"
-              state={{ returnTo }}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
-            >
-              <Plus className="h-4 w-4" />
-              Add Quote
-            </Link>
+            <div className="flex flex-wrap gap-2 sm:justify-end">
+              <label className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white ${mediaAutoUploading ? "cursor-not-allowed opacity-60" : ""}`}>
+                {mediaAutoUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                Auto-match media
+                <input
+                  type="file"
+                  multiple
+                  className="sr-only"
+                  disabled={mediaAutoUploading}
+                  onChange={(event) => {
+                    void autoMatchMediaFiles(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
+              </label>
+              <Link
+                to="/shows/new"
+                state={{ returnTo }}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+              >
+                <Plus className="h-4 w-4" />
+                Add Quote
+              </Link>
+            </div>
 
             <nav className="flex flex-wrap gap-2">
               {tabs.map((tab) => (

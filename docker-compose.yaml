@@ -53,6 +53,8 @@ services:
     ports:
       - "3001:3000"
     env_file: ./ops/.env
+    volumes:
+      - ./ops/uploads:/app/ops/uploads
     restart: unless-stopped
     depends_on:
       db:

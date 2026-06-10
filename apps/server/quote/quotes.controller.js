@@ -278,6 +278,37 @@ function workedTimePremiumHours(hours, rate) {
   }, 0);
 }
 
+function workedTimeSegments(hours, rate) {
+  if (hours <= 0) return [];
+
+  const overtimeAfterHours = rate.overtime_after_hours == null
+    ? minimumBillableHours(rate)
+    : numberFromDb(rate.overtime_after_hours);
+  const tiers = [
+    { threshold: overtimeAfterHours, multiplier: 1.5 },
+    { threshold: rate.double_time_after_hours, multiplier: 2 },
+    { threshold: rate.two_point_five_time_after_hours, multiplier: 2.5 },
+    { threshold: rate.triple_time_after_hours, multiplier: 3 },
+  ].filter((tier) => tier.threshold != null && Number.isFinite(Number(tier.threshold)));
+  const boundaries = [...new Set([
+    0,
+    hours,
+    ...tiers.map((tier) => Math.min(Math.max(numberFromDb(tier.threshold), 0), hours)),
+  ])].sort((a, b) => a - b);
+
+  return boundaries.slice(0, -1).map((segmentStart, index) => {
+    const segmentEnd = boundaries[index + 1];
+    const multiplier = tiers.reduce((highest, tier) => (
+      segmentStart >= numberFromDb(tier.threshold) ? Math.max(highest, tier.multiplier) : highest
+    ), 1);
+
+    return {
+      hours: segmentEnd - segmentStart,
+      multiplier,
+    };
+  }).filter((segment) => segment.hours > 0);
+}
+
 function laborLineCostCents({ start, end, rate, selectedBonusIds = [] }) {
   if (!rate) return 0;
 
@@ -293,6 +324,67 @@ function laborLineCostCents({ start, end, rate, selectedBonusIds = [] }) {
     (hours + workedTimePremium + timeOfDayPremium + overtimeDatePremium)
       * Number(rate.rate_cents ?? 0)
   ) + selectedBonusTotalCents;
+}
+
+function roundedHours(hours) {
+  return Math.round(hours * 100) / 100;
+}
+
+function laborBreakdownLines({ start, end, rate, selectedBonusIds = [], description }) {
+  if (!rate) return [];
+
+  const rateCents = Number(rate.rate_cents ?? 0);
+  const hours = billableHours(hoursBetween(start, end), rate);
+  const expectedTotalCents = laborLineCostCents({ start, end, rate, selectedBonusIds });
+  const lines = workedTimeSegments(hours, rate).map((segment) => ({
+    kind: "labor",
+    quantity: roundedHours(segment.hours),
+    description: segment.multiplier === 1
+      ? description
+      : `${description} - OT ${segment.multiplier}x time`,
+    unit_price_cents: Math.round(rateCents * segment.multiplier),
+    total_cents: Math.round(segment.hours * rateCents * segment.multiplier),
+  }));
+
+  const timeOfDayHours = Math.min(overtimeWindowHours(start, end, rate.overtime_time_ranges ?? []), hours);
+  if (timeOfDayHours > 0) {
+    lines.push({
+      kind: "labor",
+      quantity: roundedHours(timeOfDayHours),
+      description: `${description} - OT window premium`,
+      unit_price_cents: Math.round(rateCents * 0.5),
+      total_cents: Math.round(timeOfDayHours * rateCents * 0.5),
+    });
+  }
+
+  if (isOvertimeDay(start, rate) && hours > 0) {
+    lines.push({
+      kind: "labor",
+      quantity: roundedHours(hours),
+      description: `${description} - OT date premium`,
+      unit_price_cents: Math.round(rateCents * 0.5),
+      total_cents: Math.round(hours * rateCents * 0.5),
+    });
+  }
+
+  for (const bonus of (rate.bonuses ?? []).filter((item) => selectedBonusIds.includes(item.id))) {
+    lines.push({
+      kind: "labor_bonus",
+      quantity: 1,
+      description: `${description} - ${bonus.name}`,
+      unit_price_cents: Number(bonus.amount_cents ?? 0),
+      total_cents: Number(bonus.amount_cents ?? 0),
+    });
+  }
+
+  const currentTotalCents = lines.reduce((total, line) => total + line.total_cents, 0);
+  const roundingDeltaCents = expectedTotalCents - currentTotalCents;
+  if (roundingDeltaCents !== 0 && lines.length > 0) {
+    const lastLaborLine = [...lines].reverse().find((line) => line.kind === "labor") ?? lines[lines.length - 1];
+    lastLaborLine.total_cents += roundingDeltaCents;
+  }
+
+  return lines;
 }
 
 function payableActualStart(entry, rate, scheduleById) {
@@ -366,63 +458,31 @@ export function buildShowDocument(show, documentType) {
   const useActualLabor = documentType === "invoice" && completeActualEntries.length > 0;
   const scheduledLaborLines = (show.schedule_items ?? []).filter((item) => item.labor_rate_id).flatMap((item) => {
     const rate = rateById.get(item.labor_rate_id);
-    const hours = billableHours(hoursBetween(item.starts_at, item.ends_at), rate ?? {});
     const selectedBonusIds = item.selected_labor_bonus_ids ?? [];
-    const showBonusSubItems = documentType === "invoice";
-    const laborLine = {
-      kind: "labor",
-      quantity: Math.round(hours * 100) / 100,
-      description: `${item.item_type || "Scheduled"} labor${rate?.name ? ` - ${rate.name}` : ""}`,
-      unit_price_cents: Number(rate?.rate_cents ?? 0),
-      total_cents: laborLineCostCents({
-        start: item.starts_at,
-        end: item.ends_at,
-        rate,
-        selectedBonusIds: showBonusSubItems ? [] : selectedBonusIds,
-      }),
-    };
-
-    if (!showBonusSubItems) return [laborLine];
-
-    const bonusLines = (rate?.bonuses ?? [])
-      .filter((bonus) => selectedBonusIds.includes(bonus.id))
-      .map((bonus) => ({
-        kind: "labor_bonus",
-        quantity: 1,
-        description: `Bonus - ${bonus.name}`,
-        unit_price_cents: Number(bonus.amount_cents ?? 0),
-        total_cents: Number(bonus.amount_cents ?? 0),
-        is_sub_item: true,
-      }));
-
-    return [laborLine, ...bonusLines];
+    const description = `${item.item_type || "Scheduled"} labor${rate?.name ? ` - ${rate.name}` : ""}`;
+    return laborBreakdownLines({
+      start: item.starts_at,
+      end: item.ends_at,
+      rate,
+      selectedBonusIds,
+      description,
+    });
   });
 
   const laborLines = useActualLabor
     ? completeActualEntries.flatMap((entry) => {
         const rate = rateById.get(entry.rate_id);
-        const selectedBonusIds = scheduleById.get(entry.schedule_item_id)?.selected_labor_bonus_ids ?? [];
+        const scheduleItem = scheduleById.get(entry.schedule_item_id);
+        const selectedBonusIds = scheduleItem?.selected_labor_bonus_ids ?? [];
         const billedStart = payableActualStart(entry, rate, scheduleById);
-        const hours = billableHours(hoursBetween(billedStart, entry.clock_out_at), rate ?? {});
-        const actualLaborLine = {
-          kind: "labor",
-          quantity: Math.round(hours * 100) / 100,
-          description: `Actual labor${rate?.name ? ` - ${rate.name}` : ""}`,
-          unit_price_cents: Number(rate?.rate_cents ?? 0),
-          total_cents: laborLineCostCents({ start: billedStart, end: entry.clock_out_at, rate }),
-        };
-        const bonusLines = (rate?.bonuses ?? [])
-          .filter((bonus) => selectedBonusIds.includes(bonus.id))
-          .map((bonus) => ({
-            kind: "labor_bonus",
-            quantity: 1,
-            description: `Bonus - ${bonus.name}`,
-            unit_price_cents: Number(bonus.amount_cents ?? 0),
-            total_cents: Number(bonus.amount_cents ?? 0),
-            is_sub_item: true,
-          }));
-
-        return [actualLaborLine, ...bonusLines];
+        const description = `${scheduleItem?.item_type || "Actual"} labor${rate?.name ? ` - ${rate.name}` : ""}`;
+        return laborBreakdownLines({
+          start: billedStart,
+          end: entry.clock_out_at,
+          rate,
+          selectedBonusIds,
+          description,
+        });
       })
     : scheduledLaborLines;
 
@@ -2146,6 +2206,7 @@ async function selectShowById(showId) {
     venuesResult,
     showClientsResult,
     clientsResult,
+    mediaUploadsResult,
   ] = await Promise.all([
     pool.query(
       `
@@ -2414,6 +2475,25 @@ async function selectShowById(showId) {
         order by lower(coalesce(first_name || ' ' || last_name, email)), lower(email)
       `
     ),
+    pool.query(
+      `
+        select
+          id,
+          venue_id,
+          show_id,
+          uploaded_by_user_id,
+          filename,
+          coalesce(original_filename, filename) as original_filename,
+          coalesce(mime_type, 'application/octet-stream') as mime_type,
+          byte_size,
+          taken_at,
+          uploaded_at
+        from media_uploads
+        where show_id = $1
+        order by coalesce(taken_at, uploaded_at) desc, uploaded_at desc
+      `,
+      [showId]
+    ),
   ]);
 
   const show = showResult.rows[0] ?? null;
@@ -2432,6 +2512,12 @@ async function selectShowById(showId) {
     show_clients: showClientsResult.rows,
     client_user_ids: showClientsResult.rows.map((client) => client.id),
     clients: clientsResult.rows,
+    media_uploads: mediaUploadsResult.rows.map((media) => ({
+      ...media,
+      byte_size: media.byte_size == null ? null : Number(media.byte_size),
+      view_url: `/api/shows/${media.show_id}/media/${media.id}/content`,
+      download_url: `/api/shows/${media.show_id}/media/${media.id}/download`,
+    })),
   };
 }
 
@@ -2457,6 +2543,7 @@ export async function getShowDocument(req, res) {
     const show = await selectShowById(showId);
     if (!show) return res.status(404).json({ error: "not_found" });
 
+    res.setHeader("Cache-Control", "no-store");
     return res.json({ document: buildShowDocument(show, documentType) });
   } catch (err) {
     logRequestError(req, err, "Generating show document failed");
