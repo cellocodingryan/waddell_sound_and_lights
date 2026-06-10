@@ -592,9 +592,35 @@ function dateKey(date: Date) {
   return `${year}-${month}-${day}`;
 }
 
-function minutesFromTime(value: string) {
-  const [hours = "0", minutes = "0"] = value.split(":");
-  return Number(hours) * 60 + Number(minutes);
+function parseTimeOfDayMinutes(value: string) {
+  const match = value.trim().match(/^(\d{1,2}):([0-5]\d)\s*(AM|PM)?$/i);
+  if (!match) return null;
+
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const meridiem = match[3]?.toUpperCase();
+
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    if (hours === 12) hours = 0;
+    if (meridiem === "PM") hours += 12;
+  } else if (hours < 0 || hours > 23) {
+    return null;
+  }
+
+  return hours * 60 + minutes;
+}
+
+function overtimeRangeMinutes(range: OvertimeTimeRange) {
+  let startMinutes = parseTimeOfDayMinutes(range.start);
+  const endMinutes = parseTimeOfDayMinutes(range.end);
+  if (startMinutes == null || endMinutes == null) return null;
+
+  if (startMinutes === 12 * 60 && endMinutes < startMinutes && !/AM|PM/i.test(range.start)) {
+    startMinutes = 0;
+  }
+
+  return { startMinutes, endMinutes };
 }
 
 function overlapMs(start: Date, end: Date, windowStart: Date, windowEnd: Date) {
@@ -621,8 +647,10 @@ function overtimeWindowHours(startValue: string, endValue: string, ranges: Overt
 
   while (cursor <= lastDay) {
     for (const range of ranges) {
-      const startMinutes = minutesFromTime(range.start);
-      const endMinutes = minutesFromTime(range.end);
+      const parsedRange = overtimeRangeMinutes(range);
+      if (!parsedRange) continue;
+
+      const { startMinutes, endMinutes } = parsedRange;
       const windowStart = new Date(cursor);
       windowStart.setMinutes(startMinutes);
       const windowEnd = new Date(cursor);

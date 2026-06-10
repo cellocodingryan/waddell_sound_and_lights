@@ -195,9 +195,42 @@ function dateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
-function minutesFromTime(value) {
-  const [hours = "0", minutes = "0"] = String(value ?? "").split(":");
-  return Number(hours) * 60 + Number(minutes);
+function parseTimeOfDayMinutes(value) {
+  const match = String(value ?? "").trim().match(/^(\d{1,2}):([0-5]\d)\s*(AM|PM)?$/i);
+  if (!match) return null;
+
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const meridiem = match[3]?.toUpperCase();
+
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null;
+    if (hours === 12) hours = 0;
+    if (meridiem === "PM") hours += 12;
+  } else if (hours < 0 || hours > 23) {
+    return null;
+  }
+
+  return hours * 60 + minutes;
+}
+
+function formatTimeOfDay(minutes) {
+  const normalized = ((minutes % 1440) + 1440) % 1440;
+  const hours = Math.floor(normalized / 60);
+  const remainingMinutes = normalized % 60;
+  return `${String(hours).padStart(2, "0")}:${String(remainingMinutes).padStart(2, "0")}`;
+}
+
+function overtimeRangeMinutes(range) {
+  let startMinutes = parseTimeOfDayMinutes(range.start);
+  const endMinutes = parseTimeOfDayMinutes(range.end);
+  if (startMinutes == null || endMinutes == null) return null;
+
+  if (startMinutes === 12 * 60 && endMinutes < startMinutes && !/AM|PM/i.test(String(range.start ?? ""))) {
+    startMinutes = 0;
+  }
+
+  return { startMinutes, endMinutes };
 }
 
 function overlapMs(start, end, windowStart, windowEnd) {
@@ -224,8 +257,10 @@ function overtimeWindowHours(startValue, endValue, ranges = []) {
 
   while (cursor <= lastDay) {
     for (const range of ranges) {
-      const startMinutes = minutesFromTime(range.start);
-      const endMinutes = minutesFromTime(range.end);
+      const parsedRange = overtimeRangeMinutes(range);
+      if (!parsedRange) continue;
+
+      const { startMinutes, endMinutes } = parsedRange;
       const windowStart = new Date(cursor);
       windowStart.setMinutes(startMinutes);
       const windowEnd = new Date(cursor);
@@ -242,6 +277,80 @@ function overtimeWindowHours(startValue, endValue, ranges = []) {
   }
 
   return totalMs / 36e5;
+}
+
+function overtimeWindowOverlaps(startValue, endValue, ranges = []) {
+  if (!startValue || !endValue || ranges.length === 0) return [];
+
+  const start = new Date(startValue);
+  const end = new Date(endValue);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return [];
+
+  const overlaps = [];
+  const cursor = new Date(start);
+  cursor.setHours(0, 0, 0, 0);
+  cursor.setDate(cursor.getDate() - 1);
+
+  const lastDay = new Date(end);
+  lastDay.setHours(0, 0, 0, 0);
+  lastDay.setDate(lastDay.getDate() + 1);
+
+  while (cursor <= lastDay) {
+    for (const range of ranges) {
+      const parsedRange = overtimeRangeMinutes(range);
+      if (!parsedRange) continue;
+
+      const { startMinutes, endMinutes } = parsedRange;
+      const windowStart = new Date(cursor);
+      windowStart.setMinutes(startMinutes);
+      const windowEnd = new Date(cursor);
+      windowEnd.setMinutes(endMinutes);
+
+      if (endMinutes <= startMinutes) {
+        windowEnd.setDate(windowEnd.getDate() + 1);
+      }
+
+      const overlapStart = new Date(Math.max(start.getTime(), windowStart.getTime()));
+      const overlapEnd = new Date(Math.min(end.getTime(), windowEnd.getTime()));
+      if (overlapEnd > overlapStart) {
+        overlaps.push({ start: overlapStart, end: overlapEnd });
+      }
+    }
+
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return overlaps.sort((a, b) => a.start.getTime() - b.start.getTime()).reduce((merged, overlap) => {
+    const previous = merged[merged.length - 1];
+    if (previous && overlap.start <= previous.end) {
+      previous.end = new Date(Math.max(previous.end.getTime(), overlap.end.getTime()));
+      return merged;
+    }
+
+    merged.push(overlap);
+    return merged;
+  }, []);
+}
+
+function formatTimeRangeDateTime(value) {
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(value);
+}
+
+function formatOvertimeWindowOverlap(overlap) {
+  const sameDate = dateKey(overlap.start) === dateKey(overlap.end);
+  const endLabel = sameDate
+    ? new Intl.DateTimeFormat(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(overlap.end)
+    : formatTimeRangeDateTime(overlap.end);
+
+  return `${formatTimeRangeDateTime(overlap.start)}-${endLabel}`;
 }
 
 function isOvertimeDay(startValue, rate) {
@@ -348,10 +457,14 @@ function laborBreakdownLines({ start, end, rate, selectedBonusIds = [], descript
 
   const timeOfDayHours = Math.min(overtimeWindowHours(start, end, rate.overtime_time_ranges ?? []), hours);
   if (timeOfDayHours > 0) {
+    const overlapLabel = overtimeWindowOverlaps(start, end, rate.overtime_time_ranges ?? [])
+      .map(formatOvertimeWindowOverlap)
+      .join(", ");
+
     lines.push({
       kind: "labor",
       quantity: roundedHours(timeOfDayHours),
-      description: `${description} - OT window premium`,
+      description: `${description} - OT window premium${overlapLabel ? ` (${overlapLabel})` : ""}`,
       unit_price_cents: Math.round(rateCents * 0.5),
       total_cents: Math.round(timeOfDayHours * rateCents * 0.5),
     });
@@ -505,6 +618,20 @@ export function buildShowDocument(show, documentType) {
     ends_at: item.ends_at,
     notes: item.notes || "",
   }));
+  const actualLabor = documentType === "invoice"
+    ? completeActualEntries.map((entry) => {
+        const scheduleItem = scheduleById.get(entry.schedule_item_id);
+        const rate = rateById.get(entry.rate_id);
+
+        return {
+          id: entry.id,
+          type: scheduleItem?.item_type || "Actual",
+          rate_name: rate?.name || "",
+          clock_in_at: entry.clock_in_at,
+          clock_out_at: entry.clock_out_at,
+        };
+      })
+    : [];
 
   const titleByType = {
     quote: "QUOTE",
@@ -555,6 +682,7 @@ export function buildShowDocument(show, documentType) {
     },
     lines,
     scheduled_labor: scheduledLabor,
+    actual_labor: actualLabor,
     totals: {
       calculated_subtotal_cents: calculatedSubtotalCents,
       fixed_price_cents: fixedPriceCents,
@@ -612,9 +740,8 @@ function normalizeOvertimeDays(value) {
 }
 
 function normalizeTimeOfDay(value) {
-  const text = cleanText(value);
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(text)) return undefined;
-  return text;
+  const minutes = parseTimeOfDayMinutes(value);
+  return minutes == null ? undefined : formatTimeOfDay(minutes);
 }
 
 function normalizeOvertimeTimeRanges(value) {
@@ -631,7 +758,14 @@ function normalizeOvertimeTimeRanges(value) {
     const end = normalizeTimeOfDay(rawRange.end);
     if (!start || !end || start === end) return undefined;
 
-    ranges.push({ start, end });
+    const parsedStart = parseTimeOfDayMinutes(start);
+    const parsedEnd = parseTimeOfDayMinutes(end);
+    const normalizedStart = parsedStart === 12 * 60 && parsedEnd != null && parsedEnd < parsedStart
+      ? "00:00"
+      : start;
+
+    if (normalizedStart === end) return undefined;
+    ranges.push({ start: normalizedStart, end });
   }
 
   return ranges;

@@ -21,6 +21,14 @@ type ScheduledLaborItem = {
   notes: string;
 };
 
+type ActualLaborItem = {
+  id: string;
+  type: string;
+  rate_name: string;
+  clock_in_at: string | null;
+  clock_out_at: string | null;
+};
+
 type ShowDocument = {
   type: DocumentType;
   title: string;
@@ -48,6 +56,7 @@ type ShowDocument = {
   };
   lines: DocumentLine[];
   scheduled_labor: ScheduledLaborItem[];
+  actual_labor?: ActualLaborItem[];
   totals: {
     calculated_subtotal_cents: number;
     fixed_price_cents: number | null;
@@ -110,7 +119,14 @@ function formatScheduledType(value: string) {
     .join(" ");
 }
 
+function actualLaborLabel(item: ActualLaborItem) {
+  const type = formatScheduledType(item.type || "Actual");
+  return item.rate_name ? `${type} - ${item.rate_name}` : type;
+}
+
 function InvoiceDocument({ document }: { document: ShowDocument }) {
+  const actualLabor = document.actual_labor ?? [];
+
   return (
     <section className="mx-auto min-h-[1123px] w-full max-w-[794px] bg-white px-8 py-10 font-['Times_New_Roman',Times,serif] text-[#111] shadow-2xl sm:px-[60px] print:min-h-0 print:max-w-none print:shadow-none">
       <header className="bg-[#cfe6fb] px-4 py-[18px] text-center text-[42px] font-bold leading-tight tracking-normal">
@@ -190,6 +206,30 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
           )}
         </tbody>
       </table>
+
+      {actualLabor.length > 0 && (
+        <section className="mt-6">
+          <div className="mb-2 text-sm font-bold">Actual Work Times</div>
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                <th className="border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Work</th>
+                <th className="w-44 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Actual in</th>
+                <th className="w-44 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Actual out</th>
+              </tr>
+            </thead>
+            <tbody>
+              {actualLabor.map((item) => (
+                <tr key={item.id}>
+                  <td className="border border-[#d9d9d9] px-2 py-[10px]">{actualLaborLabel(item)}</td>
+                  <td className="border border-[#d9d9d9] px-2 py-[10px]">{formatDateTime(item.clock_in_at)}</td>
+                  <td className="border border-[#d9d9d9] px-2 py-[10px]">{formatDateTime(item.clock_out_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       <div className="ml-auto mt-6 w-full max-w-[360px] border border-[#d9d9d9] text-sm">
         <div className="grid grid-cols-[1fr_160px]">

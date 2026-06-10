@@ -53,6 +53,10 @@ services:
     ports:
       - "3001:3000"
     env_file: ./ops/.env
+    environment:
+      APP_TIME_ZONE: America/New_York
+      TZ: America/New_York
+      PGTZ: America/New_York
     volumes:
       - ./ops/uploads:/app/ops/uploads
     restart: unless-stopped
