@@ -7,6 +7,7 @@ import {
   listShows as listShowsFromLegacyController,
   permanentlyDeleteShow as permanentlyDeleteShowFromLegacyController,
   restoreShow as restoreShowFromLegacyController,
+  sendShowDocument as sendShowDocumentFromLegacyController,
   updateShow as updateShowFromLegacyController,
 } from "../quote/quotes.controller.js";
 
@@ -24,6 +25,10 @@ export async function getShow(req, res) {
 
 export async function getShowDocument(req, res) {
   return getShowDocumentFromLegacyController(req, res);
+}
+
+export async function sendShowDocument(req, res) {
+  return sendShowDocumentFromLegacyController(req, res);
 }
 
 export async function clockShowLabor(req, res) {

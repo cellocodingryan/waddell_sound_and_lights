@@ -1,6 +1,6 @@
 import { Children, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Loader2, Printer } from "lucide-react";
+import { ArrowLeft, Loader2, Mail, Printer } from "lucide-react";
 import { useAuth } from "../AuthContext";
 
 type DocumentType = "quote" | "invoice" | "contract";
@@ -29,6 +29,12 @@ type ActualLaborItem = {
   clock_out_at: string | null;
 };
 
+type DocumentRecipient = {
+  id: string;
+  name: string;
+  email: string;
+};
+
 type ShowDocument = {
   type: DocumentType;
   title: string;
@@ -46,6 +52,7 @@ type ShowDocument = {
     phone: string;
     additional_names: string[];
   };
+  recipients?: DocumentRecipient[];
   show: {
     id: string;
     title: string | null;
@@ -396,7 +403,17 @@ export default function ShowDocumentPage() {
   const [document, setDocument] = useState<ShowDocument | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sendStatus, setSendStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [sendingRecipientId, setSendingRecipientId] = useState<string | null>(null);
+  const [sendMessage, setSendMessage] = useState("");
   const showPath = useMemo(() => (id ? `/shows/${id}` : "/upcoming-shows"), [id]);
+  const documentRecipients = useMemo(() => {
+    if (!document) return [];
+    if (document.recipients?.length) return document.recipients;
+    return document.client.email
+      ? [{ id: "primary", name: document.client.name || document.client.email, email: document.client.email }]
+      : [];
+  }, [document]);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -436,6 +453,9 @@ export default function ShowDocumentPage() {
       const data = await res.json();
       if (signal?.aborted) return;
       setDocument(data.document ?? null);
+      setSendStatus("idle");
+      setSendingRecipientId(null);
+      setSendMessage("");
     } catch (err) {
       if (signal?.aborted || err instanceof DOMException && err.name === "AbortError") return;
       setError("Unable to reach the server.");
@@ -456,6 +476,45 @@ export default function ShowDocumentPage() {
     };
   }, [user, authLoading, id, documentType, loadDocument]);
 
+  async function sendDocumentToClient(recipient: DocumentRecipient) {
+    if (!id || !document) return;
+
+    setSendStatus("sending");
+    setSendingRecipientId(recipient.id);
+    setSendMessage("");
+
+    try {
+      const res = await fetch(`/api/shows/${id}/document/send`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: documentType, recipient_id: recipient.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        if (data?.error === "missing_client_email") {
+          setSendMessage(`Add an email for ${recipient.name || "this client"} before sending.`);
+        } else if (data?.error === "invalid_recipient") {
+          setSendMessage("That client is not attached to this show.");
+        } else {
+          setSendMessage("Could not send the document email.");
+        }
+        setSendStatus("error");
+        setSendingRecipientId(null);
+        return;
+      }
+
+      setSendMessage(`Sent to ${recipient.name || data?.to || recipient.email}.`);
+      setSendStatus("sent");
+      setSendingRecipientId(null);
+    } catch {
+      setSendMessage("Unable to reach the server.");
+      setSendStatus("error");
+      setSendingRecipientId(null);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-neutral-950 px-4 pb-12 pt-28 text-white md:px-6 print:bg-white print:p-0">
       <main className="mx-auto max-w-6xl print:mx-0 print:max-w-none">
@@ -465,15 +524,48 @@ export default function ShowDocumentPage() {
             Show
           </Link>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={!document || loading}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Printer className="h-4 w-4" />
-            Print / Save PDF
-          </button>
+          <div className="flex flex-col gap-2 sm:items-end">
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+              {documentRecipients.map((recipient) => {
+                const isSendingThisRecipient = sendStatus === "sending" && sendingRecipientId === recipient.id;
+
+                return (
+                  <button
+                    key={recipient.id || recipient.email}
+                    type="button"
+                    onClick={() => sendDocumentToClient(recipient)}
+                    disabled={!document || loading || sendStatus === "sending" || !recipient.email}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-teal-400 px-3 py-2 text-sm font-medium text-black transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isSendingThisRecipient ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+                    {isSendingThisRecipient ? "Sending..." : `Send to ${recipient.name || recipient.email}`}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => window.print()}
+                disabled={!document || loading}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Printer className="h-4 w-4" />
+                Print / Save PDF
+              </button>
+            </div>
+
+            {document && documentRecipients.length === 0 && (
+              <div className="text-xs text-amber-200">Add a client email before sending.</div>
+            )}
+            {documentRecipients.some((recipient) => !recipient.email) && (
+              <div className="text-xs text-amber-200">Clients without email addresses cannot be sent documents.</div>
+            )}
+            {sendMessage && (
+              <div className={`text-xs ${sendStatus === "sent" ? "text-teal-200" : "text-red-200"}`}>
+                {sendMessage}
+              </div>
+            )}
+          </div>
         </div>
 
         {loading && (

@@ -1,11 +1,18 @@
 // src/api/quotes.controller.js
+import { execFile } from "child_process";
+import { access, mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import os from "os";
+import path from "path";
+import { promisify } from "util";
 import { pool } from "../db/pool.js"; // adjust to your pool export
 import { logRequestError } from "../utils/logging.js";
 import { createMessageFromEmail } from "../contact/createMessage.js";
 import { assessGarbageSpam } from "../contact/spamFilter.js";
 import { sendAdminNotification } from "../email/adminNotifications.js";
+import { sendEmail } from "../email/sendEmail.js";
 import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCalendar.sync.js";
 
+const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
@@ -546,6 +553,18 @@ export function buildShowDocument(show, documentType) {
   const today = new Date();
   const client = show.show_clients?.[0] ?? null;
   const clientName = formatClientDisplayName(client) || params.name || "Client";
+  const clientRecipients = (show.show_clients ?? [])
+    .map((showClient) => ({
+      id: showClient.id,
+      name: formatClientDisplayName(showClient) || showClient.email || "Client",
+      email: showClient.email || "",
+    }))
+    .filter((recipient) => recipient.id || recipient.email);
+  const recipients = clientRecipients.length > 0
+    ? clientRecipients
+    : params.email
+      ? [{ id: "quote-request", name: params.name || params.email, email: params.email }]
+      : [];
   const additionalClientNames = documentType === "invoice"
     ? (show.show_clients ?? []).slice(1).map(formatClientDisplayName).filter(Boolean)
     : [];
@@ -687,6 +706,7 @@ export function buildShowDocument(show, documentType) {
       phone: client?.phone || params.phone || "",
       additional_names: additionalClientNames,
     },
+    recipients,
     show: {
       id: show.id,
       title: show.title,
@@ -711,6 +731,309 @@ export function buildShowDocument(show, documentType) {
     terms: termsByType[documentType],
     payment_methods: paymentMethods,
   };
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function formatDocumentCurrency(cents) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(Number(cents ?? 0) / 100);
+}
+
+function formatDocumentDate(value) {
+  if (!value) return "";
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return "";
+
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+}
+
+function formatDocumentDateTime(value) {
+  if (!value) return "TBD";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "TBD";
+
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function formatDocumentQuantity(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return "";
+  return Number.isInteger(number) ? String(number) : number.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function formatDocumentPercent(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "0";
+  return Number.isInteger(number) ? String(number) : number.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function documentTypeLabel(documentType) {
+  return {
+    quote: "quote",
+    invoice: "invoice",
+    contract: "event services contract",
+  }[documentType] ?? "document";
+}
+
+function documentEmailContent(document, recipient = null) {
+  const label = documentTypeLabel(document.type);
+  const showName = document.show.job || document.show.title || "your event";
+  const subject = `${document.title} ${document.number} for ${showName}`;
+  const greetingName = recipient?.name || document.client.name || "there";
+  const paymentText = document.type === "invoice" && document.payment_methods?.length
+    ? `\n\nPayment methods:\n${document.payment_methods.map((method) => `- ${method}`).join("\n")}`
+    : "";
+  const text = [
+    `Hi ${greetingName},`,
+    "",
+    `Attached is the ${label} for ${showName}.`,
+    "",
+    "Please let me know if you have any questions.",
+    paymentText.trim(),
+    "",
+    "Thanks,",
+    "Waddell Sound and Lights",
+  ].filter(Boolean).join("\n");
+  const html = text
+    .split("\n\n")
+    .map((paragraph) => `<p>${escapeHtml(paragraph).replaceAll("\n", "<br>")}</p>`)
+    .join("");
+
+  return { subject, text, html };
+}
+
+function safeDocumentFilename(document) {
+  return `${document.number}-${documentTypeLabel(document.type)}.pdf`
+    .replace(/[^a-z0-9._-]+/gi, "-")
+    .replace(/-+/g, "-");
+}
+
+function documentHtml(document) {
+  const isInvoice = document.type === "invoice";
+  const accent = isInvoice ? "#cfe6fb" : "#0d9488";
+  const accentText = isInvoice ? "#111" : "#fff";
+  const border = isInvoice ? "#d9d9d9" : "#99f6e4";
+  const rows = document.lines.map((line, index) => `
+    <tr class="${!isInvoice && index % 2 === 0 ? "soft-row" : ""}">
+      <td>${line.is_sub_item ? "" : escapeHtml(formatDocumentQuantity(line.quantity))}</td>
+      <td class="${line.is_sub_item ? "sub-item" : ""}">${escapeHtml(line.description)}</td>
+      <td class="right">${line.is_sub_item ? "" : escapeHtml(formatDocumentCurrency(line.unit_price_cents))}</td>
+      <td class="right">${escapeHtml(formatDocumentCurrency(line.total_cents))}</td>
+    </tr>
+  `).join("");
+  const actualLabor = document.actual_labor?.length ? `
+    <section class="keep">
+      <h2>Actual Work Times</h2>
+      <table>
+        <thead>
+          <tr><th>Work</th><th>Actual in</th><th>Actual out</th></tr>
+        </thead>
+        <tbody>
+          ${document.actual_labor.map((item) => `
+            <tr>
+              <td>${escapeHtml(item.rate_name ? `${formatScheduledType(item.type || "Actual")} - ${item.rate_name}` : formatScheduledType(item.type || "Actual"))}</td>
+              <td>${escapeHtml(formatDocumentDateTime(item.clock_in_at))}</td>
+              <td>${escapeHtml(formatDocumentDateTime(item.clock_out_at))}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </section>
+  ` : "";
+  const scheduledLabor = document.type === "contract" ? `
+    <section class="keep">
+      <h2>Labor Schedule Included</h2>
+      <table>
+        <thead>
+          <tr><th>Work</th><th>Scheduled Start</th><th>Scheduled End</th></tr>
+        </thead>
+        <tbody>
+          ${document.scheduled_labor.length ? document.scheduled_labor.map((item, index) => `
+            <tr class="${index % 2 === 0 ? "soft-row" : ""}">
+              <td>${escapeHtml(formatScheduledType(item.type || "Scheduled"))}</td>
+              <td>${escapeHtml(formatDocumentDateTime(item.starts_at))}</td>
+              <td>${escapeHtml(formatDocumentDateTime(item.ends_at))}</td>
+            </tr>
+          `).join("") : `<tr><td colspan="3" class="center">No scheduled labor events have been added.</td></tr>`}
+        </tbody>
+      </table>
+    </section>
+  ` : "";
+  const paymentMethods = document.payment_methods?.length ? `
+    <div class="payment-methods">
+      <strong>Payment Methods</strong>
+      <ul>${document.payment_methods.map((method) => `<li>${escapeHtml(method)}</li>`).join("")}</ul>
+    </div>
+  ` : "";
+  const contractSignature = document.type === "contract" ? `
+    <section class="signatures keep">
+      <div><span></span><strong>Waddell Sound and Lights</strong><span></span><small>Date</small></div>
+      <div><span></span><strong>${escapeHtml(document.client.name)}</strong><span></span><small>Date</small></div>
+    </section>
+  ` : "";
+
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    @page { margin: 0; size: letter; }
+    * { box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    body { margin: 0; background: #fff; color: #111; font-family: ${isInvoice ? '"Times New Roman", Times, serif' : 'Arial, sans-serif'}; }
+    .page { min-height: 11in; width: 8.5in; padding: ${isInvoice ? "0.42in 0.625in" : "0.34in"}; }
+    .keep, tr { break-inside: avoid; page-break-inside: avoid; }
+    header.invoice { background: ${accent}; color: ${accentText}; font-size: 42px; font-weight: 700; line-height: 1.05; padding: 18px; text-align: center; }
+    header.standard { border-bottom: 4px solid #14b8a6; display: flex; gap: 24px; justify-content: space-between; padding-bottom: 24px; }
+    header.standard h1 { color: #404040; font-size: 36px; margin: 0 0 12px; }
+    header.standard .company { font-size: 20px; font-weight: 700; text-align: right; }
+    .meta { display: flex; font-size: 14px; justify-content: space-between; margin-top: 18px; }
+    .boxes { display: grid; gap: 24px; grid-template-columns: 1fr 1fr; margin-top: 30px; }
+    .box { background: #efefef; border: 1px solid ${border}; min-height: 90px; padding: 16px 18px; }
+    .details { display: grid; gap: 24px; grid-template-columns: 1fr 1fr; margin-top: 28px; }
+    .label { color: #0f766e; font-size: 12px; font-weight: 700; text-transform: uppercase; }
+    table { border-collapse: collapse; font-size: 14px; margin-top: 26px; width: 100%; }
+    th { background: ${accent}; color: ${accentText}; font-weight: 700; text-align: left; }
+    th, td { border: 1px solid ${border}; padding: 10px 8px; vertical-align: top; }
+    .right { text-align: right; }
+    .center { text-align: center; }
+    .sub-item { color: #525252; padding-left: 28px; }
+    .soft-row { background: #fafafa; }
+    h2 { font-size: 14px; margin: 24px 0 8px; }
+    .totals { border: 1px solid ${border}; font-size: 14px; margin: 24px 0 0 auto; max-width: 360px; width: 100%; }
+    .totals div { display: grid; grid-template-columns: 1fr 160px; }
+    .totals span { border-top: 1px solid ${border}; padding: 10px 12px; }
+    .totals div:first-child span { border-top: 0; }
+    .totals span:last-child { border-left: 1px solid ${border}; text-align: right; }
+    .totals .total { font-weight: 700; }
+    footer { border: 1px solid ${isInvoice ? border : "#e5e5e5"}; margin-top: 44px; max-width: ${isInvoice ? "420px" : "none"}; padding: ${isInvoice ? "16px 18px" : "24px 0 0"}; white-space: pre-line; }
+    footer.standard { border-width: 1px 0 0; }
+    .payment-methods { margin-top: 16px; }
+    .payment-methods ul { margin: 6px 0 0; padding-left: 20px; }
+    .signatures { display: grid; gap: 48px; grid-template-columns: 1fr 1fr; margin-top: 48px; }
+    .signatures span { border-bottom: 1px solid #737373; display: block; height: 48px; }
+    .signatures small { color: #737373; display: block; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <main class="page">
+    ${isInvoice ? `
+      <header class="invoice">${escapeHtml(document.title)}</header>
+      <div class="meta"><strong>${escapeHtml(document.number)}</strong><div>Date sent: ${escapeHtml(formatDocumentDate(document.issue_date))}${document.due_date ? `<br>Payment due: ${escapeHtml(formatDocumentDate(document.due_date))}` : ""}</div></div>
+      <section class="boxes keep">
+        <div class="box"><strong>From</strong><br>${escapeHtml(document.company.name)}${document.company.tagline ? `<br>(${escapeHtml(document.company.tagline)})` : ""}</div>
+        <div class="box"><strong>To</strong><br>${escapeHtml(document.client.name)}${document.client.email ? `<br>${escapeHtml(document.client.email)}` : ""}${document.client.phone ? `<br>${escapeHtml(document.client.phone)}` : ""}${document.show.venue ? `<br>Venue: ${escapeHtml(document.show.venue)}` : ""}</div>
+      </section>
+    ` : `
+      <header class="standard keep">
+        <div><h1>${escapeHtml(document.title)}</h1><div>${escapeHtml(document.number)}</div></div>
+        <div class="company">${escapeHtml(document.company.name)}<br><small>${escapeHtml(document.company.tagline)}</small></div>
+      </header>
+      <section class="details keep">
+        <div><div class="label">Bill To</div><strong>${escapeHtml(document.client.name)}</strong>${document.client.email ? `<br>${escapeHtml(document.client.email)}` : ""}${document.client.phone ? `<br>${escapeHtml(document.client.phone)}` : ""}</div>
+        <div>Issue date: <strong>${escapeHtml(formatDocumentDate(document.issue_date))}</strong>${document.expiration_date ? `<br>Expires: <strong>${escapeHtml(formatDocumentDate(document.expiration_date))}</strong>` : ""}${document.due_date ? `<br>Due date: <strong>${escapeHtml(formatDocumentDate(document.due_date))}</strong>` : ""}</div>
+      </section>
+    `}
+    <table>
+      <thead><tr><th style="width: 90px;">Qty</th><th>Description</th><th class="right" style="width: 120px;">Rate</th><th class="right" style="width: 120px;">Amount</th></tr></thead>
+      <tbody>
+        <tr class="keep"><td></td><td><strong>${escapeHtml(document.show.job)}</strong><br><small>${escapeHtml([formatDocumentDate(document.show.event_date), document.show.venue].filter(Boolean).join(" • "))}</small></td><td></td><td></td></tr>
+        ${rows || `<tr><td colspan="4" class="center">No billable lines have been added to this show yet.</td></tr>`}
+      </tbody>
+    </table>
+    ${actualLabor}
+    <section class="totals keep">
+      <div><span>${document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span><span>${escapeHtml(formatDocumentCurrency(document.totals.calculated_subtotal_cents))}</span></div>
+      ${document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 ? `<div><span>Discount (${escapeHtml(formatDocumentPercent(document.totals.fixed_price_discount_percent))}% off)</span><span>-${escapeHtml(formatDocumentCurrency(document.totals.fixed_price_savings_cents))}</span></div>` : ""}
+      ${document.totals.discount_cents > 0 ? `<div><span>Additional discount (${escapeHtml(formatDocumentPercent(document.totals.discount_percent))}%)</span><span>-${escapeHtml(formatDocumentCurrency(document.totals.discount_cents))}</span></div>` : ""}
+      <div class="total"><span>Total</span><span>${escapeHtml(formatDocumentCurrency(document.totals.total_cents))}</span></div>
+    </section>
+    ${scheduledLabor}
+    <footer class="${isInvoice ? "" : "standard"} keep">
+      <strong>Terms</strong><br>${escapeHtml(document.terms)}
+      ${paymentMethods}
+    </footer>
+    ${contractSignature}
+  </main>
+</body>
+</html>`;
+}
+
+async function firstAccessiblePath(paths) {
+  for (const candidate of paths) {
+    try {
+      await access(candidate);
+      return candidate;
+    } catch {}
+  }
+
+  return null;
+}
+
+async function chromeExecutablePath() {
+  if (process.env.CHROME_PATH) {
+    try {
+      await access(process.env.CHROME_PATH);
+      return process.env.CHROME_PATH;
+    } catch {}
+  }
+
+  return firstAccessiblePath([
+    "/usr/bin/chromium",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium-browser",
+  ]);
+}
+
+async function renderDocumentPdf(document) {
+  const chromePath = await chromeExecutablePath();
+  if (!chromePath) {
+    throw new Error("Chrome or Chromium is required to render document PDFs.");
+  }
+
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "show-document-"));
+  const htmlPath = path.join(tempDir, "document.html");
+  const pdfPath = path.join(tempDir, safeDocumentFilename(document));
+  const userDataDir = path.join(tempDir, "chrome-profile");
+
+  try {
+    await writeFile(htmlPath, documentHtml(document), "utf8");
+    await execFileAsync(chromePath, [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--disable-crash-reporter",
+      "--disable-crashpad",
+      `--user-data-dir=${userDataDir}`,
+      "--print-to-pdf-no-header",
+      `--print-to-pdf=${pdfPath}`,
+      `file://${htmlPath}`,
+    ], { timeout: 30000 });
+
+    return await readFile(pdfPath);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 }
 
 function normalizeHourValue(value) {
@@ -2697,6 +3020,62 @@ export async function getShowDocument(req, res) {
     return res.json({ document: buildShowDocument(show, documentType) });
   } catch (err) {
     logRequestError(req, err, "Generating show document failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function sendShowDocument(req, res) {
+  const showId = cleanText(req.params.id);
+  const documentType = cleanText(req.body?.type) || cleanText(req.query.type) || "quote";
+  const recipientId = cleanText(req.body?.recipient_id);
+
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+  if (!["quote", "invoice", "contract"].includes(documentType)) return res.status(400).json({ error: "invalid_document_type" });
+
+  try {
+    const show = await selectShowById(showId);
+    if (!show) return res.status(404).json({ error: "not_found" });
+
+    const document = buildShowDocument(show, documentType);
+    const recipient = recipientId
+      ? (document.recipients ?? []).find((candidate) => candidate.id === recipientId)
+      : (document.recipients ?? []).find((candidate) => isEmail(candidate.email)) ?? {
+          id: "primary",
+          name: document.client.name,
+          email: document.client.email,
+        };
+
+    if (!recipient) return res.status(400).json({ error: "invalid_recipient" });
+    if (!isEmail(recipient.email)) return res.status(400).json({ error: "missing_client_email" });
+
+    const pdf = await renderDocumentPdf(document);
+    const { subject, text, html } = documentEmailContent(document, recipient);
+    const filename = safeDocumentFilename(document);
+
+    await sendEmail({
+      to: recipient.email,
+      subject,
+      text,
+      html,
+      category: "show_document",
+      attachments: [
+        {
+          filename,
+          content: pdf,
+          contentType: "application/pdf",
+        },
+      ],
+    });
+
+    return res.json({
+      sent: true,
+      recipient_id: recipient.id,
+      to: recipient.email,
+      subject,
+      filename,
+    });
+  } catch (err) {
+    logRequestError(req, err, "Sending show document failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

@@ -18,6 +18,10 @@ RUN rm /app/apps/server/.env
 FROM node:20-slim
 WORKDIR /app
 ENV NODE_ENV=production
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends chromium fonts-liberation \
+  && rm -rf /var/lib/apt/lists/*
+ENV CHROME_PATH=/usr/bin/chromium
 COPY --from=srv /app/apps/server/ apps/server/
 COPY --from=web /app/apps/client/dist apps/client/dist
 EXPOSE 3001

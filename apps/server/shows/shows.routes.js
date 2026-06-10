@@ -9,6 +9,7 @@ import {
   listShows,
   permanentlyDeleteShow,
   restoreShow,
+  sendShowDocument,
   updateShow,
 } from "./shows.controller.js";
 import {
@@ -27,6 +28,7 @@ showsRouter.post("/", requireAuth, createShow);
 showsRouter.post("/media/auto-match", requireAuth, mediaUpload.array("media"), autoMatchShowMedia);
 showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
+showsRouter.post("/:id/document/send", requireAuth, sendShowDocument);
 showsRouter.get("/:id/media", requireAuth, listShowMedia);
 showsRouter.post("/:id/media", requireAuth, mediaUpload.array("media"), uploadShowMedia);
 showsRouter.get("/:id/media/:mediaId/content", requireAuth, serveShowMedia);

@@ -17,6 +17,7 @@ export async function sendEmail({
   subject,
   text,
   html,
+  attachments,
   category,
   from = defaultSender,
 }) {
@@ -34,6 +35,7 @@ export async function sendEmail({
     subject,
     text,
     html,
+    attachments,
     category,
   });
 }
