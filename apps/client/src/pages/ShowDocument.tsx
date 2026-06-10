@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Children, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Loader2, Printer } from "lucide-react";
 import { useAuth } from "../AuthContext";
@@ -68,6 +68,7 @@ type ShowDocument = {
     total_cents: number;
   };
   terms: string;
+  payment_methods?: string[];
 };
 
 function formatCurrency(cents: number | null | undefined) {
@@ -124,16 +125,127 @@ function actualLaborLabel(item: ActualLaborItem) {
   return item.rate_name ? `${type} - ${item.rate_name}` : type;
 }
 
-function InvoiceDocument({ document }: { document: ShowDocument }) {
-  const actualLabor = document.actual_labor ?? [];
+function outerHeight(element: HTMLElement) {
+  const styles = window.getComputedStyle(element);
+  return element.getBoundingClientRect().height + parseFloat(styles.marginTop) + parseFloat(styles.marginBottom);
+}
+
+function samePages(left: number[][], right: number[][]) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function ContinuationHeader({ document }: { document: ShowDocument }) {
+  return (
+    <div className="document-continuation-header document-keep-together mb-4 flex items-center justify-between border-b border-neutral-300 pb-2 text-xs font-semibold uppercase tracking-normal text-neutral-500">
+      <span>{document.title} continued</span>
+      <span>{document.number}</span>
+    </div>
+  );
+}
+
+function PaginatedDocument({
+  children,
+  document,
+  pageClassName,
+}: {
+  children: ReactNode;
+  document: ShowDocument;
+  pageClassName: string;
+}) {
+  const blocks = Children.toArray(children);
+  const measureRef = useRef<HTMLDivElement>(null);
+  const continuationHeaderRef = useRef<HTMLDivElement>(null);
+  const [pages, setPages] = useState<number[][]>(() => [blocks.map((_, index) => index)]);
+
+  useLayoutEffect(() => {
+    function paginate() {
+      const measureElement = measureRef.current;
+      if (!measureElement) return;
+
+      const styles = window.getComputedStyle(measureElement);
+      const pageHeight = 11 * 96;
+      const contentHeight = pageHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom);
+      const continuationHeaderHeight = continuationHeaderRef.current ? outerHeight(continuationHeaderRef.current) : 0;
+      const childrenToMeasure = Array.from(measureElement.children).filter(
+        (child) => !child.classList.contains("document-continuation-measure"),
+      ) as HTMLElement[];
+
+      const nextPages: number[][] = [];
+      let currentPage: number[] = [];
+      let pageIndex = 0;
+      let remainingHeight = contentHeight;
+
+      childrenToMeasure.forEach((child, blockIndex) => {
+        const blockHeight = outerHeight(child);
+        const continuationHeight = pageIndex === 0 ? 0 : continuationHeaderHeight;
+        const availableHeight = contentHeight - continuationHeight;
+
+        if (currentPage.length > 0 && blockHeight > remainingHeight) {
+          nextPages.push(currentPage);
+          currentPage = [];
+          pageIndex += 1;
+          remainingHeight = contentHeight - continuationHeaderHeight;
+        }
+
+        if (currentPage.length === 0 && blockHeight > availableHeight) {
+          currentPage.push(blockIndex);
+          remainingHeight = 0;
+          return;
+        }
+
+        currentPage.push(blockIndex);
+        remainingHeight -= blockHeight;
+      });
+
+      if (currentPage.length > 0) {
+        nextPages.push(currentPage);
+      }
+
+      setPages((currentPages) => samePages(currentPages, nextPages) ? currentPages : nextPages);
+    }
+
+    const frame = window.requestAnimationFrame(paginate);
+    window.addEventListener("resize", paginate);
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", paginate);
+    };
+  }, [blocks.length, document.number, document.title]);
 
   return (
-    <section className="mx-auto min-h-[1123px] w-full max-w-[794px] bg-white px-8 py-10 font-['Times_New_Roman',Times,serif] text-[#111] shadow-2xl sm:px-[60px] print:min-h-0 print:max-w-none print:shadow-none">
-      <header className="bg-[#cfe6fb] px-4 py-[18px] text-center text-[42px] font-bold leading-tight tracking-normal">
+    <>
+      <section ref={measureRef} aria-hidden="true" className={`document-measure ${pageClassName}`}>
+        <div ref={continuationHeaderRef} className="document-continuation-measure">
+          <ContinuationHeader document={document} />
+        </div>
+        {blocks}
+      </section>
+
+      {pages.map((page, pageIndex) => (
+        <section key={`${document.number}-page-${pageIndex}`} className={pageClassName}>
+          {pageIndex > 0 && <ContinuationHeader document={document} />}
+          {page.map((blockIndex) => blocks[blockIndex])}
+        </section>
+      ))}
+    </>
+  );
+}
+
+function InvoiceDocument({ document }: { document: ShowDocument }) {
+  const actualLabor = document.actual_labor ?? [];
+  const paymentMethods = document.payment_methods ?? [];
+
+  return (
+    <PaginatedDocument
+      document={document}
+      pageClassName="document-page print-page mx-auto min-h-[11in] w-full max-w-[8.5in] bg-white px-8 py-10 font-['Times_New_Roman',Times,serif] text-[#111] shadow-2xl sm:px-[60px] print:min-h-0 print:max-w-none print:shadow-none"
+    >
+      <header className="document-invoice-accent document-keep-together bg-[#cfe6fb] px-4 py-[18px] text-center text-[42px] font-bold leading-tight tracking-normal">
         {document.title}
       </header>
 
-      <div className="mt-[18px] flex flex-col gap-2 text-sm sm:flex-row sm:items-start sm:justify-between">
+      <div className="document-keep-together mt-[18px] flex flex-col gap-2 text-sm sm:flex-row sm:items-start sm:justify-between">
         <div className="font-semibold">{document.number}</div>
         <div className="text-left sm:text-right">
           <div>Date sent: {formatDate(document.issue_date)}</div>
@@ -141,14 +253,14 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
         </div>
       </div>
 
-      <div className="mt-[30px] grid gap-6 sm:grid-cols-2">
-        <div className="min-h-[90px] border border-[#d9d9d9] bg-[#efefef] px-[18px] py-4">
+      <div className="document-keep-together mt-[30px] grid gap-6 sm:grid-cols-2">
+        <div className="document-muted-panel min-h-[90px] border border-[#d9d9d9] bg-[#efefef] px-[18px] py-4">
           <div className="mb-[6px] font-bold">From</div>
           <div>{document.company.name}</div>
           {document.company.tagline && <div>({document.company.tagline})</div>}
         </div>
 
-        <div className="min-h-[90px] border border-[#d9d9d9] bg-[#efefef] px-[18px] py-4">
+        <div className="document-muted-panel min-h-[90px] border border-[#d9d9d9] bg-[#efefef] px-[18px] py-4">
           <div className="mb-[6px] font-bold">To</div>
           <div>{document.client.name}</div>
           {document.client.email && <div>{document.client.email}</div>}
@@ -162,11 +274,11 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
 
       <table className="mt-[26px] w-full border-collapse text-sm">
         <thead>
-          <tr>
-            <th className="w-20 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Qty</th>
-            <th className="border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Description</th>
-            <th className="w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Rate</th>
-            <th className="w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Amount</th>
+          <tr className="document-keep-together">
+            <th className="document-invoice-accent w-20 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Qty</th>
+            <th className="document-invoice-accent border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Description</th>
+            <th className="document-invoice-accent w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Rate</th>
+            <th className="document-invoice-accent w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Amount</th>
           </tr>
         </thead>
         <tbody>
@@ -183,7 +295,7 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
           </tr>
 
           {document.lines.map((line, index) => (
-            <tr key={`${line.kind}-${index}`}>
+            <tr key={`${line.kind}-${index}`} className="document-keep-together">
               <td className="border border-[#d9d9d9] px-2 py-[10px]">
                 {line.is_sub_item ? "" : quantityLabel(line.quantity)}
               </td>
@@ -208,19 +320,19 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
       </table>
 
       {actualLabor.length > 0 && (
-        <section className="mt-6">
+        <section className="document-keep-together mt-6">
           <div className="mb-2 text-sm font-bold">Actual Work Times</div>
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr>
-                <th className="border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Work</th>
-                <th className="w-44 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Actual in</th>
-                <th className="w-44 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Actual out</th>
+                <th className="document-invoice-accent border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Work</th>
+                <th className="document-invoice-accent w-44 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Actual in</th>
+                <th className="document-invoice-accent w-44 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Actual out</th>
               </tr>
             </thead>
             <tbody>
               {actualLabor.map((item) => (
-                <tr key={item.id}>
+                <tr key={item.id} className="document-keep-together">
                   <td className="border border-[#d9d9d9] px-2 py-[10px]">{actualLaborLabel(item)}</td>
                   <td className="border border-[#d9d9d9] px-2 py-[10px]">{formatDateTime(item.clock_in_at)}</td>
                   <td className="border border-[#d9d9d9] px-2 py-[10px]">{formatDateTime(item.clock_out_at)}</td>
@@ -231,7 +343,7 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
         </section>
       )}
 
-      <div className="ml-auto mt-6 w-full max-w-[360px] border border-[#d9d9d9] text-sm">
+      <div className="document-keep-together ml-auto mt-6 w-full max-w-[360px] border border-[#d9d9d9] text-sm">
         <div className="grid grid-cols-[1fr_160px]">
           <span className="px-3 py-[10px]">{document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span>
           <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">{formatCurrency(document.totals.calculated_subtotal_cents)}</span>
@@ -254,11 +366,21 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
         </div>
       </div>
 
-      <footer className="mt-11 w-full max-w-[420px] border border-[#d9d9d9] px-[18px] py-4 text-sm">
+      <footer className="document-keep-together mt-11 w-full max-w-[420px] border border-[#d9d9d9] px-[18px] py-4 text-sm">
         <div className="mb-[10px] font-bold">PAYMENT TERMS</div>
         <p>{document.terms}</p>
+        {paymentMethods.length > 0 && (
+          <div className="mt-4">
+            <div className="mb-[6px] font-bold">PAYMENT METHODS</div>
+            <ul className="list-disc pl-5">
+              {paymentMethods.map((method) => (
+                <li key={method}>{method}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </footer>
-    </section>
+    </PaginatedDocument>
   );
 }
 
@@ -372,8 +494,11 @@ export default function ShowDocumentPage() {
         {!loading && !error && document && (document.type === "invoice" ? (
           <InvoiceDocument document={document} />
         ) : (
-          <section className="mx-auto min-h-[1123px] w-full max-w-[794px] bg-white p-8 text-neutral-900 shadow-2xl print:min-h-0 print:max-w-none print:shadow-none">
-            <header className="flex flex-col gap-6 border-b-4 border-teal-500 pb-6 sm:flex-row sm:items-start sm:justify-between">
+          <PaginatedDocument
+            document={document}
+            pageClassName="document-page print-page mx-auto min-h-[11in] w-full max-w-[8.5in] bg-white p-8 text-neutral-900 shadow-2xl print:min-h-0 print:max-w-none print:shadow-none"
+          >
+            <header className="document-keep-together document-teal-border flex flex-col gap-6 border-b-4 border-teal-500 pb-6 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <div className="text-4xl font-semibold tracking-normal text-neutral-700">{document.title}</div>
                 <div className="mt-3 text-sm text-neutral-500">{document.number}</div>
@@ -385,7 +510,7 @@ export default function ShowDocumentPage() {
               </div>
             </header>
 
-            <div className="mt-7 grid gap-6 sm:grid-cols-2">
+            <div className="document-keep-together mt-7 grid gap-6 sm:grid-cols-2">
               <div>
                 <div className="text-xs font-semibold uppercase text-teal-700">Bill To</div>
                 <div className="mt-2 text-base font-semibold">{document.client.name}</div>
@@ -420,7 +545,7 @@ export default function ShowDocumentPage() {
 
             <table className="mt-7 w-full border-collapse text-sm">
               <thead>
-                <tr className="bg-teal-600 text-left text-white">
+                <tr className="document-teal-accent bg-teal-600 text-left text-white">
                   <th className="w-24 px-3 py-2 font-semibold">Qty</th>
                   <th className="px-3 py-2 font-semibold">Description</th>
                   <th className="w-32 px-3 py-2 text-right font-semibold">Unit</th>
@@ -428,7 +553,7 @@ export default function ShowDocumentPage() {
                 </tr>
               </thead>
               <tbody>
-                <tr>
+                <tr className="document-keep-together">
                   <td className="border border-teal-200 px-3 py-2" />
                   <td className="border border-teal-200 px-3 py-2">
                     <div className="font-semibold">{document.show.job}</div>
@@ -441,7 +566,7 @@ export default function ShowDocumentPage() {
                 </tr>
 
                 {document.lines.map((line, index) => (
-                  <tr key={`${line.kind}-${index}`} className={index % 2 === 0 ? "bg-neutral-50" : "bg-white"}>
+                  <tr key={`${line.kind}-${index}`} className={`document-keep-together ${index % 2 === 0 ? "document-soft-row bg-neutral-50" : "bg-white"}`}>
                     <td className="border border-teal-200 px-3 py-2">{line.is_sub_item ? "" : quantityLabel(line.quantity)}</td>
                     <td className={`border border-teal-200 px-3 py-2 ${line.is_sub_item ? "pl-8 text-neutral-600" : ""}`}>
                       {line.description}
@@ -463,7 +588,7 @@ export default function ShowDocumentPage() {
               </tbody>
             </table>
 
-            <div className="mt-6 flex justify-end">
+            <div className="document-keep-together mt-6 flex justify-end">
               <div className="w-full max-w-xs text-sm">
                 <div className="flex justify-between border border-teal-200 px-3 py-2">
                   <span>{document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span>
@@ -481,7 +606,7 @@ export default function ShowDocumentPage() {
                     <span className="font-medium">-{formatCurrency(document.totals.discount_cents)}</span>
                   </div>
                 )}
-                <div className="flex justify-between border-x border-b border-teal-200 bg-neutral-100 px-3 py-2 text-base font-semibold">
+                <div className="document-soft-total flex justify-between border-x border-b border-teal-200 bg-neutral-100 px-3 py-2 text-base font-semibold">
                   <span>Total</span>
                   <span>{formatCurrency(document.totals.total_cents)}</span>
                 </div>
@@ -489,11 +614,11 @@ export default function ShowDocumentPage() {
             </div>
 
             {document.type === "contract" && (
-              <section className="mt-7">
+              <section className="document-keep-together mt-7">
                 <div className="mb-3 text-xs font-semibold uppercase text-teal-700">Labor Schedule Included</div>
                 <table className="w-full border-collapse text-sm">
                   <thead>
-                    <tr className="bg-teal-600 text-left text-white">
+                    <tr className="document-teal-accent bg-teal-600 text-left text-white">
                       <th className="w-32 px-3 py-2 font-semibold">Work</th>
                       <th className="px-3 py-2 font-semibold">Scheduled Start</th>
                       <th className="px-3 py-2 font-semibold">Scheduled End</th>
@@ -501,7 +626,7 @@ export default function ShowDocumentPage() {
                   </thead>
                   <tbody>
                     {document.scheduled_labor.length > 0 ? document.scheduled_labor.map((item, index) => (
-                      <tr key={`${item.type}-${item.starts_at ?? index}`} className={index % 2 === 0 ? "bg-neutral-50" : "bg-white"}>
+                      <tr key={`${item.type}-${item.starts_at ?? index}`} className={`document-keep-together ${index % 2 === 0 ? "document-soft-row bg-neutral-50" : "bg-white"}`}>
                         <td className="border border-teal-200 px-3 py-2 font-medium">{formatScheduledType(item.type)}</td>
                         <td className="border border-teal-200 px-3 py-2">{formatDateTime(item.starts_at)}</td>
                         <td className="border border-teal-200 px-3 py-2">{formatDateTime(item.ends_at)}</td>
@@ -518,7 +643,7 @@ export default function ShowDocumentPage() {
               </section>
             )}
 
-            <footer className="mt-10 border-t border-neutral-200 pt-6">
+            <footer className="document-keep-together mt-10 border-t border-neutral-200 pt-6">
               <div>
                 <div className="text-xs font-semibold uppercase text-teal-700">Terms</div>
                 <p className="mt-2 whitespace-pre-line text-sm text-neutral-600">{document.terms}</p>
@@ -541,7 +666,7 @@ export default function ShowDocumentPage() {
                 </div>
               )}
             </footer>
-          </section>
+          </PaginatedDocument>
         ))}
       </main>
     </div>

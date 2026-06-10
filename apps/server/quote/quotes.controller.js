@@ -654,6 +654,12 @@ export function buildShowDocument(show, documentType) {
       "Outdoor events require suitable protection from weather and unsafe conditions. Waddell Sound and Lights may pause, modify, or stop services if weather, power, staging, crowd conditions, or venue conditions create a safety risk.",
     ].join("\n\n"),
   };
+  const paymentMethods = documentType === "invoice"
+    ? [
+        "Zelle: 847-682-2165",
+        "Check: 10803 Lake Ct W, New Market, MD 21774",
+      ]
+    : [];
 
   return {
     type: documentType,
@@ -694,6 +700,7 @@ export function buildShowDocument(show, documentType) {
       total_cents: totalCents,
     },
     terms: termsByType[documentType],
+    payment_methods: paymentMethods,
   };
 }
 
