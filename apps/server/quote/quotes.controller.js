@@ -3213,10 +3213,40 @@ export async function clockShowLabor(req, res) {
         );
       }
     } else {
+      const currentScheduleResult = await client.query(
+        `
+          select id, labor_rate_id, starts_at
+          from show_schedule_items
+          where show_id = $1
+            and starts_at is not null
+            and starts_at <= now()
+          order by
+            case
+              when ends_at is null then 1
+              when ends_at >= now() then 0
+              else 1
+            end,
+            starts_at desc,
+            sort_order desc,
+            created_at desc
+          limit 1
+        `,
+        [showId]
+      );
+
+      if (currentScheduleResult.rowCount === 0) {
+        await client.query("rollback");
+        return res.status(400).json({ error: "no_started_schedule_item" });
+      }
+
+      const currentScheduleItem = currentScheduleResult.rows[0];
       const result = await client.query(
         `
           update show_labor_entries
           set
+            schedule_item_id = $5,
+            rate_id = coalesce($6, rate_id),
+            clock_in_at = $4::timestamptz - interval '15 minutes',
             clock_out_at = now(),
             updated_at = now()
           where show_id = $1
@@ -3228,12 +3258,37 @@ export async function clockShowLabor(req, res) {
             )
           returning id
         `,
-        [showId, laborEntryId || null, currentUserId]
+        [
+          showId,
+          laborEntryId || null,
+          currentUserId,
+          currentScheduleItem.starts_at,
+          currentScheduleItem.id,
+          currentScheduleItem.labor_rate_id,
+        ]
       );
 
       if (result.rowCount === 0) {
-        await client.query("rollback");
-        return res.status(400).json({ error: "no_open_labor_entry" });
+        await client.query(
+          `
+            insert into show_labor_entries (
+              show_id,
+              schedule_item_id,
+              person_user_id,
+              rate_id,
+              clock_in_at,
+              clock_out_at
+            )
+            values ($1, $2, $3, $4, $5::timestamptz - interval '15 minutes', now())
+          `,
+          [
+            showId,
+            currentScheduleItem.id,
+            currentUserId,
+            currentScheduleItem.labor_rate_id,
+            currentScheduleItem.starts_at,
+          ]
+        );
       }
     }
 

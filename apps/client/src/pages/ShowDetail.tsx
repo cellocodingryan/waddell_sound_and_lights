@@ -2353,12 +2353,21 @@ export default function ShowDetailPage() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => runLaborClock(openLaborEntry ? "clock_out" : "clock_in")}
+                    onClick={() => runLaborClock("clock_in")}
+                    disabled={clocking || Boolean(openLaborEntry)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {clocking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
+                    Clock in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => runLaborClock("clock_out")}
                     disabled={clocking}
                     className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {clocking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
-                    {openLaborEntry ? "Clock out" : "Clock in"}
+                    Clock out
                   </button>
                   <button
                     type="button"
