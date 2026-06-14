@@ -136,6 +136,22 @@ create table if not exists show_clients (
   primary key (show_id, client_user_id)
 );
 
+create table if not exists show_document_sends (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+  document_type text not null check (document_type in ('quote', 'invoice', 'contract')),
+  document_number text not null,
+  recipient_user_id uuid not null references users(id) on delete cascade,
+  bcc_user_id uuid references users(id) on delete set null,
+  sent_at timestamptz not null default now()
+);
+
+create index if not exists show_document_sends_show_idx
+  on show_document_sends(show_id, document_type, sent_at desc);
+
+create index if not exists show_document_sends_recipient_idx
+  on show_document_sends(recipient_user_id, sent_at desc);
+
 insert into show_clients (show_id, client_user_id)
 select id, client_user_id
 from shows

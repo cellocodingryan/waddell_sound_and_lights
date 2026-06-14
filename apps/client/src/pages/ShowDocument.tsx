@@ -35,6 +35,15 @@ type DocumentRecipient = {
   email: string;
 };
 
+type DocumentSend = {
+  id: string;
+  document_type: DocumentType;
+  document_number: string;
+  recipient_user_id: string | null;
+  bcc_user_id: string | null;
+  sent_at: string;
+};
+
 type ShowDocument = {
   type: DocumentType;
   title: string;
@@ -64,6 +73,7 @@ type ShowDocument = {
   lines: DocumentLine[];
   scheduled_labor: ScheduledLaborItem[];
   actual_labor?: ActualLaborItem[];
+  document_sends?: DocumentSend[];
   totals: {
     calculated_subtotal_cents: number;
     fixed_price_cents: number | null;
@@ -115,6 +125,19 @@ function formatDateTime(value: string | null | undefined) {
     month: "short",
     day: "numeric",
     year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function formatShortDateTime(value: string | null | undefined) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   }).format(date);
@@ -410,9 +433,19 @@ export default function ShowDocumentPage() {
   const documentRecipients = useMemo(() => {
     if (!document) return [];
     if (document.recipients?.length) return document.recipients;
-    return document.client.email
-      ? [{ id: "primary", name: document.client.name || document.client.email, email: document.client.email }]
-      : [];
+    return [];
+  }, [document]);
+  const latestSendByRecipient = useMemo(() => {
+    const sends = document?.document_sends ?? [];
+    const entries: Array<readonly [string, DocumentSend]> = [];
+
+    for (const send of sends) {
+      if (send.recipient_user_id && !entries.some(([entryKey]) => entryKey === send.recipient_user_id)) {
+        entries.push([send.recipient_user_id, send]);
+      }
+    }
+
+    return new Map(entries);
   }, [document]);
 
   useEffect(() => {
@@ -508,6 +541,26 @@ export default function ShowDocumentPage() {
       setSendMessage(`Sent to ${recipient.name || data?.to || recipient.email}.`);
       setSendStatus("sent");
       setSendingRecipientId(null);
+      setDocument((currentDocument) => {
+        if (!currentDocument || !data?.id || !data?.sent_at) return currentDocument;
+
+        const nextSend: DocumentSend = {
+          id: data.id,
+          document_type: currentDocument.type,
+          document_number: currentDocument.number,
+          recipient_user_id: recipient.id,
+          bcc_user_id: null,
+          sent_at: data.sent_at,
+        };
+
+        return {
+          ...currentDocument,
+          document_sends: [
+            nextSend,
+            ...(currentDocument.document_sends ?? []).filter((send) => send.id !== nextSend.id),
+          ],
+        };
+      });
     } catch {
       setSendMessage("Unable to reach the server.");
       setSendStatus("error");
@@ -528,18 +581,25 @@ export default function ShowDocumentPage() {
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
               {documentRecipients.map((recipient) => {
                 const isSendingThisRecipient = sendStatus === "sending" && sendingRecipientId === recipient.id;
+                const latestSend = latestSendByRecipient.get(recipient.id);
 
                 return (
-                  <button
-                    key={recipient.id || recipient.email}
-                    type="button"
-                    onClick={() => sendDocumentToClient(recipient)}
-                    disabled={!document || loading || sendStatus === "sending" || !recipient.email}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-teal-400 px-3 py-2 text-sm font-medium text-black transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isSendingThisRecipient ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-                    {isSendingThisRecipient ? "Sending..." : `Send to ${recipient.name || recipient.email}`}
-                  </button>
+                  <div key={recipient.id || recipient.email} className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      onClick={() => sendDocumentToClient(recipient)}
+                      disabled={!document || loading || sendStatus === "sending" || !recipient.email}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-teal-400 px-3 py-2 text-sm font-medium text-black transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isSendingThisRecipient ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+                      {isSendingThisRecipient ? "Sending..." : `Send to ${recipient.name || recipient.email}`}
+                    </button>
+                    {latestSend && (
+                      <div className="text-right text-[11px] text-white/55">
+                        Last sent {formatShortDateTime(latestSend.sent_at)}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
 

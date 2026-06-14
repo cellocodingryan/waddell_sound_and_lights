@@ -560,11 +560,7 @@ export function buildShowDocument(show, documentType) {
       email: showClient.email || "",
     }))
     .filter((recipient) => recipient.id || recipient.email);
-  const recipients = clientRecipients.length > 0
-    ? clientRecipients
-    : params.email
-      ? [{ id: "quote-request", name: params.name || params.email, email: params.email }]
-      : [];
+  const recipients = clientRecipients;
   const additionalClientNames = documentType === "invoice"
     ? (show.show_clients ?? []).slice(1).map(formatClientDisplayName).filter(Boolean)
     : [];
@@ -718,6 +714,16 @@ export function buildShowDocument(show, documentType) {
     lines,
     scheduled_labor: scheduledLabor,
     actual_labor: actualLabor,
+    document_sends: (show.document_sends ?? [])
+      .filter((send) => send.document_type === documentType)
+      .map((send) => ({
+        id: send.id,
+        document_type: send.document_type,
+        document_number: send.document_number,
+        recipient_user_id: send.recipient_user_id,
+        bcc_user_id: send.bcc_user_id,
+        sent_at: send.sent_at,
+      })),
     totals: {
       calculated_subtotal_cents: calculatedSubtotalCents,
       fixed_price_cents: fixedPriceCents,
@@ -797,27 +803,26 @@ function documentTypeLabel(documentType) {
 
 function documentEmailContent(document, recipient = null) {
   const label = documentTypeLabel(document.type);
-  const showName = document.show.job || document.show.title || "your event";
-  const subject = `${document.title} ${document.number} for ${showName}`;
+  const subject = `${document.title} ${document.number}`;
   const greetingName = recipient?.name || document.client.name || "there";
-  const paymentText = document.type === "invoice" && document.payment_methods?.length
-    ? `\n\nPayment methods:\n${document.payment_methods.map((method) => `- ${method}`).join("\n")}`
-    : "";
   const text = [
     `Hi ${greetingName},`,
     "",
-    `Attached is the ${label} for ${showName}.`,
-    "",
-    "Please let me know if you have any questions.",
-    paymentText.trim(),
+    `Please find the attached ${label}. Let me know if you have any questions, concerns, or notice any errors.`,
     "",
     "Thanks,",
     "Waddell Sound and Lights",
   ].filter(Boolean).join("\n");
-  const html = text
-    .split("\n\n")
-    .map((paragraph) => `<p>${escapeHtml(paragraph).replaceAll("\n", "<br>")}</p>`)
-    .join("");
+  const html = `
+    <div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #222;">
+      <p style="margin: 0 0 16px;">Hi ${escapeHtml(greetingName)},</p>
+      <p style="margin: 0 0 16px;">
+        Please find the attached ${escapeHtml(label)}. Let me know if you have any questions, concerns, or notice any errors.
+      </p>
+      <p style="margin: 0 0 16px;">Thanks,</p>
+      <p style="margin: 0;">Waddell Sound and Lights</p>
+    </div>
+  `;
 
   return { subject, text, html };
 }
@@ -826,6 +831,19 @@ function safeDocumentFilename(document) {
   return `${document.number}-${documentTypeLabel(document.type)}.pdf`
     .replace(/[^a-z0-9._-]+/gi, "-")
     .replace(/-+/g, "-");
+}
+
+async function masterBccRecipient() {
+  if (!MASTER_USER_ID || !uuidPattern.test(MASTER_USER_ID)) return null;
+
+  const result = await pool.query(
+    `select id, email from users where id = $1`,
+    [MASTER_USER_ID]
+  );
+  const user = result.rows[0] ?? null;
+  if (!user?.email || !isEmail(user.email)) return null;
+
+  return user;
 }
 
 function documentHtml(document) {
@@ -2680,6 +2698,7 @@ async function selectShowById(showId) {
     showClientsResult,
     clientsResult,
     mediaUploadsResult,
+    documentSendsResult,
   ] = await Promise.all([
     pool.query(
       `
@@ -2967,6 +2986,22 @@ async function selectShowById(showId) {
       `,
       [showId]
     ),
+    pool.query(
+      `
+        select
+          id,
+          show_id,
+          document_type,
+          document_number,
+          recipient_user_id,
+          bcc_user_id,
+          sent_at
+        from show_document_sends
+        where show_id = $1
+        order by sent_at desc
+      `,
+      [showId]
+    ),
   ]);
 
   const show = showResult.rows[0] ?? null;
@@ -2985,6 +3020,7 @@ async function selectShowById(showId) {
     show_clients: showClientsResult.rows,
     client_user_ids: showClientsResult.rows.map((client) => client.id),
     clients: clientsResult.rows,
+    document_sends: documentSendsResult.rows,
     media_uploads: mediaUploadsResult.rows.map((media) => ({
       ...media,
       byte_size: media.byte_size == null ? null : Number(media.byte_size),
@@ -3040,20 +3076,27 @@ export async function sendShowDocument(req, res) {
     const recipient = recipientId
       ? (document.recipients ?? []).find((candidate) => candidate.id === recipientId)
       : (document.recipients ?? []).find((candidate) => isEmail(candidate.email)) ?? {
-          id: "primary",
+          id: "",
           name: document.client.name,
           email: document.client.email,
         };
 
     if (!recipient) return res.status(400).json({ error: "invalid_recipient" });
+    if (!uuidPattern.test(recipient.id)) return res.status(400).json({ error: "invalid_recipient" });
     if (!isEmail(recipient.email)) return res.status(400).json({ error: "missing_client_email" });
 
     const pdf = await renderDocumentPdf(document);
     const { subject, text, html } = documentEmailContent(document, recipient);
     const filename = safeDocumentFilename(document);
+    const bccRecipient = await masterBccRecipient();
 
     await sendEmail({
       to: recipient.email,
+      bcc: bccRecipient?.email,
+      from: {
+        address: "invoices@waddellsoundandlights.com",
+        name: "Waddell Sound & Lights Invoices",
+      },
       subject,
       text,
       html,
@@ -3067,12 +3110,34 @@ export async function sendShowDocument(req, res) {
       ],
     });
 
+    const sendResult = await pool.query(
+      `
+        insert into show_document_sends (
+          show_id,
+          document_type,
+          document_number,
+          recipient_user_id,
+          bcc_user_id
+        )
+        values ($1, $2, $3, $4, $5)
+        returning id, sent_at
+      `,
+      [
+        showId,
+        document.type,
+        document.number,
+        recipient.id,
+        bccRecipient?.id ?? null,
+      ]
+    );
+    const sendRow = sendResult.rows[0];
+
     return res.json({
       sent: true,
+      id: sendRow.id,
       recipient_id: recipient.id,
       to: recipient.email,
-      subject,
-      filename,
+      sent_at: sendRow.sent_at,
     });
   } catch (err) {
     logRequestError(req, err, "Sending show document failed");

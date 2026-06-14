@@ -14,6 +14,7 @@ function normalizeRecipients(to) {
 
 export async function sendEmail({
   to,
+  bcc,
   subject,
   text,
   html,
@@ -32,6 +33,7 @@ export async function sendEmail({
   return mailTransport.sendMail({
     from,
     to: normalizeRecipients(to),
+    bcc: bcc ? normalizeRecipients(bcc) : undefined,
     subject,
     text,
     html,
