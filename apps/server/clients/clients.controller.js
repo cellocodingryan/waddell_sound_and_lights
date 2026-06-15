@@ -109,6 +109,114 @@ export async function updateClient(req, res) {
   }
 }
 
+export async function mergeClients(req, res) {
+  const survivorId = cleanText(req.body?.survivor_client_id);
+  const sourceClientIds = Array.isArray(req.body?.source_client_ids)
+    ? [...new Set(req.body.source_client_ids.map(cleanText).filter(Boolean))]
+    : [];
+
+  if (!uuidPattern.test(survivorId)) return res.status(400).json({ error: "invalid_survivor_client_id" });
+  if (sourceClientIds.length === 0) return res.status(400).json({ error: "no_source_clients" });
+  if (sourceClientIds.some((id) => !uuidPattern.test(id))) return res.status(400).json({ error: "invalid_source_client_id" });
+  if (sourceClientIds.includes(survivorId)) return res.status(400).json({ error: "survivor_cannot_be_source" });
+  if (sourceClientIds.includes(req.session?.user?.id)) return res.status(400).json({ error: "cannot_merge_current_user" });
+
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+
+    const survivor = await client.query(`select id from users where id = $1`, [survivorId]);
+    if (survivor.rowCount === 0) {
+      await client.query("rollback");
+      return res.status(404).json({ error: "survivor_not_found" });
+    }
+
+    const sourceResult = await client.query(
+      `
+        select id, is_created
+        from users
+        where id = any($1::uuid[])
+      `,
+      [sourceClientIds]
+    );
+
+    if (sourceResult.rowCount !== sourceClientIds.length) {
+      await client.query("rollback");
+      return res.status(404).json({ error: "source_not_found" });
+    }
+
+    if (sourceResult.rows.some((source) => source.is_created)) {
+      await client.query("rollback");
+      return res.status(400).json({ error: "cannot_merge_registered_user" });
+    }
+
+    await client.query(
+      `
+        insert into show_clients (show_id, client_user_id)
+        select distinct show_id, $2
+        from show_clients
+        where client_user_id = any($1::uuid[])
+        on conflict do nothing
+      `,
+      [sourceClientIds, survivorId]
+    );
+
+    await client.query(
+      `
+        delete from show_clients
+        where client_user_id = any($1::uuid[])
+      `,
+      [sourceClientIds]
+    );
+
+    await client.query(
+      `
+        update shows
+        set
+          client_user_id = $2,
+          updated_at = now()
+        where client_user_id = any($1::uuid[])
+      `,
+      [sourceClientIds, survivorId]
+    );
+
+    await client.query(
+      `
+        delete from users
+        where id = any($1::uuid[])
+      `,
+      [sourceClientIds]
+    );
+
+    const clientsResult = await client.query(
+      `
+        select
+          id,
+          email,
+          first_name,
+          last_name,
+          phone,
+          is_created,
+          created_at
+        from users
+        order by lower(coalesce(first_name || ' ' || last_name, email)), lower(email)
+      `
+    );
+
+    await client.query("commit");
+    return res.json({ clients: clientsResult.rows });
+  } catch (err) {
+    try {
+      await client.query("rollback");
+    } catch {}
+    logRequestError(req, err, "Merging clients failed");
+    return res.status(500).json({ error: "server_error" });
+  } finally {
+    client.release();
+  }
+}
+
 export async function deleteClient(req, res) {
   const id = cleanText(req.params.id);
   if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_client_id" });

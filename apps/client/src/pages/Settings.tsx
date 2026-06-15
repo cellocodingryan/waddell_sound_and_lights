@@ -498,6 +498,9 @@ export default function SettingsPage() {
   const [clientsSavingId, setClientsSavingId] = useState<string | null>(null);
   const [clientsMessage, setClientsMessage] = useState<string | null>(null);
   const [expandedClientId, setExpandedClientId] = useState<string | null>(null);
+  const [mergeTargetClientId, setMergeTargetClientId] = useState("");
+  const [mergeSourceClientIds, setMergeSourceClientIds] = useState<string[]>([]);
+  const [mergingClients, setMergingClients] = useState(false);
   const calendarConfigured = Boolean(calendarStatus?.configured);
   const calendarConnected = Boolean(calendarStatus?.connected);
 
@@ -1242,6 +1245,58 @@ export default function SettingsPage() {
     setClients((current) => current.map((client, clientIndex) => (
       clientIndex === index ? { ...client, ...patch } : client
     )));
+  }
+
+  function toggleMergeSourceClient(clientId: string) {
+    setMergeSourceClientIds((current) => (
+      current.includes(clientId)
+        ? current.filter((id) => id !== clientId)
+        : [...current, clientId]
+    ));
+  }
+
+  async function mergeClients() {
+    if (!mergeTargetClientId || mergeSourceClientIds.length === 0) return;
+
+    const target = clients.find((client) => client.id === mergeTargetClientId);
+    const sourceLabels = clients
+      .filter((client) => client.id && mergeSourceClientIds.includes(client.id))
+      .map(formatClientLabel);
+    const confirmed = window.confirm(
+      `Move all shows from ${sourceLabels.join(", ")} to ${target ? formatClientLabel(target) : "the selected client"} and delete the merged clients?`
+    );
+    if (!confirmed) return;
+
+    setMergingClients(true);
+    setClientsMessage(null);
+
+    try {
+      const res = await fetch("/api/clients/merge", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          survivor_client_id: mergeTargetClientId,
+          source_client_ids: mergeSourceClientIds,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setClientsMessage(data.error ? `Could not merge clients: ${data.error}` : "Could not merge clients.");
+        return;
+      }
+
+      setClients((data.clients ?? []).map(clientToForm));
+      setMergeTargetClientId("");
+      setMergeSourceClientIds([]);
+      setExpandedClientId(null);
+      setClientsMessage("Clients merged.");
+    } catch {
+      setClientsMessage("Unable to reach the server.");
+    } finally {
+      setMergingClients(false);
+    }
   }
 
   function addClient() {
@@ -2529,6 +2584,44 @@ export default function SettingsPage() {
                 </p>
               )}
 
+              {clients.length > 1 && (
+                <div className="mb-4 rounded-xl border border-white/15 bg-black/25 p-4">
+                  <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+                    <label className="text-sm text-white/75">
+                      Client that keeps the shows
+                      <select
+                        value={mergeTargetClientId}
+                        onChange={(event) => {
+                          setMergeTargetClientId(event.target.value);
+                          setMergeSourceClientIds((current) => current.filter((id) => id !== event.target.value));
+                        }}
+                        className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition focus:border-white/45"
+                      >
+                        <option value="">Choose surviving client</option>
+                        {clients.filter((client) => client.id).map((client) => (
+                          <option key={client.id} value={client.id ?? ""}>
+                            {formatClientLabel(client)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={mergeClients}
+                      disabled={mergingClients || !mergeTargetClientId || mergeSourceClientIds.length === 0}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {mergingClients ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserRound className="h-4 w-4" />}
+                      Merge selected
+                    </button>
+                  </div>
+                  <p className="mt-3 text-xs text-white/50">
+                    Check duplicate possible clients below. Their shows move to the selected client, then the duplicates disappear.
+                  </p>
+                </div>
+              )}
+
               {clientsLoading ? (
                 <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -2549,8 +2642,22 @@ export default function SettingsPage() {
                       <div key={clientKey} className="rounded-xl border border-white/15 bg-black/25 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div>
-                            <div className="text-sm font-semibold text-white">
-                              {formatClientLabel(client)}
+                            <div className="flex flex-wrap items-center gap-3">
+                              {client.id && (
+                                <label className={`inline-flex items-center gap-2 text-xs ${client.is_created || client.id === mergeTargetClientId ? "text-white/35" : "text-white/65"}`}>
+                                  <input
+                                    type="checkbox"
+                                    checked={mergeSourceClientIds.includes(client.id)}
+                                    disabled={client.is_created || client.id === mergeTargetClientId}
+                                    onChange={() => toggleMergeSourceClient(client.id ?? "")}
+                                    className="h-4 w-4 accent-white disabled:opacity-40"
+                                  />
+                                  Merge away
+                                </label>
+                              )}
+                              <div className="text-sm font-semibold text-white">
+                                {formatClientLabel(client)}
+                              </div>
                             </div>
                             <div className="mt-1 text-sm text-white/60">
                               {client.is_created ? "Registered user" : "Possible client"}

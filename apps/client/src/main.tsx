@@ -21,6 +21,7 @@ const Messages = lazy(() => import('./pages/Messages.tsx'));
 const Shows = lazy(() => import('./pages/Shows.tsx'));
 const ShowDetail = lazy(() => import('./pages/ShowDetail.tsx'));
 const ShowDocument = lazy(() => import('./pages/ShowDocument.tsx'));
+const ShowImport = lazy(() => import('./pages/ShowImport.tsx'));
 const AddQuote = lazy(() => import('./pages/AddQuote.tsx'));
 const Settings = lazy(() => import('./pages/Settings.tsx'));
 
@@ -52,6 +53,7 @@ const router = createBrowserRouter([
       { path: 'past-shows', element: withSuspense(<Shows view="past" />) },
       { path: 'cancelled-shows', element: withSuspense(<Shows view="cancelled" />) },
       { path: 'deleted-shows', element: withSuspense(<Shows view="deleted" />) },
+      { path: 'shows/import', element: withSuspense(<ShowImport />) },
       { path: 'shows/new', element: withSuspense(<AddQuote />) },
       { path: 'shows/:id', element: withSuspense(<ShowDetail />) },
       { path: 'shows/:id/document', element: withSuspense(<ShowDocument />) },
@@ -70,6 +72,7 @@ const router = createBrowserRouter([
       { path: 'PastShows', element: <Navigate to="/past-shows" replace /> },
       { path: 'CancelledShows', element: <Navigate to="/cancelled-shows" replace /> },
       { path: 'DeletedShows', element: <Navigate to="/deleted-shows" replace /> },
+      { path: 'ImportShows', element: <Navigate to="/shows/import" replace /> },
       { path: 'AddQuote', element: <Navigate to="/shows/new" replace /> },
       { path: 'Settings', element: <Navigate to="/settings" replace /> },
       { path: 'quote', element: <Navigate to="/request-quote" replace /> },
