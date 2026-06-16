@@ -44,6 +44,10 @@ type DocumentSend = {
   sent_at: string;
 };
 
+type DocumentDisplayOptions = {
+  showLineCosts: boolean;
+};
+
 type ShowDocument = {
   type: DocumentType;
   title: string;
@@ -54,6 +58,9 @@ type ShowDocument = {
   company: {
     name: string;
     tagline: string;
+  };
+  display_options?: {
+    show_line_costs: boolean;
   };
   client: {
     name: string;
@@ -262,9 +269,10 @@ function PaginatedDocument({
   );
 }
 
-function InvoiceDocument({ document }: { document: ShowDocument }) {
+function InvoiceDocument({ document, displayOptions }: { document: ShowDocument; displayOptions: DocumentDisplayOptions }) {
   const actualLabor = document.actual_labor ?? [];
   const paymentMethods = document.payment_methods ?? [];
+  const showLineCosts = displayOptions.showLineCosts;
 
   return (
     <PaginatedDocument
@@ -307,8 +315,12 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
           <tr className="document-keep-together">
             <th className="document-invoice-accent w-20 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Qty</th>
             <th className="document-invoice-accent border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Description</th>
-            <th className="document-invoice-accent w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Rate</th>
-            <th className="document-invoice-accent w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Amount</th>
+            {showLineCosts && (
+              <>
+                <th className="document-invoice-accent w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Rate</th>
+                <th className="document-invoice-accent w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Amount</th>
+              </>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -320,8 +332,12 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
                 {[formatDate(document.show.event_date), document.show.venue].filter(Boolean).join(" • ")}
               </div>
             </td>
-            <td className="border border-[#d9d9d9] px-2 py-[10px]" />
-            <td className="border border-[#d9d9d9] px-2 py-[10px]" />
+            {showLineCosts && (
+              <>
+                <td className="border border-[#d9d9d9] px-2 py-[10px]" />
+                <td className="border border-[#d9d9d9] px-2 py-[10px]" />
+              </>
+            )}
           </tr>
 
           {document.lines.map((line, index) => (
@@ -332,16 +348,20 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
               <td className={`border border-[#d9d9d9] px-2 py-[10px] ${line.is_sub_item ? "pl-7 text-neutral-600" : ""}`}>
                 {line.description}
               </td>
-              <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">
-                {line.is_sub_item ? "" : formatCurrency(line.unit_price_cents)}
-              </td>
-              <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">{formatCurrency(line.total_cents)}</td>
+              {showLineCosts && (
+                <>
+                  <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">
+                    {line.is_sub_item ? "" : formatCurrency(line.unit_price_cents)}
+                  </td>
+                  <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">{formatCurrency(line.total_cents)}</td>
+                </>
+              )}
             </tr>
           ))}
 
           {document.lines.length === 0 && (
             <tr>
-              <td className="border border-[#d9d9d9] px-2 py-8 text-center text-neutral-600" colSpan={4}>
+              <td className="border border-[#d9d9d9] px-2 py-8 text-center text-neutral-600" colSpan={showLineCosts ? 4 : 2}>
                 No billable lines have been added to this show yet.
               </td>
             </tr>
@@ -374,17 +394,17 @@ function InvoiceDocument({ document }: { document: ShowDocument }) {
       )}
 
       <div className="document-keep-together ml-auto mt-6 w-full max-w-[360px] border border-[#d9d9d9] text-sm">
-        <div className="grid grid-cols-[1fr_160px]">
+        {showLineCosts && <div className="grid grid-cols-[1fr_160px]">
           <span className="px-3 py-[10px]">{document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span>
           <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">{formatCurrency(document.totals.calculated_subtotal_cents)}</span>
-        </div>
-        {document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 && (
+        </div>}
+        {showLineCosts && document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 && (
           <div className="grid grid-cols-[1fr_160px] border-t border-[#d9d9d9]">
             <span className="px-3 py-[10px]">Discount ({formatPercent(document.totals.fixed_price_discount_percent)}% off)</span>
             <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">-{formatCurrency(document.totals.fixed_price_savings_cents)}</span>
           </div>
         )}
-        {document.totals.discount_cents > 0 && (
+        {showLineCosts && document.totals.discount_cents > 0 && (
           <div className="grid grid-cols-[1fr_160px] border-t border-[#d9d9d9]">
             <span className="px-3 py-[10px]">Additional discount ({formatPercent(document.totals.discount_percent)}%)</span>
             <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">-{formatCurrency(document.totals.discount_cents)}</span>
@@ -429,7 +449,11 @@ export default function ShowDocumentPage() {
   const [sendStatus, setSendStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [sendingRecipientId, setSendingRecipientId] = useState<string | null>(null);
   const [sendMessage, setSendMessage] = useState("");
+  const [showDocumentLineCosts, setShowDocumentLineCosts] = useState(true);
   const showPath = useMemo(() => (id ? `/shows/${id}` : "/upcoming-shows"), [id]);
+  const displayOptions = useMemo(() => ({
+    showLineCosts: showDocumentLineCosts,
+  }), [showDocumentLineCosts]);
   const documentRecipients = useMemo(() => {
     if (!document) return [];
     if (document.recipients?.length) return document.recipients;
@@ -521,7 +545,11 @@ export default function ShowDocumentPage() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: documentType, recipient_id: recipient.id }),
+        body: JSON.stringify({
+          type: documentType,
+          recipient_id: recipient.id,
+          show_line_costs: showDocumentLineCosts,
+        }),
       });
       const data = await res.json().catch(() => ({}));
 
@@ -578,6 +606,18 @@ export default function ShowDocumentPage() {
           </Link>
 
           <div className="flex flex-col gap-2 sm:items-end">
+            <div className="flex flex-wrap gap-2 sm:justify-end">
+              <label className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75">
+                <input
+                  type="checkbox"
+                  checked={showDocumentLineCosts}
+                  onChange={(event) => setShowDocumentLineCosts(event.target.checked)}
+                  className="h-4 w-4"
+                />
+                Line costs
+              </label>
+            </div>
+
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
               {documentRecipients.map((recipient) => {
                 const isSendingThisRecipient = sendStatus === "sending" && sendingRecipientId === recipient.id;
@@ -644,7 +684,7 @@ export default function ShowDocumentPage() {
         )}
 
         {!loading && !error && document && (document.type === "invoice" ? (
-          <InvoiceDocument document={document} />
+          <InvoiceDocument document={document} displayOptions={displayOptions} />
         ) : (
           <PaginatedDocument
             document={document}
@@ -700,8 +740,12 @@ export default function ShowDocumentPage() {
                 <tr className="document-teal-accent bg-teal-600 text-left text-white">
                   <th className="w-24 px-3 py-2 font-semibold">Qty</th>
                   <th className="px-3 py-2 font-semibold">Description</th>
-                  <th className="w-32 px-3 py-2 text-right font-semibold">Unit</th>
-                  <th className="w-32 px-3 py-2 text-right font-semibold">Total</th>
+                  {displayOptions.showLineCosts && (
+                    <>
+                      <th className="w-32 px-3 py-2 text-right font-semibold">Unit</th>
+                      <th className="w-32 px-3 py-2 text-right font-semibold">Total</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -713,8 +757,12 @@ export default function ShowDocumentPage() {
                       {[formatDate(document.show.event_date), document.show.venue].filter(Boolean).join(" • ")}
                     </div>
                   </td>
-                  <td className="border border-teal-200 px-3 py-2 text-right" />
-                  <td className="border border-teal-200 px-3 py-2 text-right" />
+                  {displayOptions.showLineCosts && (
+                    <>
+                      <td className="border border-teal-200 px-3 py-2 text-right" />
+                      <td className="border border-teal-200 px-3 py-2 text-right" />
+                    </>
+                  )}
                 </tr>
 
                 {document.lines.map((line, index) => (
@@ -723,16 +771,20 @@ export default function ShowDocumentPage() {
                     <td className={`border border-teal-200 px-3 py-2 ${line.is_sub_item ? "pl-8 text-neutral-600" : ""}`}>
                       {line.description}
                     </td>
-                    <td className="border border-teal-200 px-3 py-2 text-right">
-                      {line.is_sub_item ? "" : formatCurrency(line.unit_price_cents)}
-                    </td>
-                    <td className="border border-teal-200 px-3 py-2 text-right">{formatCurrency(line.total_cents)}</td>
+                    {displayOptions.showLineCosts && (
+                      <>
+                        <td className="border border-teal-200 px-3 py-2 text-right">
+                          {line.is_sub_item ? "" : formatCurrency(line.unit_price_cents)}
+                        </td>
+                        <td className="border border-teal-200 px-3 py-2 text-right">{formatCurrency(line.total_cents)}</td>
+                      </>
+                    )}
                   </tr>
                 ))}
 
                 {document.lines.length === 0 && (
                   <tr>
-                    <td className="border border-teal-200 px-3 py-8 text-center text-neutral-500" colSpan={4}>
+                    <td className="border border-teal-200 px-3 py-8 text-center text-neutral-500" colSpan={displayOptions.showLineCosts ? 4 : 2}>
                       No billable lines have been added to this show yet.
                     </td>
                   </tr>
@@ -742,17 +794,17 @@ export default function ShowDocumentPage() {
 
             <div className="document-keep-together mt-6 flex justify-end">
               <div className="w-full max-w-xs text-sm">
-                <div className="flex justify-between border border-teal-200 px-3 py-2">
+                {displayOptions.showLineCosts && <div className="flex justify-between border border-teal-200 px-3 py-2">
                   <span>{document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span>
                   <span className="font-medium">{formatCurrency(document.totals.calculated_subtotal_cents)}</span>
-                </div>
-                {document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 && (
+                </div>}
+                {displayOptions.showLineCosts && document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 && (
                   <div className="flex justify-between border-x border-b border-teal-200 px-3 py-2 text-teal-800">
                     <span>Discount ({formatPercent(document.totals.fixed_price_discount_percent)}% off)</span>
                     <span className="font-medium">-{formatCurrency(document.totals.fixed_price_savings_cents)}</span>
                   </div>
                 )}
-                {document.totals.discount_cents > 0 && (
+                {displayOptions.showLineCosts && document.totals.discount_cents > 0 && (
                   <div className="flex justify-between border-x border-b border-teal-200 px-3 py-2">
                     <span>Additional discount ({formatPercent(document.totals.discount_percent)}%)</span>
                     <span className="font-medium">-{formatCurrency(document.totals.discount_cents)}</span>

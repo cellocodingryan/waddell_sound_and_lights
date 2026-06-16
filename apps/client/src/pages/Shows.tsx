@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, Plus, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
+import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, Plus, ReceiptText, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
@@ -21,6 +21,9 @@ type ShowRow = {
   notes: string | null;
   first_schedule_role: string | null;
   event_date: string | null;
+  has_schedule_without_actual_time: boolean;
+  has_sent_invoice: boolean;
+  can_view_invoice: boolean;
 };
 
 const viewConfig = {
@@ -72,7 +75,8 @@ const tabs: Array<{ view: ShowView; label: string; to: string }> = [
 function formatDate(value: string | null) {
   if (!value) return "Date TBD";
 
-  const parsed = new Date(`${value}T00:00:00`);
+  const dateOnly = value.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
+  const parsed = dateOnly ? new Date(`${dateOnly}T00:00:00`) : new Date(value);
   if (Number.isNaN(parsed.getTime())) return "Date TBD";
 
   return new Intl.DateTimeFormat(undefined, {
@@ -118,6 +122,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
   const [shows, setShows] = useState<ShowRow[]>([]);
   const [showsLoading, setShowsLoading] = useState(true);
   const [actionShowId, setActionShowId] = useState<string | null>(null);
+  const [clockingShowId, setClockingShowId] = useState<string | null>(null);
   const [mediaAutoUploading, setMediaAutoUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -154,43 +159,48 @@ export default function ShowsPage({ view }: { view: ShowView }) {
     };
   }, [savedMessage]);
 
-  useEffect(() => {
+  const loadShows = useCallback(async ({ showLoading = true }: { showLoading?: boolean } = {}) => {
     if (!user || authLoading) return;
 
-    let cancelled = false;
+    if (showLoading) setShowsLoading(true);
+    setError(null);
 
-    async function loadShows() {
-      setShowsLoading(true);
-      setError(null);
+    try {
+      const url = new URL("/api/shows", window.location.origin);
+      url.searchParams.set("view", view);
 
-      try {
-        const url = new URL("/api/shows", window.location.origin);
-        url.searchParams.set("view", view);
+      const res = await fetch(url.toString(), {
+        credentials: "include",
+      });
 
-        const res = await fetch(url.toString(), {
-          credentials: "include",
-        });
-
-        if (!res.ok) {
-          setError("Failed to load shows.");
-          return;
-        }
-
-        const data = await res.json();
-        if (!cancelled) setShows(data.shows ?? []);
-      } catch {
-        if (!cancelled) setError("Unable to reach the server.");
-      } finally {
-        if (!cancelled) setShowsLoading(false);
+      if (!res.ok) {
+        setError("Failed to load shows.");
+        return;
       }
+
+      const data = await res.json();
+      setShows(data.shows ?? []);
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      if (showLoading) setShowsLoading(false);
+    }
+  }, [authLoading, user, view]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadActiveShows() {
+      if (!active) return;
+      await loadShows();
     }
 
-    loadShows();
+    loadActiveShows();
 
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [user, authLoading, view]);
+  }, [loadShows]);
 
   const counts = useMemo(() => {
     return shows.reduce(
@@ -242,6 +252,36 @@ export default function ShowsPage({ view }: { view: ShowView }) {
       setError("Unable to reach the server.");
     } finally {
       setActionShowId(null);
+    }
+  }
+
+  async function clockOutShow(showId: string) {
+    setClockingShowId(showId);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${showId}/labor-clock`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action: "clock_out" }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not clock out: ${data.error}` : "Could not clock out.");
+        return;
+      }
+
+      await loadShows({ showLoading: false });
+      setSavedMessage("Clocked out. You can edit the actual times from the show page.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setClockingShowId(null);
     }
   }
 
@@ -388,12 +428,17 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                 const title = displayTitleForShow(show);
 
                 return (
-                  <article key={show.id} className="grid gap-4 p-4 md:grid-cols-[12rem_minmax(0,1fr)_minmax(10rem,16rem)] md:p-5">
+                  <article key={show.id} className="grid gap-4 p-4 md:grid-cols-[12rem_minmax(0,1fr)_minmax(22rem,max-content)] md:p-5">
                     <div>
                       <div className="text-sm font-medium text-white">{formatDate(show.event_date)}</div>
                       <div className="mt-2 inline-flex rounded-full border border-white/15 bg-black/30 px-2 py-1 text-xs capitalize text-white/70">
                         {show.status}
                       </div>
+                      {show.has_sent_invoice && (
+                        <div className="mt-2 w-fit rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-1 text-xs text-emerald-100">
+                          Invoice sent
+                        </div>
+                      )}
                       <div className="mt-2 text-xs text-white/45">
                         Created {new Date(show.created_at).toLocaleDateString()}
                       </div>
@@ -421,9 +466,30 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-start gap-2 md:justify-end">
+                    <div className="flex flex-wrap items-start gap-2 md:flex-nowrap md:justify-end">
                       {view !== "deleted" ? (
                         <>
+                          {show.can_view_invoice && (
+                            <Link
+                              to={`/shows/${show.id}/document?type=invoice`}
+                              state={{ returnTo }}
+                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm leading-none text-white/75 transition hover:border-white/40 hover:text-white"
+                            >
+                              <ReceiptText className="h-4 w-4" />
+                              View invoice
+                            </Link>
+                          )}
+                          {show.has_schedule_without_actual_time && (
+                            <button
+                              type="button"
+                              onClick={() => clockOutShow(show.id)}
+                              disabled={clockingShowId === show.id}
+                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 text-sm font-medium leading-none text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {clockingShowId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
+                              Clock out
+                            </button>
+                          )}
                           <Link
                             to={`/shows/${show.id}`}
                             state={{ returnTo }}

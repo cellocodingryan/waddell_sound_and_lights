@@ -748,16 +748,23 @@ function laborCostForTimeRange(
   endValue: string,
   rateId: string,
   selectedLaborBonusIds: string[],
-  laborRates: LaborRate[]
+  laborRates: LaborRate[],
+  chainStartValue = startValue,
+  previousChainActualHours = 0
 ) {
   const rate = laborRates.find((candidate) => candidate.id === rateId);
   if (!rate) return 0;
 
   const actualHours = hoursBetween(startValue, endValue);
-  const hours = billableHours(actualHours, rate);
-  const workedTimePremium = workedTimePremiumHours(hours, rate);
+  const previousBillableHours = billableHours(previousChainActualHours, rate);
+  const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate);
+  const hours = Math.max(chainBillableHours - previousBillableHours, 0);
+  const workedTimePremium = Math.max(
+    workedTimePremiumHours(chainBillableHours, rate) - workedTimePremiumHours(previousBillableHours, rate),
+    0
+  );
   const timeOfDayPremium = Math.min(overtimeWindowHours(startValue, endValue, rate.overtime_time_ranges ?? []), hours) * 0.5;
-  const overtimeDatePremium = isOvertimeDay(startValue, rate) ? hours * 0.5 : 0;
+  const overtimeDatePremium = isOvertimeDay(chainStartValue, rate) ? hours * 0.5 : 0;
   const selectedBonusTotalCents = rate.bonuses
     .filter((bonus) => selectedLaborBonusIds.includes(bonus.id))
     .reduce((total, bonus) => total + bonus.amount_cents, 0);
@@ -767,28 +774,97 @@ function laborCostForTimeRange(
   ) + selectedBonusTotalCents;
 }
 
-function laborCostForScheduleItem(item: ScheduleItemForm, laborRates: LaborRate[]) {
-  return laborCostForTimeRange(item.starts_at, item.ends_at, item.labor_rate_id, item.selected_labor_bonus_ids, laborRates);
+function sameLocalDay(firstValue: string, secondValue: string) {
+  if (!firstValue || !secondValue) return false;
+
+  const first = new Date(firstValue);
+  const second = new Date(secondValue);
+  if (Number.isNaN(first.getTime()) || Number.isNaN(second.getTime())) return false;
+
+  return dateKey(first) === dateKey(second);
 }
 
-function laborCostForEntry(entry: LaborEntryForm, laborRates: LaborRate[], scheduleItems: ScheduleItemForm[]) {
-  const rate = laborRates.find((candidate) => candidate.id === entry.rate_id);
-  const scheduleItem = scheduleItems.find((item) => item.id === entry.schedule_item_id);
-  const scheduledStart = scheduleItem?.starts_at;
-  const billedStart = !rate?.pays_before_scheduled_time
-    && entry.clock_in_at
-    && scheduledStart
-    && new Date(entry.clock_in_at) < new Date(scheduledStart)
-    ? scheduledStart
-    : entry.clock_in_at;
+function isBackToBack(firstEndValue: string, secondStartValue: string) {
+  if (!firstEndValue || !secondStartValue) return false;
 
-  return laborCostForTimeRange(
-    billedStart,
-    entry.clock_out_at,
-    entry.rate_id,
-    entry.selected_labor_bonus_ids,
-    laborRates
-  );
+  const firstEnd = new Date(firstEndValue);
+  const secondStart = new Date(secondStartValue);
+  if (Number.isNaN(firstEnd.getTime()) || Number.isNaN(secondStart.getTime())) return false;
+
+  return Math.abs(firstEnd.getTime() - secondStart.getTime()) < 1000;
+}
+
+function laborCostByChainedItems<T extends {
+  starts_at: string;
+  ends_at: string;
+  labor_rate_id: string;
+  selected_labor_bonus_ids: string[];
+}>(
+  items: T[],
+  laborRates: LaborRate[]
+) {
+  const costs = new Map<T, number>();
+  let chainRateId = "";
+  let chainStart = "";
+  let chainEnd = "";
+  let previousChainActualHours = 0;
+
+  for (const item of items) {
+    const continuesChain = Boolean(
+      chainRateId
+      && item.labor_rate_id
+      && item.labor_rate_id === chainRateId
+      && sameLocalDay(chainStart, item.starts_at)
+      && isBackToBack(chainEnd, item.starts_at)
+    );
+
+    if (!continuesChain) {
+      chainRateId = item.labor_rate_id;
+      chainStart = item.starts_at;
+      previousChainActualHours = 0;
+    }
+
+    const cost = laborCostForTimeRange(
+      item.starts_at,
+      item.ends_at,
+      item.labor_rate_id,
+      item.selected_labor_bonus_ids,
+      laborRates,
+      chainStart,
+      previousChainActualHours
+    );
+
+    costs.set(item, cost);
+    previousChainActualHours += hoursBetween(item.starts_at, item.ends_at);
+    chainEnd = item.ends_at;
+  }
+
+  return costs;
+}
+
+function laborCostByChainedEntries(entries: LaborEntryForm[], laborRates: LaborRate[], scheduleItems: ScheduleItemForm[]) {
+  const entryItems = entries.map((entry) => {
+    const rate = laborRates.find((candidate) => candidate.id === entry.rate_id);
+    const scheduleItem = scheduleItems.find((item) => item.id === entry.schedule_item_id);
+    const scheduledStart = scheduleItem?.starts_at;
+    const billedStart = !rate?.pays_before_scheduled_time
+      && entry.clock_in_at
+      && scheduledStart
+      && new Date(entry.clock_in_at) < new Date(scheduledStart)
+      ? scheduledStart
+      : entry.clock_in_at;
+
+    return {
+      entry,
+      starts_at: billedStart,
+      ends_at: entry.clock_out_at,
+      labor_rate_id: entry.rate_id,
+      selected_labor_bonus_ids: entry.selected_labor_bonus_ids,
+    };
+  });
+  const itemCosts = laborCostByChainedItems(entryItems, laborRates);
+
+  return new Map(entryItems.map((item) => [item.entry, itemCosts.get(item) ?? 0]));
 }
 
 function optionValue(parameterKey: string, optionKey: string) {
@@ -900,12 +976,20 @@ export default function ShowDetailPage() {
       return total + effectivePriceCents * quantity;
     }, 0)
   ), [form.show_equipment_items, inventoryItems, packages]);
+  const scheduleLaborCosts = useMemo(
+    () => laborCostByChainedItems(form.schedule_items, laborRates),
+    [form.schedule_items, laborRates]
+  );
   const laborCostCents = useMemo(() => (
-    form.schedule_items.reduce((total, item) => total + laborCostForScheduleItem(item, laborRates), 0)
-  ), [form.schedule_items, laborRates]);
+    form.schedule_items.reduce((total, item) => total + (scheduleLaborCosts.get(item) ?? 0), 0)
+  ), [form.schedule_items, scheduleLaborCosts]);
+  const actualLaborCosts = useMemo(
+    () => laborCostByChainedEntries(form.labor_entries, laborRates, form.schedule_items),
+    [form.labor_entries, form.schedule_items, laborRates]
+  );
   const actualLaborCostCents = useMemo(() => (
-    form.labor_entries.reduce((total, entry) => total + laborCostForEntry(entry, laborRates, form.schedule_items), 0)
-  ), [form.labor_entries, form.schedule_items, laborRates]);
+    form.labor_entries.reduce((total, entry) => total + (actualLaborCosts.get(entry) ?? 0), 0)
+  ), [actualLaborCosts, form.labor_entries]);
   const hasActualLabor = form.labor_entries.some((entry) => entry.clock_in_at && entry.clock_out_at);
   const effectiveLaborCostCents = hasActualLabor ? actualLaborCostCents : laborCostCents;
   const calculatedSubtotalCents = effectiveLaborCostCents + equipmentCostCents;
@@ -2222,6 +2306,7 @@ export default function ShowDetailPage() {
                 {form.schedule_items.map((item, index) => {
                   const selectedLaborRate = laborRates.find((rate) => rate.id === item.labor_rate_id);
                   const availableBonuses = selectedLaborRate?.bonuses ?? [];
+                  const estimatedCostCents = scheduleLaborCosts.get(item) ?? 0;
 
                   return (
                   <div key={item.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">
@@ -2377,6 +2462,11 @@ export default function ShowDetailPage() {
                       />
                     </label>
 
+                    <div className="mt-4 w-fit rounded-xl border border-white/15 bg-black/30 px-3 py-2">
+                      <div className="text-xs uppercase tracking-wide text-white/45">Estimated cost</div>
+                      <div className="mt-1 text-sm font-medium text-white">{formatCurrencyFromCents(estimatedCostCents)}</div>
+                    </div>
+
                   </div>
                   );
                 })}
@@ -2428,7 +2518,7 @@ export default function ShowDetailPage() {
 
                 {form.labor_entries.map((entry, index) => {
                   const actualHours = hoursBetween(entry.clock_in_at, entry.clock_out_at);
-                  const actualCostCents = laborCostForEntry(entry, laborRates, form.schedule_items);
+                  const actualCostCents = actualLaborCosts.get(entry) ?? 0;
                   const actualLaborRate = laborRates.find((rate) => rate.id === entry.rate_id);
                   const availableBonuses = actualLaborRate?.bonuses ?? [];
 

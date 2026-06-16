@@ -437,13 +437,34 @@ function workedTimeSegments(hours, rate) {
   }).filter((segment) => segment.hours > 0);
 }
 
-function laborLineCostCents({ start, end, rate, selectedBonusIds = [] }) {
+function workedTimeSegmentsBetween(startHours, endHours, rate) {
+  if (endHours <= startHours) return [];
+
+  return workedTimeSegments(endHours, rate).flatMap((segment, index, segments) => {
+    const segmentStart = segments.slice(0, index).reduce((total, item) => total + item.hours, 0);
+    const segmentEnd = segmentStart + segment.hours;
+    const overlapStart = Math.max(segmentStart, startHours);
+    const overlapEnd = Math.min(segmentEnd, endHours);
+
+    return overlapEnd > overlapStart
+      ? [{ hours: overlapEnd - overlapStart, multiplier: segment.multiplier }]
+      : [];
+  });
+}
+
+function laborLineCostCents({ start, end, rate, selectedBonusIds = [], chainStart = start, previousChainActualHours = 0 }) {
   if (!rate) return 0;
 
-  const hours = billableHours(hoursBetween(start, end), rate);
-  const workedTimePremium = workedTimePremiumHours(hours, rate);
+  const actualHours = hoursBetween(start, end);
+  const previousBillableHours = billableHours(previousChainActualHours, rate);
+  const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate);
+  const hours = Math.max(chainBillableHours - previousBillableHours, 0);
+  const workedTimePremium = Math.max(
+    workedTimePremiumHours(chainBillableHours, rate) - workedTimePremiumHours(previousBillableHours, rate),
+    0
+  );
   const timeOfDayPremium = Math.min(overtimeWindowHours(start, end, rate.overtime_time_ranges ?? []), hours) * 0.5;
-  const overtimeDatePremium = isOvertimeDay(start, rate) ? hours * 0.5 : 0;
+  const overtimeDatePremium = isOvertimeDay(chainStart, rate) ? hours * 0.5 : 0;
   const selectedBonusTotalCents = (rate.bonuses ?? [])
     .filter((bonus) => selectedBonusIds.includes(bonus.id))
     .reduce((total, bonus) => total + Number(bonus.amount_cents ?? 0), 0);
@@ -458,13 +479,16 @@ function roundedHours(hours) {
   return Math.round(hours * 100) / 100;
 }
 
-function laborBreakdownLines({ start, end, rate, selectedBonusIds = [], description }) {
+function laborBreakdownLines({ start, end, rate, selectedBonusIds = [], description, chainStart = start, previousChainActualHours = 0 }) {
   if (!rate) return [];
 
   const rateCents = Number(rate.rate_cents ?? 0);
-  const hours = billableHours(hoursBetween(start, end), rate);
-  const expectedTotalCents = laborLineCostCents({ start, end, rate, selectedBonusIds });
-  const lines = workedTimeSegments(hours, rate).map((segment) => ({
+  const actualHours = hoursBetween(start, end);
+  const previousBillableHours = billableHours(previousChainActualHours, rate);
+  const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate);
+  const hours = Math.max(chainBillableHours - previousBillableHours, 0);
+  const expectedTotalCents = laborLineCostCents({ start, end, rate, selectedBonusIds, chainStart, previousChainActualHours });
+  const lines = workedTimeSegmentsBetween(previousBillableHours, chainBillableHours, rate).map((segment) => ({
     kind: "labor",
     quantity: roundedHours(segment.hours),
     description: segment.multiplier === 1
@@ -489,7 +513,7 @@ function laborBreakdownLines({ start, end, rate, selectedBonusIds = [], descript
     });
   }
 
-  if (isOvertimeDay(start, rate) && hours > 0) {
+  if (isOvertimeDay(chainStart, rate) && hours > 0) {
     lines.push({
       kind: "labor",
       quantity: roundedHours(hours),
@@ -530,6 +554,65 @@ function payableActualStart(entry, rate, scheduleById) {
     : entry.clock_in_at;
 }
 
+function sameLocalDay(firstValue, secondValue) {
+  if (!firstValue || !secondValue) return false;
+
+  const first = new Date(firstValue);
+  const second = new Date(secondValue);
+  if (Number.isNaN(first.getTime()) || Number.isNaN(second.getTime())) return false;
+
+  return dateKey(first) === dateKey(second);
+}
+
+function isBackToBack(firstEndValue, secondStartValue) {
+  if (!firstEndValue || !secondStartValue) return false;
+
+  const firstEnd = new Date(firstEndValue);
+  const secondStart = new Date(secondStartValue);
+  if (Number.isNaN(firstEnd.getTime()) || Number.isNaN(secondStart.getTime())) return false;
+
+  return Math.abs(firstEnd.getTime() - secondStart.getTime()) < 1000;
+}
+
+function chainedLaborBreakdownLines(items) {
+  const lines = [];
+  let chainRateId = "";
+  let chainStart = "";
+  let chainEnd = "";
+  let previousChainActualHours = 0;
+
+  for (const item of items) {
+    const continuesChain = Boolean(
+      chainRateId
+      && item.rateId
+      && item.rateId === chainRateId
+      && sameLocalDay(chainStart, item.start)
+      && isBackToBack(chainEnd, item.start)
+    );
+
+    if (!continuesChain) {
+      chainRateId = item.rateId;
+      chainStart = item.start;
+      previousChainActualHours = 0;
+    }
+
+    lines.push(...laborBreakdownLines({
+      start: item.start,
+      end: item.end,
+      rate: item.rate,
+      selectedBonusIds: item.selectedBonusIds,
+      description: item.description,
+      chainStart,
+      previousChainActualHours,
+    }));
+
+    previousChainActualHours += hoursBetween(item.start, item.end);
+    chainEnd = item.end;
+  }
+
+  return lines;
+}
+
 function formatClientDisplayName(client) {
   const name = [client?.first_name, client?.last_name].filter(Boolean).join(" ").trim();
   return name || client?.company_name || client?.email || "";
@@ -555,7 +638,7 @@ function dateOnly(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
 }
 
-export function buildShowDocument(show, documentType) {
+export function buildShowDocument(show, documentType, displayOptions = documentDisplayOptionsFromSource()) {
   const params = parameterMap(show.parameters);
   const today = new Date();
   const client = show.show_clients?.[0] ?? null;
@@ -601,34 +684,39 @@ export function buildShowDocument(show, documentType) {
 
   const completeActualEntries = (show.labor_entries ?? []).filter((entry) => entry.clock_in_at && entry.clock_out_at);
   const useActualLabor = documentType === "invoice" && completeActualEntries.length > 0;
-  const scheduledLaborLines = (show.schedule_items ?? []).filter((item) => item.labor_rate_id).flatMap((item) => {
+  const scheduledLaborItems = (show.schedule_items ?? []).filter((item) => item.labor_rate_id).map((item) => {
     const rate = rateById.get(item.labor_rate_id);
     const selectedBonusIds = item.selected_labor_bonus_ids ?? [];
     const description = `${item.item_type || "Scheduled"} labor${rate?.name ? ` - ${rate.name}` : ""}`;
-    return laborBreakdownLines({
+
+    return {
       start: item.starts_at,
       end: item.ends_at,
+      rateId: item.labor_rate_id,
       rate,
       selectedBonusIds,
       description,
-    });
+    };
   });
+  const scheduledLaborLines = chainedLaborBreakdownLines(scheduledLaborItems);
 
   const laborLines = useActualLabor
-    ? completeActualEntries.flatMap((entry) => {
+    ? chainedLaborBreakdownLines(completeActualEntries.map((entry) => {
         const rate = rateById.get(entry.rate_id);
         const scheduleItem = scheduleById.get(entry.schedule_item_id);
         const selectedBonusIds = entry.selected_labor_bonus_ids ?? scheduleItem?.selected_labor_bonus_ids ?? [];
         const billedStart = payableActualStart(entry, rate, scheduleById);
         const description = `${scheduleItem?.item_type || "Actual"} labor${rate?.name ? ` - ${rate.name}` : ""}`;
-        return laborBreakdownLines({
+
+        return {
           start: billedStart,
           end: entry.clock_out_at,
+          rateId: entry.rate_id,
           rate,
           selectedBonusIds,
           description,
-        });
-      })
+        };
+      }))
     : scheduledLaborLines;
 
   const lines = [...laborLines, ...equipmentLines].filter((line) => line.quantity > 0 || line.total_cents > 0);
@@ -704,6 +792,7 @@ export function buildShowDocument(show, documentType) {
       name: "Waddell Sound and Lights",
       tagline: "Live Event Production",
     },
+    display_options: displayOptions,
     client: {
       name: clientName,
       person_name: formatClientPersonName(client),
@@ -818,6 +907,12 @@ function documentTypeLabel(documentType) {
   }[documentType] ?? "document";
 }
 
+function documentDisplayOptionsFromSource(source = {}) {
+  return {
+    show_line_costs: source.show_line_costs !== false && source.show_line_costs !== "false",
+  };
+}
+
 function documentEmailContent(document, recipient = null) {
   const label = documentTypeLabel(document.type);
   const subject = `${document.title} ${document.number} from Waddell Sound and Lights`;
@@ -867,6 +962,7 @@ async function masterBccRecipient() {
 
 function documentHtml(document) {
   const isInvoice = document.type === "invoice";
+  const showLineCosts = document.display_options?.show_line_costs !== false;
   const accent = isInvoice ? "#cfe6fb" : "#0d9488";
   const accentText = isInvoice ? "#111" : "#fff";
   const border = isInvoice ? "#d9d9d9" : "#99f6e4";
@@ -874,8 +970,8 @@ function documentHtml(document) {
     <tr class="${!isInvoice && index % 2 === 0 ? "soft-row" : ""}">
       <td>${line.is_sub_item ? "" : escapeHtml(formatDocumentQuantity(line.quantity))}</td>
       <td class="${line.is_sub_item ? "sub-item" : ""}">${escapeHtml(line.description)}</td>
-      <td class="right">${line.is_sub_item ? "" : escapeHtml(formatDocumentCurrency(line.unit_price_cents))}</td>
-      <td class="right">${escapeHtml(formatDocumentCurrency(line.total_cents))}</td>
+      ${showLineCosts ? `<td class="right">${line.is_sub_item ? "" : escapeHtml(formatDocumentCurrency(line.unit_price_cents))}</td>
+      <td class="right">${escapeHtml(formatDocumentCurrency(line.total_cents))}</td>` : ""}
     </tr>
   `).join("");
   const actualLabor = document.actual_labor?.length ? `
@@ -991,17 +1087,17 @@ function documentHtml(document) {
       </section>
     `}
     <table>
-      <thead><tr><th style="width: 90px;">Qty</th><th>Description</th><th class="right" style="width: 120px;">Rate</th><th class="right" style="width: 120px;">Amount</th></tr></thead>
+      <thead><tr><th style="width: 90px;">Qty</th><th>Description</th>${showLineCosts ? `<th class="right" style="width: 120px;">Rate</th><th class="right" style="width: 120px;">Amount</th>` : ""}</tr></thead>
       <tbody>
-        <tr class="keep"><td></td><td><strong>${escapeHtml(document.show.job)}</strong><br><small>${escapeHtml([formatDocumentDate(document.show.event_date), document.show.venue].filter(Boolean).join(" • "))}</small></td><td></td><td></td></tr>
-        ${rows || `<tr><td colspan="4" class="center">No billable lines have been added to this show yet.</td></tr>`}
+        <tr class="keep"><td></td><td><strong>${escapeHtml(document.show.job)}</strong><br><small>${escapeHtml([formatDocumentDate(document.show.event_date), document.show.venue].filter(Boolean).join(" • "))}</small></td>${showLineCosts ? "<td></td><td></td>" : ""}</tr>
+        ${rows || `<tr><td colspan="${showLineCosts ? 4 : 2}" class="center">No billable lines have been added to this show yet.</td></tr>`}
       </tbody>
     </table>
     ${actualLabor}
     <section class="totals keep">
-      <div><span>${document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span><span>${escapeHtml(formatDocumentCurrency(document.totals.calculated_subtotal_cents))}</span></div>
+      ${showLineCosts ? `<div><span>${document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span><span>${escapeHtml(formatDocumentCurrency(document.totals.calculated_subtotal_cents))}</span></div>
       ${document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 ? `<div><span>Discount (${escapeHtml(formatDocumentPercent(document.totals.fixed_price_discount_percent))}% off)</span><span>-${escapeHtml(formatDocumentCurrency(document.totals.fixed_price_savings_cents))}</span></div>` : ""}
-      ${document.totals.discount_cents > 0 ? `<div><span>Additional discount (${escapeHtml(formatDocumentPercent(document.totals.discount_percent))}%)</span><span>-${escapeHtml(formatDocumentCurrency(document.totals.discount_cents))}</span></div>` : ""}
+      ${document.totals.discount_cents > 0 ? `<div><span>Additional discount (${escapeHtml(formatDocumentPercent(document.totals.discount_percent))}%)</span><span>-${escapeHtml(formatDocumentCurrency(document.totals.discount_cents))}</span></div>` : ""}` : ""}
       <div class="total"><span>Total</span><span>${escapeHtml(formatDocumentCurrency(document.totals.total_cents))}</span></div>
     </section>
     ${scheduledLabor}
@@ -2514,17 +2610,17 @@ export async function listShows(req, res) {
   const whereByView = {
     quotes: `s.deleted_at is null and s.status = 'QUOTE'`,
     upcoming: `s.deleted_at is null and s.status = 'CONFIRMED'
-      and coalesce(schedule.latest_schedule_date, params.event_date) >= current_date`,
+      and coalesce(params.event_date, schedule.first_schedule_date) >= current_date`,
     past: `s.deleted_at is null and s.status = 'CONFIRMED'
-      and coalesce(schedule.latest_schedule_date, params.event_date) < current_date`,
+      and coalesce(params.event_date, schedule.first_schedule_date) < current_date`,
     cancelled: `s.deleted_at is null and s.status = 'CANCELLED'`,
     deleted: `s.deleted_at is not null`,
   };
 
   const orderByView = {
     quotes: `s.created_at desc`,
-    upcoming: `coalesce(schedule.latest_schedule_date, params.event_date) asc nulls last, s.created_at desc`,
-    past: `coalesce(schedule.latest_schedule_date, params.event_date) desc nulls last, s.created_at desc`,
+    upcoming: `coalesce(params.event_date, schedule.first_schedule_date) asc nulls last, s.created_at desc`,
+    past: `coalesce(params.event_date, schedule.first_schedule_date) desc nulls last, s.created_at desc`,
     cancelled: `s.updated_at desc, s.created_at desc`,
     deleted: `s.deleted_at desc, s.updated_at desc, s.created_at desc`,
   };
@@ -2554,11 +2650,12 @@ export async function listShows(req, res) {
           group by spv.show_id
         ),
         schedule as (
-          select
+          select distinct on (show_id)
             show_id,
-            max(starts_at::date) filter (where starts_at is not null) as latest_schedule_date
+            coalesce(starts_at, ends_at)::date as first_schedule_date
           from show_schedule_items
-          group by show_id
+          where starts_at is not null or ends_at is not null
+          order by show_id, sort_order, coalesce(starts_at, ends_at), created_at
         ),
         first_schedule as (
           select distinct on (ssi.show_id)
@@ -2567,6 +2664,34 @@ export async function listShows(req, res) {
           from show_schedule_items ssi
           left join labor_rates lr on lr.id = ssi.labor_rate_id
           order by ssi.show_id, ssi.sort_order, ssi.starts_at nulls last, ssi.created_at
+        ),
+        schedule_actuals as (
+          select
+            ssi.show_id,
+            count(*) as scheduled_event_count,
+            bool_or(not exists (
+              select 1
+              from show_labor_entries sle
+              where sle.schedule_item_id = ssi.id
+                and sle.clock_in_at is not null
+                and sle.clock_out_at is not null
+            )) as has_schedule_without_actual_time,
+            bool_and(exists (
+              select 1
+              from show_labor_entries sle
+              where sle.schedule_item_id = ssi.id
+                and sle.clock_in_at is not null
+                and sle.clock_out_at is not null
+            )) as all_scheduled_events_have_actual_times
+          from show_schedule_items ssi
+          group by ssi.show_id
+        ),
+        sent_documents as (
+          select
+            show_id,
+            bool_or(document_type = 'invoice') as has_sent_invoice
+          from show_document_sends
+          group by show_id
         )
         select
           s.id,
@@ -2587,12 +2712,21 @@ export async function listShows(req, res) {
           params.requested_package,
           params.notes,
           first_schedule.first_schedule_role,
-          coalesce(schedule.latest_schedule_date, params.event_date) as event_date
+          coalesce(params.event_date, schedule.first_schedule_date) as event_date,
+          coalesce(schedule_actuals.has_schedule_without_actual_time, false) as has_schedule_without_actual_time,
+          coalesce(sent_documents.has_sent_invoice, false) as has_sent_invoice,
+          (
+            coalesce(schedule_actuals.scheduled_event_count, 0) > 0
+            and coalesce(schedule_actuals.all_scheduled_events_have_actual_times, false)
+            and not coalesce(sent_documents.has_sent_invoice, false)
+          ) as can_view_invoice
         from shows s
         left join venues v on v.id = s.venue_id
         left join params on params.show_id = s.id
         left join schedule on schedule.show_id = s.id
         left join first_schedule on first_schedule.show_id = s.id
+        left join schedule_actuals on schedule_actuals.show_id = s.id
+        left join sent_documents on sent_documents.show_id = s.id
         where ${whereByView[view]}
         order by ${orderByView[view]}
       `
@@ -3091,6 +3225,7 @@ export async function getShow(req, res) {
 export async function getShowDocument(req, res) {
   const showId = cleanText(req.params.id);
   const documentType = cleanText(req.query.type) || "quote";
+  const displayOptions = documentDisplayOptionsFromSource(req.query);
 
   if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
   if (!["quote", "invoice", "contract"].includes(documentType)) return res.status(400).json({ error: "invalid_document_type" });
@@ -3100,7 +3235,7 @@ export async function getShowDocument(req, res) {
     if (!show) return res.status(404).json({ error: "not_found" });
 
     res.setHeader("Cache-Control", "no-store");
-    return res.json({ document: buildShowDocument(show, documentType) });
+    return res.json({ document: buildShowDocument(show, documentType, displayOptions) });
   } catch (err) {
     logRequestError(req, err, "Generating show document failed");
     return res.status(500).json({ error: "server_error" });
@@ -3111,6 +3246,7 @@ export async function sendShowDocument(req, res) {
   const showId = cleanText(req.params.id);
   const documentType = cleanText(req.body?.type) || cleanText(req.query.type) || "quote";
   const recipientId = cleanText(req.body?.recipient_id);
+  const displayOptions = documentDisplayOptionsFromSource(req.body ?? req.query);
 
   if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
   if (!["quote", "invoice", "contract"].includes(documentType)) return res.status(400).json({ error: "invalid_document_type" });
@@ -3119,7 +3255,7 @@ export async function sendShowDocument(req, res) {
     const show = await selectShowById(showId);
     if (!show) return res.status(404).json({ error: "not_found" });
 
-    const document = buildShowDocument(show, documentType);
+    const document = buildShowDocument(show, documentType, displayOptions);
     const recipient = recipientId
       ? (document.recipients ?? []).find((candidate) => candidate.id === recipientId)
       : (document.recipients ?? []).find((candidate) => isEmail(candidate.email)) ?? {
