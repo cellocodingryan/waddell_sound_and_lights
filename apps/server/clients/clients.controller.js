@@ -17,11 +17,12 @@ export async function listClients(req, res) {
           email,
           first_name,
           last_name,
+          company_name,
           phone,
           is_created,
           created_at
         from users
-        order by lower(coalesce(first_name || ' ' || last_name, email)), lower(email)
+        order by lower(coalesce(first_name || ' ' || last_name, company_name, email)), lower(email)
       `
     );
 
@@ -49,11 +50,12 @@ export async function createClient(req, res) {
           email = coalesce($4, email),
           first_name = coalesce($2, first_name),
           last_name = coalesce($3, last_name),
+          company_name = coalesce($7, company_name),
           phone = case when $6 then $5 else phone end
         where id = $1
-        returning id, email, first_name, last_name, phone, is_created, created_at
+        returning id, email, first_name, last_name, company_name, phone, is_created, created_at
       `,
-      [clientUserId, input.firstName, input.lastName, input.email, input.phone, input.hasPhone]
+      [clientUserId, input.firstName, input.lastName, input.email, input.phone, input.hasPhone, input.companyName]
     );
 
     await client.query("commit");
@@ -92,11 +94,12 @@ export async function updateClient(req, res) {
           email = $2,
           first_name = $3,
           last_name = $4,
+          company_name = $7,
           phone = case when $6 then $5 else phone end
         where id = $1
-        returning id, email, first_name, last_name, phone, is_created, created_at
+        returning id, email, first_name, last_name, company_name, phone, is_created, created_at
       `,
-      [id, input.email, input.firstName, input.lastName, input.phone, input.hasPhone]
+      [id, input.email, input.firstName, input.lastName, input.phone, input.hasPhone, input.companyName]
     );
 
     return res.json({ client: result.rows[0] });
@@ -196,11 +199,12 @@ export async function mergeClients(req, res) {
           email,
           first_name,
           last_name,
+          company_name,
           phone,
           is_created,
           created_at
         from users
-        order by lower(coalesce(first_name || ' ' || last_name, email)), lower(email)
+        order by lower(coalesce(first_name || ' ' || last_name, company_name, email)), lower(email)
       `
     );
 

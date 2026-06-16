@@ -9,6 +9,7 @@ create table if not exists users (
   password_hash text,
   first_name text,
   last_name text,
+  company_name text,
   phone text,
   is_created boolean not null default false,
   created_at timestamptz default now()
@@ -19,6 +20,9 @@ alter table users
 
 alter table users
   add column if not exists phone text;
+
+alter table users
+  add column if not exists company_name text;
 
 create table if not exists messages (
   id uuid primary key default gen_random_uuid(),
@@ -417,6 +421,7 @@ create table if not exists show_labor_entries (
 
   clock_in_at timestamptz,
   clock_out_at timestamptz,
+  selected_labor_bonus_ids uuid[],
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -432,6 +437,9 @@ create index if not exists show_labor_entries_schedule_item_idx
 
 create index if not exists show_labor_entries_rate_idx
   on show_labor_entries(rate_id);
+
+alter table show_labor_entries
+  add column if not exists selected_labor_bonus_ids uuid[];
 
 create index if not exists show_labor_entries_person_open_idx
   on show_labor_entries(show_id, person_user_id)

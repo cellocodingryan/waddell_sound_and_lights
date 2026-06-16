@@ -163,6 +163,7 @@ type Client = {
   email: string | null;
   first_name: string | null;
   last_name: string | null;
+  company_name: string | null;
   phone: string | null;
   is_created: boolean;
   created_at: string | null;
@@ -173,6 +174,7 @@ type ClientForm = {
   email: string;
   first_name: string;
   last_name: string;
+  company_name: string;
   phone: string;
   is_created: boolean;
 };
@@ -230,6 +232,7 @@ const emptyClientForm: ClientForm = {
   email: "",
   first_name: "",
   last_name: "",
+  company_name: "",
   phone: "",
   is_created: false,
 };
@@ -309,6 +312,7 @@ function clientToForm(client: Client): ClientForm {
     email: client.email ?? "",
     first_name: client.first_name ?? "",
     last_name: client.last_name ?? "",
+    company_name: client.company_name ?? "",
     phone: client.phone ?? "",
     is_created: client.is_created,
   };
@@ -398,6 +402,7 @@ function clientPayload(form: ClientForm) {
   return {
     first_name: form.first_name.trim(),
     last_name: form.last_name.trim(),
+    company_name: form.company_name.trim(),
     email: form.email.trim(),
     phone: form.phone.trim(),
   };
@@ -426,7 +431,7 @@ function clientFormKey(client: ClientForm, index: number) {
 function formatClientLabel(client: ClientForm) {
   const name = [client.first_name, client.last_name].filter(Boolean).join(" ").trim();
   if (name && client.email) return `${name} (${client.email})`;
-  return name || client.email || "New client";
+  return name || client.company_name || client.email || "New client";
 }
 
 function formatBaseRate(value: string) {
@@ -2695,6 +2700,15 @@ export default function SettingsPage() {
                               </label>
 
                               <label className="text-sm text-white/75">
+                                Company name
+                                <input
+                                  value={client.company_name}
+                                  onChange={(event) => updateClientForm(index, { company_name: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
                                 Email
                                 <input
                                   value={client.email}
@@ -2729,7 +2743,7 @@ export default function SettingsPage() {
                               <button
                                 type="button"
                                 onClick={() => saveClient(index)}
-                                disabled={saving || !client.first_name.trim()}
+                                disabled={saving || (!client.first_name.trim() && !client.company_name.trim())}
                                 className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

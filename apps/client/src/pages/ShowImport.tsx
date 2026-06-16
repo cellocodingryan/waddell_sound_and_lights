@@ -60,6 +60,7 @@ type Client = {
   email: string | null;
   first_name: string | null;
   last_name: string | null;
+  company_name: string | null;
   phone: string | null;
 };
 
@@ -427,7 +428,7 @@ function toDateTime(dateValue: string, timeValue: string, dateTimeValue: string)
 }
 
 function formatClientName(client: Client) {
-  return [client.first_name, client.last_name].filter(Boolean).join(" ").trim() || client.email || "";
+  return [client.first_name, client.last_name].filter(Boolean).join(" ").trim() || client.company_name || client.email || "";
 }
 
 function splitClientName(name: string) {

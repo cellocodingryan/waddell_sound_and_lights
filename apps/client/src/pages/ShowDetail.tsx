@@ -72,6 +72,7 @@ type LaborEntryForm = {
   schedule_item_id: string;
   person_user_id: string;
   rate_id: string;
+  selected_labor_bonus_ids: string[];
   clock_in_at: string;
   clock_out_at: string;
 };
@@ -81,6 +82,7 @@ type LaborEntryResponse = {
   schedule_item_id: string | null;
   person_user_id: string | null;
   rate_id: string | null;
+  selected_labor_bonus_ids: string[] | null;
   clock_in_at: string | null;
   clock_out_at: string | null;
 };
@@ -173,12 +175,14 @@ type ClientOption = {
   email: string;
   first_name: string | null;
   last_name: string | null;
+  company_name: string | null;
   is_created?: boolean;
 };
 
 type NewClientForm = {
   first_name: string;
   last_name: string;
+  company_name: string;
   email: string;
 };
 
@@ -251,6 +255,7 @@ const emptyNewVenueForm: NewVenueForm = {
 const emptyNewClientForm: NewClientForm = {
   first_name: "",
   last_name: "",
+  company_name: "",
   email: "",
 };
 
@@ -510,6 +515,7 @@ function actualDefaultsForScheduleItem(scheduleItem: ScheduleItemForm | undefine
   return {
     schedule_item_id: scheduleItem?.id ?? "",
     rate_id: scheduleItem?.labor_rate_id ?? "",
+    selected_labor_bonus_ids: scheduleItem?.selected_labor_bonus_ids ?? [],
     clock_in_at: shiftDatetimeLocal(scheduleItem?.starts_at ?? "", -15),
     clock_out_at: scheduleItem?.ends_at ?? "",
   };
@@ -554,7 +560,7 @@ function formatCurrencyFromCents(cents: number | null | undefined) {
 function formatClientName(client: ClientOption) {
   const name = [client.first_name, client.last_name].filter(Boolean).join(" ").trim();
   if (name && client.email) return `${name} (${client.email})`;
-  return name || client.email || "Unnamed client";
+  return name || client.company_name || client.email || "Unnamed client";
 }
 
 function dollarsFromCents(cents: number | null | undefined) {
@@ -780,7 +786,7 @@ function laborCostForEntry(entry: LaborEntryForm, laborRates: LaborRate[], sched
     billedStart,
     entry.clock_out_at,
     entry.rate_id,
-    scheduleItem?.selected_labor_bonus_ids ?? [],
+    entry.selected_labor_bonus_ids,
     laborRates
   );
 }
@@ -818,14 +824,19 @@ function formFromShow(show: ShowResponse): ShowForm {
       selected_labor_bonus_ids: item.selected_labor_bonus_ids ?? [],
       notes: item.notes ?? "",
     })),
-    labor_entries: (show.labor_entries ?? []).map((entry) => ({
-      id: entry.id,
-      schedule_item_id: entry.schedule_item_id ?? "",
-      person_user_id: entry.person_user_id ?? "",
-      rate_id: entry.rate_id ?? "",
-      clock_in_at: toDatetimeLocal(entry.clock_in_at),
-      clock_out_at: toDatetimeLocal(entry.clock_out_at),
-    })),
+    labor_entries: (show.labor_entries ?? []).map((entry) => {
+      const scheduleItem = show.schedule_items?.find((item) => item.id === entry.schedule_item_id);
+
+      return {
+        id: entry.id,
+        schedule_item_id: entry.schedule_item_id ?? "",
+        person_user_id: entry.person_user_id ?? "",
+        rate_id: entry.rate_id ?? "",
+        selected_labor_bonus_ids: entry.selected_labor_bonus_ids ?? scheduleItem?.selected_labor_bonus_ids ?? [],
+        clock_in_at: toDatetimeLocal(entry.clock_in_at),
+        clock_out_at: toDatetimeLocal(entry.clock_out_at),
+      };
+    }),
     show_equipment_items: (show.show_equipment_items ?? []).map((item) => ({
       id: item.id,
       target_type: item.package_id ? "package" : "equipment",
@@ -1332,6 +1343,24 @@ export default function ShowDetailPage() {
     }));
   }
 
+  function toggleLaborEntryBonus(index: number, bonusId: string, checked: boolean) {
+    setForm((current) => ({
+      ...current,
+      labor_entries: current.labor_entries.map((entry, entryIndex) => {
+        if (entryIndex !== index) return entry;
+
+        const selected = new Set(entry.selected_labor_bonus_ids);
+        if (checked) {
+          selected.add(bonusId);
+        } else {
+          selected.delete(bonusId);
+        }
+
+        return { ...entry, selected_labor_bonus_ids: Array.from(selected) };
+      }),
+    }));
+  }
+
   function removeLaborEntry(index: number) {
     setForm((current) => ({
       ...current,
@@ -1474,6 +1503,7 @@ export default function ShowDetailPage() {
             schedule_item_id: entry.schedule_item_id || null,
             person_user_id: entry.person_user_id || user?.id || null,
             rate_id: entry.rate_id || null,
+            selected_labor_bonus_ids: entry.selected_labor_bonus_ids,
             clock_in_at: fromDatetimeLocal(entry.clock_in_at),
             clock_out_at: fromDatetimeLocal(entry.clock_out_at),
           })),
@@ -1827,7 +1857,7 @@ export default function ShowDetailPage() {
 
               {addingClient && (
                 <div className="mt-4 rounded-xl border border-white/15 bg-black/25 p-4">
-                  <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)]">
+                  <div className="grid gap-4 md:grid-cols-2">
                     <label className="text-sm text-white/75">
                       First name
                       <input
@@ -1842,6 +1872,15 @@ export default function ShowDetailPage() {
                       <input
                         value={newClient.last_name}
                         onChange={(event) => updateNewClientField("last_name", event.target.value)}
+                        className={fieldClass()}
+                      />
+                    </label>
+
+                    <label className="text-sm text-white/75">
+                      Company name
+                      <input
+                        value={newClient.company_name}
+                        onChange={(event) => updateNewClientField("company_name", event.target.value)}
                         className={fieldClass()}
                       />
                     </label>
@@ -1871,7 +1910,7 @@ export default function ShowDetailPage() {
                     <button
                       type="button"
                       onClick={createClient}
-                      disabled={creatingClient || !newClient.first_name.trim()}
+                      disabled={creatingClient || (!newClient.first_name.trim() && !newClient.company_name.trim())}
                       className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {creatingClient ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -2390,6 +2429,8 @@ export default function ShowDetailPage() {
                 {form.labor_entries.map((entry, index) => {
                   const actualHours = hoursBetween(entry.clock_in_at, entry.clock_out_at);
                   const actualCostCents = laborCostForEntry(entry, laborRates, form.schedule_items);
+                  const actualLaborRate = laborRates.find((rate) => rate.id === entry.rate_id);
+                  const availableBonuses = actualLaborRate?.bonuses ?? [];
 
                   return (
                     <div key={entry.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">
@@ -2423,7 +2464,10 @@ export default function ShowDetailPage() {
                           Labor rate
                           <select
                             value={entry.rate_id}
-                            onChange={(event) => updateLaborEntry(index, { rate_id: event.target.value })}
+                            onChange={(event) => updateLaborEntry(index, {
+                              rate_id: event.target.value,
+                              selected_labor_bonus_ids: [],
+                            })}
                             className={`${fieldClass()} h-10`}
                           >
                             <option value="">{laborRates.length === 0 ? "No labor rates available" : "No rate"}</option>
@@ -2447,6 +2491,26 @@ export default function ShowDetailPage() {
                           </button>
                         </div>
                       </div>
+
+                      {availableBonuses.length > 0 && (
+                        <div className="mt-4">
+                          <div className="text-sm font-medium text-white/80">Actual bonuses</div>
+                          <div className="mt-2 grid gap-2 md:grid-cols-2">
+                            {availableBonuses.map((bonus) => (
+                              <label key={bonus.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white/75">
+                                <span>{bonus.name}</span>
+                                <span className="ml-auto text-white/55">{formatCurrencyFromCents(bonus.amount_cents)}</span>
+                                <input
+                                  type="checkbox"
+                                  checked={entry.selected_labor_bonus_ids.includes(bonus.id)}
+                                  onChange={(event) => toggleLaborEntryBonus(index, bonus.id, event.target.checked)}
+                                  className="h-4 w-4 rounded border-white/30 bg-black/30 text-[#f2c94c] focus:ring-[#f2c94c]"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_8rem_8rem]">
                         <label className="text-sm text-white/75">

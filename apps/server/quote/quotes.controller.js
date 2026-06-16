@@ -93,6 +93,7 @@ function normalizeLaborEntries(value, currentUserId) {
     const scheduleItemId = cleanText(rawEntry.schedule_item_id) || null;
     const rateId = cleanText(rawEntry.rate_id) || null;
     const personUserId = cleanText(rawEntry.person_user_id) || currentUserId || null;
+    const selectedLaborBonusIds = normalizeUuidArray(rawEntry.selected_labor_bonus_ids);
     const clockInAt = normalizeTimestamp(rawEntry.clock_in_at);
     const clockOutAt = normalizeTimestamp(rawEntry.clock_out_at);
 
@@ -100,6 +101,7 @@ function normalizeLaborEntries(value, currentUserId) {
     if (scheduleItemId && !uuidPattern.test(scheduleItemId)) return { error: "invalid_labor_schedule_item_id" };
     if (rateId && !uuidPattern.test(rateId)) return { error: "invalid_labor_rate_id" };
     if (personUserId && !uuidPattern.test(personUserId)) return { error: "invalid_labor_person_user_id" };
+    if (!selectedLaborBonusIds) return { error: "invalid_labor_bonus_ids" };
     if (clockInAt === undefined || clockOutAt === undefined) return { error: "invalid_labor_entry_time" };
     if (clockInAt && clockOutAt && new Date(clockOutAt) < new Date(clockInAt)) {
       return { error: "invalid_labor_entry_range" };
@@ -110,6 +112,7 @@ function normalizeLaborEntries(value, currentUserId) {
       scheduleItemId,
       personUserId,
       rateId,
+      selectedLaborBonusIds,
       clockInAt,
       clockOutAt,
     });
@@ -529,7 +532,11 @@ function payableActualStart(entry, rate, scheduleById) {
 
 function formatClientDisplayName(client) {
   const name = [client?.first_name, client?.last_name].filter(Boolean).join(" ").trim();
-  return name || client?.email || "";
+  return name || client?.company_name || client?.email || "";
+}
+
+function formatClientPersonName(client) {
+  return [client?.first_name, client?.last_name].filter(Boolean).join(" ").trim();
 }
 
 function parameterMap(parameters = []) {
@@ -557,6 +564,7 @@ export function buildShowDocument(show, documentType) {
     .map((showClient) => ({
       id: showClient.id,
       name: formatClientDisplayName(showClient) || showClient.email || "Client",
+      company_name: showClient.company_name || "",
       email: showClient.email || "",
     }))
     .filter((recipient) => recipient.id || recipient.email);
@@ -610,7 +618,7 @@ export function buildShowDocument(show, documentType) {
     ? completeActualEntries.flatMap((entry) => {
         const rate = rateById.get(entry.rate_id);
         const scheduleItem = scheduleById.get(entry.schedule_item_id);
-        const selectedBonusIds = scheduleItem?.selected_labor_bonus_ids ?? [];
+        const selectedBonusIds = entry.selected_labor_bonus_ids ?? scheduleItem?.selected_labor_bonus_ids ?? [];
         const billedStart = payableActualStart(entry, rate, scheduleById);
         const description = `${scheduleItem?.item_type || "Actual"} labor${rate?.name ? ` - ${rate.name}` : ""}`;
         return laborBreakdownLines({
@@ -698,6 +706,8 @@ export function buildShowDocument(show, documentType) {
     },
     client: {
       name: clientName,
+      person_name: formatClientPersonName(client),
+      company_name: client?.company_name || "",
       email: client?.email || params.email || "",
       phone: client?.phone || params.phone || "",
       additional_names: additionalClientNames,
@@ -793,6 +803,13 @@ function formatDocumentPercent(value) {
   return Number.isInteger(number) ? String(number) : number.toFixed(2).replace(/\.?0+$/, "");
 }
 
+function formatScheduledType(value) {
+  return String(value || "")
+    .split(" ")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
 function documentTypeLabel(documentType) {
   return {
     quote: "quote",
@@ -803,7 +820,7 @@ function documentTypeLabel(documentType) {
 
 function documentEmailContent(document, recipient = null) {
   const label = documentTypeLabel(document.type);
-  const subject = `${document.title} ${document.number}`;
+  const subject = `${document.title} ${document.number} from Waddell Sound and Lights`;
   const greetingName = recipient?.name || document.client.name || "there";
   const text = [
     `Hi ${greetingName},`,
@@ -811,6 +828,7 @@ function documentEmailContent(document, recipient = null) {
     `Please find the attached ${label}. Let me know if you have any questions, concerns, or notice any errors.`,
     "",
     "Thanks,",
+    "XXXXX",
     "Waddell Sound and Lights",
   ].filter(Boolean).join("\n");
   const html = `
@@ -820,6 +838,7 @@ function documentEmailContent(document, recipient = null) {
         Please find the attached ${escapeHtml(label)}. Let me know if you have any questions, concerns, or notice any errors.
       </p>
       <p style="margin: 0 0 16px;">Thanks,</p>
+      <p style="margin: 0 0 16px;">XXXXX</p>
       <p style="margin: 0;">Waddell Sound and Lights</p>
     </div>
   `;
@@ -1298,10 +1317,11 @@ export function normalizeClientInput(body) {
   const email = cleanText(body.email).toLowerCase() || null;
   const firstName = cleanText(body.first_name) || null;
   const lastName = cleanText(body.last_name) || null;
+  const companyName = cleanText(body.company_name) || null;
   const phone = cleanText(body.phone) || null;
   const hasPhone = Object.prototype.hasOwnProperty.call(body, "phone");
 
-  if (!firstName) return { error: "invalid_client_first_name" };
+  if (!firstName && !companyName) return { error: "invalid_client_name" };
   if (email && !isEmail(email)) return { error: "invalid_client_email" };
 
   return {
@@ -1309,6 +1329,7 @@ export function normalizeClientInput(body) {
       email,
       firstName,
       lastName,
+      companyName,
       phone,
       hasPhone,
     },
@@ -1329,9 +1350,10 @@ export function normalizeClientUserIds(value) {
   return [...new Set(ids)];
 }
 
-export async function getOrCreateClientUser(client, { email, firstName = null, lastName = null, phone = null }) {
+export async function getOrCreateClientUser(client, { email, firstName = null, lastName = null, companyName = null, phone = null }) {
   const cleanEmail = cleanText(email).toLowerCase() || null;
   const cleanPhone = cleanText(phone) || null;
+  const cleanCompanyName = cleanText(companyName) || null;
 
   if (cleanEmail) {
     const existing = await client.query(
@@ -1340,8 +1362,17 @@ export async function getOrCreateClientUser(client, { email, firstName = null, l
     );
 
     if (existing.rows[0]) {
-      if (cleanPhone) {
-        await client.query(`update users set phone = $2 where id = $1`, [existing.rows[0].id, cleanPhone]);
+      if (cleanPhone || cleanCompanyName) {
+        await client.query(
+          `
+            update users
+            set
+              phone = coalesce($2, phone),
+              company_name = coalesce($3, company_name)
+            where id = $1
+          `,
+          [existing.rows[0].id, cleanPhone, cleanCompanyName]
+        );
       }
       return existing.rows[0].id;
     }
@@ -1349,11 +1380,11 @@ export async function getOrCreateClientUser(client, { email, firstName = null, l
 
   const created = await client.query(
     `
-      insert into users (email, first_name, last_name, phone, is_created, created_at)
-      values ($1, $2, $3, $4, false, null)
+      insert into users (email, first_name, last_name, company_name, phone, is_created, created_at)
+      values ($1, $2, $3, $4, $5, false, null)
       returning id
     `,
-    [cleanEmail, firstName, lastName, cleanPhone]
+    [cleanEmail, firstName, lastName, cleanCompanyName, cleanPhone]
   );
 
   return created.rows[0].id;
@@ -1402,11 +1433,12 @@ export async function listClients(req, res) {
           email,
           first_name,
           last_name,
+          company_name,
           phone,
           is_created,
           created_at
         from users
-        order by lower(coalesce(first_name || ' ' || last_name, email)), lower(email)
+        order by lower(coalesce(first_name || ' ' || last_name, company_name, email)), lower(email)
       `
     );
 
@@ -1434,11 +1466,12 @@ export async function createClient(req, res) {
           email = coalesce($4, email),
           first_name = coalesce($2, first_name),
           last_name = coalesce($3, last_name),
+          company_name = coalesce($7, company_name),
           phone = case when $6 then $5 else phone end
         where id = $1
-        returning id, email, first_name, last_name, phone, is_created, created_at
+        returning id, email, first_name, last_name, company_name, phone, is_created, created_at
       `,
-      [clientUserId, input.firstName, input.lastName, input.email, input.phone, input.hasPhone]
+      [clientUserId, input.firstName, input.lastName, input.email, input.phone, input.hasPhone, input.companyName]
     );
 
     await client.query("commit");
@@ -1477,11 +1510,12 @@ export async function updateClient(req, res) {
           email = $2,
           first_name = $3,
           last_name = $4,
+          company_name = $7,
           phone = case when $6 then $5 else phone end
         where id = $1
-        returning id, email, first_name, last_name, phone, is_created, created_at
+        returning id, email, first_name, last_name, company_name, phone, is_created, created_at
       `,
-      [id, input.email, input.firstName, input.lastName, input.phone, input.hasPhone]
+      [id, input.email, input.firstName, input.lastName, input.phone, input.hasPhone, input.companyName]
     );
 
     return res.json({ client: result.rows[0] });
@@ -2804,6 +2838,7 @@ async function selectShowById(showId) {
           u.first_name as person_first_name,
           u.last_name as person_last_name,
           sle.rate_id,
+          sle.selected_labor_bonus_ids,
           sle.clock_in_at,
           sle.clock_out_at,
           sle.created_at,
@@ -2942,6 +2977,7 @@ async function selectShowById(showId) {
           u.email,
           u.first_name,
           u.last_name,
+          u.company_name,
           u.phone,
           u.is_created,
           u.created_at
@@ -2949,7 +2985,7 @@ async function selectShowById(showId) {
         join shows s on s.id = sc.show_id
         join users u on u.id = sc.client_user_id
         where sc.show_id = $1
-        order by (u.id = s.client_user_id) desc, sc.created_at, lower(coalesce(u.first_name || ' ' || u.last_name, u.email)), lower(u.email)
+        order by (u.id = s.client_user_id) desc, sc.created_at, lower(coalesce(u.first_name || ' ' || u.last_name, u.company_name, u.email)), lower(u.email)
       `,
       [showId]
     ),
@@ -2960,11 +2996,12 @@ async function selectShowById(showId) {
           email,
           first_name,
           last_name,
+          company_name,
           phone,
           is_created,
           created_at
         from users
-        order by lower(coalesce(first_name || ' ' || last_name, email)), lower(email)
+        order by lower(coalesce(first_name || ' ' || last_name, company_name, email)), lower(email)
       `
     ),
     pool.query(
@@ -3154,6 +3191,7 @@ export async function clockShowLabor(req, res) {
   const laborEntryId = cleanText(req.body?.labor_entry_id);
   const scheduleItemId = cleanText(req.body?.schedule_item_id) || null;
   const rateId = cleanText(req.body?.rate_id) || null;
+  let selectedLaborBonusIds = [];
 
   if (!currentUserId || !uuidPattern.test(currentUserId)) return res.status(401).json({ error: "unauthorized" });
   if (!["clock_in", "clock_out"].includes(action)) return res.status(400).json({ error: "invalid_clock_action" });
@@ -3174,13 +3212,14 @@ export async function clockShowLabor(req, res) {
 
     if (scheduleItemId) {
       const scheduleResult = await client.query(
-        `select id from show_schedule_items where id = $1 and show_id = $2`,
+        `select id, selected_labor_bonus_ids from show_schedule_items where id = $1 and show_id = $2`,
         [scheduleItemId, showId]
       );
       if (scheduleResult.rowCount === 0) {
         await client.query("rollback");
         return res.status(400).json({ error: "invalid_labor_schedule_item_id" });
       }
+      selectedLaborBonusIds = scheduleResult.rows[0].selected_labor_bonus_ids ?? [];
     }
 
     if (action === "clock_in") {
@@ -3205,17 +3244,18 @@ export async function clockShowLabor(req, res) {
               schedule_item_id,
               person_user_id,
               rate_id,
-              clock_in_at
+              clock_in_at,
+              selected_labor_bonus_ids
             )
-            values ($1, $2, $3, $4, now())
+            values ($1, $2, $3, $4, now(), $5::uuid[])
           `,
-          [showId, scheduleItemId, currentUserId, rateId]
+          [showId, scheduleItemId, currentUserId, rateId, selectedLaborBonusIds]
         );
       }
     } else {
       const currentScheduleResult = await client.query(
         `
-          select id, labor_rate_id, starts_at
+          select id, labor_rate_id, starts_at, selected_labor_bonus_ids
           from show_schedule_items
           where show_id = $1
             and starts_at is not null
@@ -3248,6 +3288,7 @@ export async function clockShowLabor(req, res) {
             rate_id = coalesce($6, rate_id),
             clock_in_at = $4::timestamptz - interval '15 minutes',
             clock_out_at = now(),
+            selected_labor_bonus_ids = $7::uuid[],
             updated_at = now()
           where show_id = $1
             and clock_out_at is null
@@ -3265,6 +3306,7 @@ export async function clockShowLabor(req, res) {
           currentScheduleItem.starts_at,
           currentScheduleItem.id,
           currentScheduleItem.labor_rate_id,
+          currentScheduleItem.selected_labor_bonus_ids ?? [],
         ]
       );
 
@@ -3277,9 +3319,10 @@ export async function clockShowLabor(req, res) {
               person_user_id,
               rate_id,
               clock_in_at,
-              clock_out_at
+              clock_out_at,
+              selected_labor_bonus_ids
             )
-            values ($1, $2, $3, $4, $5::timestamptz - interval '15 minutes', now())
+            values ($1, $2, $3, $4, $5::timestamptz - interval '15 minutes', now(), $6::uuid[])
           `,
           [
             showId,
@@ -3287,6 +3330,7 @@ export async function clockShowLabor(req, res) {
             currentUserId,
             currentScheduleItem.labor_rate_id,
             currentScheduleItem.starts_at,
+            currentScheduleItem.selected_labor_bonus_ids ?? [],
           ]
         );
       }
@@ -3568,6 +3612,7 @@ export async function updateShow(req, res) {
                 rate_id = $5,
                 clock_in_at = $6::timestamptz,
                 clock_out_at = $7::timestamptz,
+                selected_labor_bonus_ids = $8::uuid[],
                 updated_at = now()
               where show_id = $1
                 and id = $2
@@ -3580,6 +3625,7 @@ export async function updateShow(req, res) {
               entry.rateId,
               entry.clockInAt,
               entry.clockOutAt,
+              entry.selectedLaborBonusIds,
             ]
           );
         } else {
@@ -3591,9 +3637,10 @@ export async function updateShow(req, res) {
                 person_user_id,
                 rate_id,
                 clock_in_at,
-                clock_out_at
+                clock_out_at,
+                selected_labor_bonus_ids
               )
-              values ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz)
+              values ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, $7::uuid[])
             `,
             [
               showId,
@@ -3602,6 +3649,7 @@ export async function updateShow(req, res) {
               entry.rateId,
               entry.clockInAt,
               entry.clockOutAt,
+              entry.selectedLaborBonusIds,
             ]
           );
         }
