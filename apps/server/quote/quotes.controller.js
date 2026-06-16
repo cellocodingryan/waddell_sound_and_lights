@@ -2559,6 +2559,14 @@ export async function listShows(req, res) {
             max(starts_at::date) filter (where starts_at is not null) as latest_schedule_date
           from show_schedule_items
           group by show_id
+        ),
+        first_schedule as (
+          select distinct on (ssi.show_id)
+            ssi.show_id,
+            lr.name as first_schedule_role
+          from show_schedule_items ssi
+          left join labor_rates lr on lr.id = ssi.labor_rate_id
+          order by ssi.show_id, ssi.sort_order, ssi.starts_at nulls last, ssi.created_at
         )
         select
           s.id,
@@ -2578,11 +2586,13 @@ export async function listShows(req, res) {
           params.requested_service,
           params.requested_package,
           params.notes,
+          first_schedule.first_schedule_role,
           coalesce(schedule.latest_schedule_date, params.event_date) as event_date
         from shows s
         left join venues v on v.id = s.venue_id
         left join params on params.show_id = s.id
         left join schedule on schedule.show_id = s.id
+        left join first_schedule on first_schedule.show_id = s.id
         where ${whereByView[view]}
         order by ${orderByView[view]}
       `

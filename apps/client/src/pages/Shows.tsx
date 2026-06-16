@@ -19,6 +19,7 @@ type ShowRow = {
   contact_phone: string | null;
   location: string | null;
   notes: string | null;
+  first_schedule_role: string | null;
   event_date: string | null;
 };
 
@@ -99,6 +100,14 @@ function localDateFromFile(file: File) {
 function timestampFromFile(file: File) {
   const date = new Date(file.lastModified);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+function displayTitleForShow(show: ShowRow) {
+  if (show.title) return show.title;
+  if (!show.first_schedule_role) return "Untitled show";
+
+  const titleLocation = show.venue_name || show.location_text || "Location TBD";
+  return `${show.first_schedule_role}@${titleLocation}`;
 }
 
 export default function ShowsPage({ view }: { view: ShowView }) {
@@ -376,7 +385,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
             <div className="divide-y divide-white/10">
               {shows.map((show) => {
                 const location = show.venue_name || show.location || show.location_text || "Location TBD";
-                const title = show.title || show.contact_name || "Untitled show";
+                const title = displayTitleForShow(show);
 
                 return (
                   <article key={show.id} className="grid gap-4 p-4 md:grid-cols-[12rem_minmax(0,1fr)_minmax(10rem,16rem)] md:p-5">
