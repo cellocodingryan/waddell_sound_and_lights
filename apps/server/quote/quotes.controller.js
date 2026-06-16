@@ -1,8 +1,10 @@
 // src/api/quotes.controller.js
 import { execFile } from "child_process";
+import { readFileSync } from "fs";
 import { access, mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import os from "os";
 import path from "path";
+import { fileURLToPath } from "url";
 import { promisify } from "util";
 import { pool } from "../db/pool.js"; // adjust to your pool export
 import { logRequestError } from "../utils/logging.js";
@@ -15,6 +17,8 @@ import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCale
 const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const signatureImagePath = path.resolve(__dirname, "../../client/public/images/signature-trimmed.png");
 
 const allowedService = new Set(["sound", "lighting", "both"]);
 const allowedPkg = new Set(["essentials", "lights-sound", "showcase", "custom"]);
@@ -638,6 +642,15 @@ function dateOnly(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
 }
 
+function signatureImageDataUrl() {
+  try {
+    const image = readFileSync(signatureImagePath);
+    return `data:image/png;base64,${image.toString("base64")}`;
+  } catch {
+    return "";
+  }
+}
+
 export function buildShowDocument(show, documentType, displayOptions = documentDisplayOptionsFromSource()) {
   const params = parameterMap(show.parameters);
   const today = new Date();
@@ -791,6 +804,7 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
     company: {
       name: "Waddell Sound and Lights",
       tagline: "Live Event Production",
+      signature_image_data_url: signatureImageDataUrl(),
     },
     display_options: displayOptions,
     client: {
@@ -913,16 +927,33 @@ function documentDisplayOptionsFromSource(source = {}) {
   };
 }
 
+function firstNameForGreeting(value) {
+  const text = cleanText(value);
+  if (!text) return "";
+
+  const withoutEmailSuffix = text.replace(/\s*\([^)]*@[^)]*\)\s*$/, "").trim();
+  return withoutEmailSuffix.split(/\s+/)[0] || "";
+}
+
 function documentEmailContent(document, recipient = null) {
   const label = documentTypeLabel(document.type);
-  const subject = `${document.title} ${document.number} from Waddell Sound and Lights`;
-  const greetingName = recipient?.name || document.client.name || "there";
+  const subject = `${formatScheduledType(label)} ${document.number} from Waddell Sound and Lights`;
+  const greetingName = firstNameForGreeting(recipient?.name || document.client.person_name || document.client.name) || "there";
+  const eventPhrase = document.show.event_date
+    ? `for your event on ${formatDocumentDate(document.show.event_date)}`
+    : "for your event";
+  const bodyText = document.type === "invoice"
+    ? `I attached the ${label} ${eventPhrase}. When you have a chance, please review it and send payment using one of the payment methods listed on the invoice.`
+    : `I attached the ${label} ${eventPhrase}. Take a look when you have a chance, and feel free to send over any questions or changes you want me to make.`;
+  const closingText = document.type === "invoice"
+    ? "Thanks again,"
+    : "Thanks, and looking forward to it,";
   const text = [
     `Hi ${greetingName},`,
     "",
-    `Please find the attached ${label}. Let me know if you have any questions, concerns, or notice any errors.`,
+    bodyText,
     "",
-    "Thanks,",
+    closingText,
     "XXXXX",
     "Waddell Sound and Lights",
   ].filter(Boolean).join("\n");
@@ -930,9 +961,9 @@ function documentEmailContent(document, recipient = null) {
     <div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #222;">
       <p style="margin: 0 0 16px;">Hi ${escapeHtml(greetingName)},</p>
       <p style="margin: 0 0 16px;">
-        Please find the attached ${escapeHtml(label)}. Let me know if you have any questions, concerns, or notice any errors.
+        ${escapeHtml(bodyText)}
       </p>
-      <p style="margin: 0 0 16px;">Thanks,</p>
+      <p style="margin: 0 0 16px;">${escapeHtml(closingText)}</p>
       <p style="margin: 0 0 16px;">XXXXX</p>
       <p style="margin: 0;">Waddell Sound and Lights</p>
     </div>
@@ -1020,7 +1051,7 @@ function documentHtml(document) {
   ` : "";
   const contractSignature = document.type === "contract" ? `
     <section class="signatures keep">
-      <div><span></span><strong>Waddell Sound and Lights</strong><span></span><small>Date</small></div>
+      <div><span class="signature-line">${document.company.signature_image_data_url ? `<img class="signature-image" src="${escapeHtml(document.company.signature_image_data_url)}" alt="XXXXX signature">` : ""}</span><strong>Waddell Sound and Lights</strong><span></span><small>Date</small></div>
       <div><span></span><strong>${escapeHtml(document.client.name)}</strong><span></span><small>Date</small></div>
     </section>
   ` : "";
@@ -1064,6 +1095,8 @@ function documentHtml(document) {
     .payment-methods ul { margin: 6px 0 0; padding-left: 20px; }
     .signatures { display: grid; gap: 48px; grid-template-columns: 1fr 1fr; margin-top: 48px; }
     .signatures span { border-bottom: 1px solid #737373; display: block; height: 48px; }
+    .signatures .signature-line { align-items: flex-end; display: flex; overflow: visible; padding: 0 0 2px 4px; }
+    .signatures .signature-image { display: block; max-height: 38px; object-fit: contain; object-position: left bottom; width: 340px; }
     .signatures small { color: #737373; display: block; margin-top: 8px; }
   </style>
 </head>

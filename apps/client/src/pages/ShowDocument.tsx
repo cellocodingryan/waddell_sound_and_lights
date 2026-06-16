@@ -58,6 +58,7 @@ type ShowDocument = {
   company: {
     name: string;
     tagline: string;
+    signature_image_data_url?: string;
   };
   display_options?: {
     show_line_costs: boolean;
@@ -856,7 +857,19 @@ export default function ShowDocumentPage() {
               {document.type === "contract" && (
                 <div className="mt-12 grid gap-x-12 gap-y-10 sm:grid-cols-2">
                   <div>
-                    <div className="h-12 border-b border-neutral-500" />
+                    <div className="flex h-[48px] items-end border-b border-neutral-500 px-1 pb-0.5">
+                      {document.company.signature_image_data_url ? (
+                        <img
+                          src={document.company.signature_image_data_url}
+                          alt="XXXXX signature"
+                          className="max-h-[38px] w-[340px] object-contain object-left-bottom"
+                        />
+                      ) : (
+                        <span className="font-['Snell_Roundhand','Zapfino','Apple_Chancery','Brush_Script_MT','Segoe_Script',cursive] text-[2.45rem] italic leading-none text-neutral-800">
+                          XXXXX
+                        </span>
+                      )}
+                    </div>
                     <div className="mt-2 text-sm font-medium">Waddell Sound and Lights</div>
                     <div className="mt-4 h-8 border-b border-neutral-500" />
                     <div className="mt-2 text-xs text-neutral-500">Date</div>
