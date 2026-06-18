@@ -18,8 +18,7 @@ const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const signatureImagePath = path.resolve(__dirname, "../../client/public/images/signature-trimmed.png");
-
+const signatureImagePath = path.resolve(__dirname, "../../client/dist/images/signature-trimmed.png");
 const allowedService = new Set(["sound", "lighting", "both"]);
 const allowedPkg = new Set(["essentials", "lights-sound", "showcase", "custom"]);
 const allowedShowStatus = new Set(["QUOTE", "CONFIRMED", "CANCELLED"]);
@@ -647,6 +646,7 @@ function signatureImageDataUrl() {
     const image = readFileSync(signatureImagePath);
     return `data:image/png;base64,${image.toString("base64")}`;
   } catch {
+    console.log("the file is not there");
     return "";
   }
 }
@@ -1051,7 +1051,7 @@ function documentHtml(document) {
   ` : "";
   const contractSignature = document.type === "contract" ? `
     <section class="signatures keep">
-      <div><span class="signature-line">${document.company.signature_image_data_url ? `<img class="signature-image" src="${escapeHtml(document.company.signature_image_data_url)}" alt="XXXXX signature">` : ""}</span><strong>Waddell Sound and Lights</strong><span></span><small>Date</small></div>
+      <div><span class="signature-line">${document.company.signature_image_data_url ? `<img class="signature-image" src="${escapeHtml(document.company.signature_image_data_url)}" alt="XXXXX signature">` : ""}</span><strong>XXXXX</strong><span></span><small>Date</small></div>
       <div><span></span><strong>${escapeHtml(document.client.name)}</strong><span></span><small>Date</small></div>
     </section>
   ` : "";

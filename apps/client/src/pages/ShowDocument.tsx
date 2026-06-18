@@ -870,7 +870,7 @@ export default function ShowDocumentPage() {
                         </span>
                       )}
                     </div>
-                    <div className="mt-2 text-sm font-medium">Waddell Sound and Lights</div>
+                    <div className="mt-2 text-sm font-medium">XXXXX</div>
                     <div className="mt-4 h-8 border-b border-neutral-500" />
                     <div className="mt-2 text-xs text-neutral-500">Date</div>
                   </div>
