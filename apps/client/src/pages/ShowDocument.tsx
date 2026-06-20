@@ -871,7 +871,9 @@ export default function ShowDocumentPage() {
                       )}
                     </div>
                     <div className="mt-2 text-sm font-medium">XXXXX</div>
-                    <div className="mt-4 h-8 border-b border-neutral-500" />
+                    <div className="mt-4 flex h-8 items-end border-b border-neutral-500 px-1 pb-1 text-sm text-neutral-800">
+                      {formatDate(document.issue_date)}
+                    </div>
                     <div className="mt-2 text-xs text-neutral-500">Date</div>
                   </div>
                   <div>

@@ -1051,7 +1051,7 @@ function documentHtml(document) {
   ` : "";
   const contractSignature = document.type === "contract" ? `
     <section class="signatures keep">
-      <div><span class="signature-line">${document.company.signature_image_data_url ? `<img class="signature-image" src="${escapeHtml(document.company.signature_image_data_url)}" alt="XXXXX signature">` : ""}</span><strong>XXXXX</strong><span></span><small>Date</small></div>
+      <div><span class="signature-line">${document.company.signature_image_data_url ? `<img class="signature-image" src="${escapeHtml(document.company.signature_image_data_url)}" alt="XXXXX signature">` : ""}</span><strong>XXXXX</strong><span class="date-line">${escapeHtml(formatDocumentDate(document.issue_date))}</span><small>Date</small></div>
       <div><span></span><strong>${escapeHtml(document.client.name)}</strong><span></span><small>Date</small></div>
     </section>
   ` : "";
@@ -1096,6 +1096,7 @@ function documentHtml(document) {
     .signatures { display: grid; gap: 48px; grid-template-columns: 1fr 1fr; margin-top: 48px; }
     .signatures span { border-bottom: 1px solid #737373; display: block; height: 48px; }
     .signatures .signature-line { align-items: flex-end; display: flex; overflow: visible; padding: 0 0 2px 4px; }
+    .signatures .date-line { align-items: flex-end; display: flex; font-size: 14px; height: 32px; padding: 0 0 6px 4px; }
     .signatures .signature-image { display: block; max-height: 38px; object-fit: contain; object-position: left bottom; width: 340px; }
     .signatures small { color: #737373; display: block; margin-top: 8px; }
   </style>
