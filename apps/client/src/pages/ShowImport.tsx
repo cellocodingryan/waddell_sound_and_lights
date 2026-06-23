@@ -427,6 +427,56 @@ function toDateTime(dateValue: string, timeValue: string, dateTimeValue: string)
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
+function addDaysToDateText(dateValue: string, days: number) {
+  const date = normalizeDateText(dateValue);
+  if (!date) return "";
+
+  const parsed = new Date(`${date} 00:00`);
+  if (Number.isNaN(parsed.getTime())) return date;
+
+  parsed.setDate(parsed.getDate() + days);
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, "0");
+  const day = String(parsed.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function dateTextFromIso(value: string) {
+  if (!value) return "";
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "";
+
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, "0");
+  const day = String(parsed.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function endDateTimeForRow(row: CsvRow, draft: ImportDraft) {
+  const endDateTime = valueFor(row, draft, "endDateTime");
+  const endDate = valueFor(row, draft, "endDate");
+  const endTime = valueFor(row, draft, "endTime");
+
+  if (!endDateTime.trim() && !endDate.trim() && !endTime.trim()) return null;
+
+  if (endDateTime.trim() || endDate.trim()) return toDateTime(endDate, endTime, endDateTime);
+
+  const startDateTime = toDateTime(
+    valueFor(row, draft, "startDate"),
+    valueFor(row, draft, "startTime"),
+    valueFor(row, draft, "startDateTime")
+  );
+  const startDate = valueFor(row, draft, "startDate") || dateTextFromIso(startDateTime ?? "");
+  const sameDayEndDateTime = toDateTime(startDate, endTime, "");
+
+  if (startDateTime && sameDayEndDateTime && new Date(sameDayEndDateTime) < new Date(startDateTime)) {
+    return toDateTime(addDaysToDateText(startDate, 1), endTime, "");
+  }
+
+  return sameDayEndDateTime;
+}
+
 function formatClientName(client: Client) {
   return [client.first_name, client.last_name].filter(Boolean).join(" ").trim() || client.company_name || client.email || "";
 }
@@ -451,6 +501,21 @@ function numberFromText(value: string) {
 
 function displayCell(value: string) {
   return value || "—";
+}
+
+function uniqueGroupName(baseName: string, rows: CsvRow[]) {
+  const normalizedBaseName = baseName.trim();
+  const existingNames = new Set(rows.map((row) => row.groupId).filter(Boolean));
+  if (!existingNames.has(normalizedBaseName)) return normalizedBaseName;
+
+  let suffix = 2;
+  let nextName = `${normalizedBaseName} (${suffix})`;
+  while (existingNames.has(nextName)) {
+    suffix += 1;
+    nextName = `${normalizedBaseName} (${suffix})`;
+  }
+
+  return nextName;
 }
 
 export default function ShowImportPage() {
@@ -649,14 +714,17 @@ export default function ShowImportPage() {
     if (selectedRowIds.length === 0) return;
     const firstRow = selectedRows[0];
     const fallbackName = firstRow ? valueFor(firstRow, draft, "showTitle") || `Imported show ${groupedRows.length + 1}` : `Imported show ${groupedRows.length + 1}`;
-    const nextGroupId = (groupName.trim() || fallbackName).trim();
+    const requestedGroupName = (groupName.trim() || fallbackName).trim();
 
-    setDraft((current) => ({
-      ...current,
-      rows: current.rows.map((row) => (
-        selectedRowIds.includes(row.id) ? { ...row, groupId: nextGroupId } : row
-      )),
-    }));
+    setDraft((current) => {
+      const nextGroupId = uniqueGroupName(requestedGroupName, current.rows);
+      return {
+        ...current,
+        rows: current.rows.map((row) => (
+          selectedRowIds.includes(row.id) ? { ...row, groupId: nextGroupId } : row
+        )),
+      };
+    });
     setSelectedRowIds([]);
     setGroupName("");
     setSavedMessage("Rows grouped into one show.");
@@ -755,7 +823,7 @@ export default function ShowImportPage() {
 
       for (const group of pendingGroups) {
         const firstRow = group.rows[0];
-        const title = valueFor(firstRow, draft, "showTitle") || group.id;
+        const title = group.id;
         const status = normalizeStatus(valueFor(firstRow, draft, "status"), draft.defaultStatus);
         const { venueId, locationText } = venueFor(group.rows);
         const clientId = await clientIdFor(group.rows, knownClients);
@@ -790,11 +858,7 @@ export default function ShowImportPage() {
             valueFor(row, draft, "startTime"),
             valueFor(row, draft, "startDateTime")
           ),
-          ends_at: toDateTime(
-            valueFor(row, draft, "endDate") || valueFor(row, draft, "startDate"),
-            valueFor(row, draft, "endTime"),
-            valueFor(row, draft, "endDateTime")
-          ),
+          ends_at: endDateTimeForRow(row, draft),
           labor_rate_id: laborRateIdFor(row),
           selected_labor_bonus_ids: [],
           notes: valueFor(row, draft, "notes"),
@@ -818,9 +882,22 @@ export default function ShowImportPage() {
             show_equipment_items: [],
           }),
         });
+        const patchData = await patchRes.json().catch(() => ({}));
+
+        if (!patchRes.ok && patchData.error === "google_calendar_sync_failed" && patchData.show?.id) {
+          setDraft((current) => ({
+            ...current,
+            rows: current.rows.map((row) => (
+              row.groupId === group.id ? { ...row, importedShowId: showId } : row
+            )),
+          }));
+          setError(`Imported ${title} and saved its schedule, but Google Calendar sync failed.`);
+          continue;
+        }
 
         if (!patchRes.ok) {
-          throw new Error(`Created ${title}, but could not save its schedule.`);
+          const reason = typeof patchData.error === "string" ? ` (${patchData.error})` : "";
+          throw new Error(`Created ${title}, but could not save its schedule${reason}.`);
         }
 
         setDraft((current) => ({
@@ -1086,7 +1163,7 @@ export default function ShowImportPage() {
                   <article key={group.id} className="rounded-xl border border-white/15 bg-black/25 p-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <h3 className="truncate text-sm font-semibold">{valueFor(firstRow, draft, "showTitle") || group.id}</h3>
+                        <h3 className="truncate text-sm font-semibold">{group.id}</h3>
                         <p className="mt-1 text-xs text-white/55">
                           {group.rows.length} schedule item{group.rows.length === 1 ? "" : "s"}
                         </p>
