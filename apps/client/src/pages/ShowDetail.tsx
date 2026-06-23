@@ -34,6 +34,8 @@ type ShowForm = {
   location_text: string;
   subtotal_override: string;
   discount_percent: string;
+  paid_amount: string;
+  paid_in_full: boolean;
   parameters: Record<string, string>;
   schedule_items: ScheduleItemForm[];
   labor_entries: LaborEntryForm[];
@@ -211,6 +213,8 @@ type ShowResponse = {
   location_text?: string | null;
   subtotal_override_cents?: number | null;
   discount_percent?: string | number | null;
+  paid_amount_cents?: number | null;
+  paid_in_full?: boolean | null;
   created_at?: string;
   updated_at?: string;
   venue_name?: string | null;
@@ -234,6 +238,8 @@ const emptyForm: ShowForm = {
   location_text: "",
   subtotal_override: "",
   discount_percent: "0",
+  paid_amount: "",
+  paid_in_full: false,
   parameters: {},
   schedule_items: [],
   labor_entries: [],
@@ -425,7 +431,7 @@ function normalizeScheduleDateTime(item: ScheduleItemForm, laborRates: LaborRate
   let endYear = item.end_year || startYear;
   const endTime = item.end_time;
   const startDatePart = parseMonthDay(startDate, parseScheduleYear(startYear));
-  let startsAt = startDatePart && startTime ? `${startDatePart}T${startTime}` : "";
+  const startsAt = startDatePart && startTime ? `${startDatePart}T${startTime}` : "";
   const previousAutoEndAt = item.auto_end_at;
   let autoEndAt = "";
 
@@ -881,6 +887,8 @@ function formFromShow(show: ShowResponse): ShowForm {
     location_text: show.location_text ?? "",
     subtotal_override: dollarsFromCents(show.subtotal_override_cents),
     discount_percent: String(show.discount_percent ?? 0),
+    paid_amount: dollarsFromCents(show.paid_amount_cents),
+    paid_in_full: Boolean(show.paid_in_full),
     parameters: Object.fromEntries(
       (show.parameters ?? []).map((parameter) => [parameter.key, parameter.value ?? ""])
     ),
@@ -998,6 +1006,8 @@ export default function ShowDetailPage() {
   const discountPercent = Math.min(Math.max(numberFromInput(form.discount_percent), 0), 100);
   const discountCents = Math.round(effectiveSubtotalCents * (discountPercent / 100));
   const totalCents = Math.max(effectiveSubtotalCents - discountCents, 0);
+  const paidAmountCents = centsFromDollars(form.paid_amount) ?? 0;
+  const balanceDueCents = form.paid_in_full ? 0 : Math.max(totalCents - paidAmountCents, 0);
   const selectedClients = clients.filter((client) => form.client_user_ids.includes(client.id));
   const availableClients = clients.filter((client) => !form.client_user_ids.includes(client.id));
   const openLaborEntry = form.labor_entries.find((entry) => entry.clock_in_at && !entry.clock_out_at);
@@ -1573,6 +1583,8 @@ export default function ShowDetailPage() {
           ...form,
           subtotal_override_cents: centsFromDollars(form.subtotal_override),
           discount_percent: numberFromInput(form.discount_percent),
+          paid_amount_cents: centsFromDollars(form.paid_amount) ?? 0,
+          paid_in_full: form.paid_in_full,
           schedule_items: form.schedule_items.map((item) => ({
             id: item.id,
             item_type: item.item_type,
@@ -2839,6 +2851,37 @@ export default function ShowDetailPage() {
                       <span>Total</span>
                       <span>{formatCurrencyFromCents(totalCents)}</span>
                     </div>
+                  </div>
+
+                </div>
+              </div>
+
+              <div className="mt-4 rounded-xl border border-white/15 bg-black/20 px-4 py-3">
+                <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(12rem,auto)_minmax(10rem,auto)] md:items-end">
+                  <label className="text-sm text-white/75">
+                    Amount paid
+                    <input
+                      value={form.paid_amount}
+                      onChange={(event) => updateField("paid_amount", event.target.value)}
+                      className={`${fieldClass()} h-10`}
+                      inputMode="decimal"
+                      placeholder="0.00"
+                    />
+                  </label>
+
+                  <label className="flex min-h-10 items-center gap-3 rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white/75">
+                    <input
+                      type="checkbox"
+                      checked={form.paid_in_full}
+                      onChange={(event) => updateField("paid_in_full", event.target.checked)}
+                      className="h-4 w-4"
+                    />
+                    Paid in full
+                  </label>
+
+                  <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2">
+                    <div className="text-xs uppercase tracking-wide text-white/45">Balance due</div>
+                    <div className="mt-1 text-lg font-semibold text-white">{formatCurrencyFromCents(balanceDueCents)}</div>
                   </div>
                 </div>
               </div>

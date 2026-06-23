@@ -116,6 +116,12 @@ alter table shows
   add column if not exists discount_percent numeric(5,2) not null default 0;
 
 alter table shows
+  add column if not exists paid_amount_cents int not null default 0;
+
+alter table shows
+  add column if not exists paid_in_full boolean not null default false;
+
+alter table shows
   add column if not exists deleted_at timestamptz;
 
 alter table shows
@@ -131,6 +137,13 @@ alter table shows
 alter table shows
   add constraint shows_discount_percent_check
   check (discount_percent >= 0 and discount_percent <= 100);
+
+alter table shows
+  drop constraint if exists shows_paid_amount_cents_check;
+
+alter table shows
+  add constraint shows_paid_amount_cents_check
+  check (paid_amount_cents >= 0);
 
 create table if not exists show_clients (
   show_id uuid not null references shows(id) on delete cascade,

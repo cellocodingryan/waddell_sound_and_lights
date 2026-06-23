@@ -2734,6 +2734,8 @@ export async function listShows(req, res) {
           s.location_text,
           s.subtotal_override_cents,
           s.discount_percent,
+          s.paid_amount_cents,
+          s.paid_in_full,
           s.deleted_at,
           s.created_at,
           s.updated_at,
@@ -2950,6 +2952,8 @@ async function selectShowById(showId) {
           s.location_text,
           s.subtotal_override_cents,
           s.discount_percent,
+          s.paid_amount_cents,
+          s.paid_in_full,
           s.deleted_at,
           s.created_at,
           s.updated_at,
@@ -3541,6 +3545,8 @@ export async function updateShow(req, res) {
   const clientUserIds = normalizeClientUserIds(body.client_user_ids);
   const subtotalOverrideCents = normalizeOptionalMoneyCents(body.subtotal_override_cents);
   const discountPercent = normalizeDiscountPercent(body.discount_percent);
+  const paidAmountCents = normalizeMoneyCents(body.paid_amount_cents ?? 0);
+  const paidInFull = body.paid_in_full === true;
 
   if (!allowedShowStatus.has(status)) {
     return res.status(400).json({ error: "invalid_status" });
@@ -3552,6 +3558,10 @@ export async function updateShow(req, res) {
 
   if (discountPercent === undefined) {
     return res.status(400).json({ error: "invalid_discount_percent" });
+  }
+
+  if (paidAmountCents === undefined) {
+    return res.status(400).json({ error: "invalid_paid_amount" });
   }
 
   if (venueId && !uuidPattern.test(venueId)) {
@@ -3600,11 +3610,24 @@ export async function updateShow(req, res) {
           client_user_id = $8,
           subtotal_override_cents = $6,
           discount_percent = $7,
+          paid_amount_cents = $9,
+          paid_in_full = $10,
           updated_at = now()
         where id = $1
         returning id
       `,
-      [showId, title, status, locationText, venueId, subtotalOverrideCents, discountPercent, clientUserIds[0] ?? null]
+      [
+        showId,
+        title,
+        status,
+        locationText,
+        venueId,
+        subtotalOverrideCents,
+        discountPercent,
+        clientUserIds[0] ?? null,
+        paidAmountCents,
+        paidInFull,
+      ]
     );
 
     if (updateResult.rowCount === 0) {

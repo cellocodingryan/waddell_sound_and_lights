@@ -11,6 +11,8 @@ type ShowRow = {
   title: string | null;
   status: string;
   location_text: string | null;
+  paid_amount_cents: number | null;
+  paid_in_full: boolean;
   created_at: string;
   deleted_at: string | null;
   venue_name: string | null;
@@ -84,6 +86,13 @@ function formatDate(value: string | null) {
     day: "numeric",
     year: "numeric",
   }).format(parsed);
+}
+
+function formatCurrencyFromCents(cents: number | null | undefined) {
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+  }).format((cents ?? 0) / 100);
 }
 
 function pad2(value: number) {
@@ -439,6 +448,15 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                           Invoice sent
                         </div>
                       )}
+                      {show.paid_in_full ? (
+                        <div className="mt-2 w-fit rounded-full border border-teal-300/30 bg-teal-400/10 px-2 py-1 text-xs text-teal-100">
+                          Paid in full
+                        </div>
+                      ) : Number(show.paid_amount_cents ?? 0) > 0 ? (
+                        <div className="mt-2 w-fit rounded-full border border-amber-300/30 bg-amber-400/10 px-2 py-1 text-xs text-amber-100">
+                          Paid {formatCurrencyFromCents(show.paid_amount_cents)}
+                        </div>
+                      ) : null}
                       <div className="mt-2 text-xs text-white/45">
                         Created {new Date(show.created_at).toLocaleDateString()}
                       </div>
