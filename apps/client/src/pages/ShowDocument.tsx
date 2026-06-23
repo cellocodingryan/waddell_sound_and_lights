@@ -518,8 +518,9 @@ export default function ShowDocumentPage() {
       if (signal?.aborted || err instanceof DOMException && err.name === "AbortError") return;
       setError("Unable to reach the server.");
     } finally {
-      if (signal?.aborted) return;
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   }, [documentType, id]);
 
@@ -536,6 +537,17 @@ export default function ShowDocumentPage() {
 
   async function sendDocumentToClient(recipient: DocumentRecipient) {
     if (!id || !document) return;
+
+    const latestSend = latestSendByRecipient.get(recipient.id);
+    if (latestSend) {
+      const recipientLabel = recipient.name || recipient.email || "this client";
+      const sentLabel = formatShortDateTime(latestSend.sent_at) || "before";
+      const shouldSendAgain = window.confirm(
+        `This ${document.title.toLowerCase()} was already sent to ${recipientLabel} on ${sentLabel}.\n\nSend it again?`,
+      );
+
+      if (!shouldSendAgain) return;
+    }
 
     setSendStatus("sending");
     setSendingRecipientId(recipient.id);
