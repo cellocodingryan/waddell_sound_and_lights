@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, Plus, ReceiptText, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
+import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, Pencil, Plus, ReceiptText, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
@@ -121,6 +121,10 @@ function displayTitleForShow(show: ShowRow) {
 
   const titleLocation = show.venue_name || show.location_text || "Location TBD";
   return `${show.first_schedule_role}@${titleLocation}`;
+}
+
+function isInteractiveClickTarget(target: EventTarget | null) {
+  return target instanceof HTMLElement && Boolean(target.closest("a, button, input, label, select, textarea"));
 }
 
 export default function ShowsPage({ view }: { view: ShowView }) {
@@ -331,22 +335,24 @@ export default function ShowsPage({ view }: { view: ShowView }) {
   }
 
   return (
-    <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
+    <div className="min-h-screen bg-black px-3 pb-10 pt-20 text-white sm:px-4 md:px-6 md:pb-12 md:pt-28">
       <main className="mx-auto max-w-7xl">
         <SavedToast message={savedMessage} />
 
-        <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <div className="mb-4 flex flex-col gap-3 md:mb-6 md:flex-row md:items-end md:justify-between md:gap-4">
           <div>
-            <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/10">
-              <Icon className="h-5 w-5" />
+            <div className="flex items-center gap-2.5 md:block">
+              <div className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/10 md:mb-3 md:h-10 md:w-10 md:rounded-xl">
+                <Icon className="h-4 w-4 md:h-5 md:w-5" />
+              </div>
+              <h1 className="text-2xl font-semibold md:text-4xl">{config.title}</h1>
             </div>
-            <h1 className="text-3xl font-semibold md:text-4xl">{config.title}</h1>
-            <p className="mt-2 max-w-2xl text-sm text-white/70">{config.description}</p>
+            <p className="mt-1.5 max-w-2xl text-xs text-white/70 md:mt-2 md:text-sm">{config.description}</p>
           </div>
 
-          <div className="flex flex-col gap-3 sm:items-end">
+          <div className="flex flex-col gap-2.5 sm:items-end md:gap-3">
             <div className="flex flex-wrap gap-2 sm:justify-end">
-              <label className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white ${mediaAutoUploading ? "cursor-not-allowed opacity-60" : ""}`}>
+              <label className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white/80 transition hover:border-white/40 hover:text-white md:gap-2 md:rounded-xl md:px-3 md:py-2 md:text-sm ${mediaAutoUploading ? "cursor-not-allowed opacity-60" : ""}`}>
                 {mediaAutoUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                 Auto-match media
                 <input
@@ -362,7 +368,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
               </label>
               <Link
                 to="/shows/import"
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white/80 transition hover:border-white/40 hover:text-white md:gap-2 md:rounded-xl md:px-3 md:py-2 md:text-sm"
               >
                 <Upload className="h-4 w-4" />
                 Import CSV
@@ -370,19 +376,19 @@ export default function ShowsPage({ view }: { view: ShowView }) {
               <Link
                 to="/shows/new"
                 state={{ returnTo }}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white px-2.5 py-1.5 text-xs font-medium text-black transition hover:bg-white/90 md:gap-2 md:rounded-xl md:px-3 md:py-2 md:text-sm"
               >
                 <Plus className="h-4 w-4" />
                 Add Quote
               </Link>
             </div>
 
-            <nav className="flex flex-wrap gap-2">
+            <nav className="grid w-full grid-cols-5 gap-1.5 sm:max-w-xl md:flex md:w-auto md:flex-wrap md:gap-2">
               {tabs.map((tab) => (
                 <Link
                   key={tab.view}
                   to={tab.to}
-                  className={`rounded-xl border px-3 py-2 text-sm transition ${
+                  className={`flex min-w-0 items-center justify-center rounded-lg border px-1 py-2 text-center text-[11px] transition md:block md:px-3 md:py-2 md:text-sm ${
                     tab.view === view
                       ? "border-white/50 bg-white/20 text-white"
                       : "border-white/15 bg-white/5 text-white/70 hover:border-white/35 hover:text-white"
@@ -395,22 +401,22 @@ export default function ShowsPage({ view }: { view: ShowView }) {
           </div>
         </div>
 
-        <section className="mb-4 grid gap-3 md:grid-cols-3">
-          <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
-            <div className="text-2xl font-semibold">{shows.length}</div>
-            <div className="mt-1 text-xs uppercase tracking-wide text-white/50">Total</div>
+        <section className="mb-3 grid grid-cols-3 gap-2 md:mb-4 md:gap-3">
+          <div className="rounded-xl border border-white/15 bg-white/10 p-2.5 md:rounded-2xl md:p-4">
+            <div className="text-xl font-semibold md:text-2xl">{shows.length}</div>
+            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">Total</div>
           </div>
-          <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
-            <div className="text-2xl font-semibold">{counts.quotes}</div>
-            <div className="mt-1 text-xs uppercase tracking-wide text-white/50">Open quotes</div>
+          <div className="rounded-xl border border-white/15 bg-white/10 p-2.5 md:rounded-2xl md:p-4">
+            <div className="text-xl font-semibold md:text-2xl">{counts.quotes}</div>
+            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">Open quotes</div>
           </div>
-          <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
-            <div className="text-2xl font-semibold">{counts.confirmed}</div>
-            <div className="mt-1 text-xs uppercase tracking-wide text-white/50">Confirmed</div>
+          <div className="rounded-xl border border-white/15 bg-white/10 p-2.5 md:rounded-2xl md:p-4">
+            <div className="text-xl font-semibold md:text-2xl">{counts.confirmed}</div>
+            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">Confirmed</div>
           </div>
         </section>
 
-        <section className="rounded-2xl border border-white/15 bg-white/10">
+        <section className="rounded-xl border border-white/15 bg-white/10 md:rounded-2xl">
           {showsLoading && (
             <div className="flex items-center justify-center py-16">
               <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/40 px-4 py-2 text-sm text-white/80">
@@ -437,41 +443,55 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                 const title = displayTitleForShow(show);
 
                 return (
-                  <article key={show.id} className="grid gap-4 p-4 md:grid-cols-[12rem_minmax(0,1fr)_minmax(22rem,max-content)] md:p-5">
-                    <div>
-                      <div className="text-sm font-medium text-white">{formatDate(show.event_date)}</div>
-                      <div className="mt-2 inline-flex rounded-full border border-white/15 bg-black/30 px-2 py-1 text-xs capitalize text-white/70">
-                        {show.status}
-                      </div>
-                      {show.has_sent_invoice && (
-                        <div className="mt-2 w-fit rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-1 text-xs text-emerald-100">
-                          Invoice sent
+                  <article
+                    key={show.id}
+                    role="link"
+                    tabIndex={0}
+                    onClick={(event) => {
+                      if (isInteractiveClickTarget(event.target)) return;
+                      navigate(`/shows/${show.id}`, { state: { returnTo } });
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      if (isInteractiveClickTarget(event.target)) return;
+                      event.preventDefault();
+                      navigate(`/shows/${show.id}`, { state: { returnTo } });
+                    }}
+                    className="grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-2.5 gap-y-1.5 p-3 transition hover:bg-white/[0.03] focus:outline-none focus-visible:bg-white/[0.04] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-white/25 md:grid-cols-[12rem_minmax(0,1fr)_minmax(22rem,max-content)] md:gap-4 md:p-5"
+                  >
+                    <div className="col-start-1 row-start-1 md:col-auto md:row-auto">
+                      <div className="flex flex-wrap items-center gap-1.5 md:block">
+                        <div className="text-xs font-medium text-white md:text-sm">{formatDate(show.event_date)}</div>
+                        <div className="inline-flex rounded-full border border-white/15 bg-black/30 px-2 py-0.5 text-[11px] capitalize text-white/70 md:mt-2 md:py-1 md:text-xs">
+                          {show.status}
                         </div>
-                      )}
-                      {show.paid_in_full ? (
-                        <div className="mt-2 w-fit rounded-full border border-teal-300/30 bg-teal-400/10 px-2 py-1 text-xs text-teal-100">
-                          Paid in full
-                        </div>
-                      ) : Number(show.paid_amount_cents ?? 0) > 0 ? (
-                        <div className="mt-2 w-fit rounded-full border border-amber-300/30 bg-amber-400/10 px-2 py-1 text-xs text-amber-100">
-                          Paid {formatCurrencyFromCents(show.paid_amount_cents)}
-                        </div>
-                      ) : null}
-                      <div className="mt-2 text-xs text-white/45">
-                        Created {new Date(show.created_at).toLocaleDateString()}
+                        {show.has_sent_invoice && (
+                          <div className="w-fit rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-0.5 text-[11px] text-emerald-100 md:mt-2 md:py-1 md:text-xs">
+                            Invoice sent
+                          </div>
+                        )}
+                        {show.paid_in_full ? (
+                          <div className="w-fit rounded-full border border-teal-300/30 bg-teal-400/10 px-2 py-0.5 text-[11px] text-teal-100 md:mt-2 md:py-1 md:text-xs">
+                            Paid in full
+                          </div>
+                        ) : Number(show.paid_amount_cents ?? 0) > 0 ? (
+                          <div className="w-fit rounded-full border border-amber-300/30 bg-amber-400/10 px-2 py-0.5 text-[11px] text-amber-100 md:mt-2 md:py-1 md:text-xs">
+                            Paid {formatCurrencyFromCents(show.paid_amount_cents)}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
 
-                    <div className="min-w-0">
-                      <h2 className="truncate text-lg font-semibold">{title}</h2>
-                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm text-white/65">
+                    <div className="col-start-1 row-start-2 min-w-0 md:col-auto md:row-auto">
+                      <h2 className="truncate text-base font-semibold md:text-lg">{title}</h2>
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-white/65 md:mt-2 md:gap-x-4 md:gap-y-2 md:text-sm">
                         <span className="inline-flex items-center gap-1.5">
-                          <MapPin className="h-4 w-4" />
+                          <MapPin className="h-3.5 w-3.5 md:h-4 md:w-4" />
                           {location}
                         </span>
                         {show.contact_email && (
                           <span className="inline-flex items-center gap-1.5">
-                            <UserRound className="h-4 w-4" />
+                            <UserRound className="h-3.5 w-3.5 md:h-4 md:w-4" />
                             {show.contact_email}
                           </span>
                         )}
@@ -480,21 +500,22 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                         )}
                       </div>
                       {show.notes && (
-                        <p className="mt-3 line-clamp-2 text-sm text-white/60">{show.notes}</p>
+                        <p className="mt-1.5 line-clamp-1 text-xs text-white/60 md:mt-3 md:line-clamp-2 md:text-sm">{show.notes}</p>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-start gap-2 md:flex-nowrap md:justify-end">
+                    <div className="col-start-2 row-span-2 row-start-1 flex flex-nowrap items-start justify-end gap-1.5 justify-self-end md:col-auto md:row-auto md:row-span-1 md:w-auto md:gap-2">
                       {view !== "deleted" ? (
                         <>
                           {show.can_view_invoice && (
                             <Link
                               to={`/shows/${show.id}/document?type=invoice`}
                               state={{ returnTo }}
-                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm leading-none text-white/75 transition hover:border-white/40 hover:text-white"
+                              aria-label="View invoice"
+                              className="inline-flex h-10 w-11 items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 text-xs leading-none text-white/75 transition hover:border-white/40 hover:text-white md:w-auto md:gap-2 md:rounded-xl md:px-3 md:text-sm"
                             >
                               <ReceiptText className="h-4 w-4" />
-                              View invoice
+                              <span className="hidden md:inline">View invoice</span>
                             </Link>
                           )}
                           {show.has_schedule_without_actual_time && (
@@ -502,27 +523,31 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                               type="button"
                               onClick={() => clockOutShow(show.id)}
                               disabled={clockingShowId === show.id}
-                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 text-sm font-medium leading-none text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                              aria-label="Clock out"
+                              className="inline-flex h-10 w-11 items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white text-xs font-medium leading-none text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60 md:w-auto md:gap-2 md:rounded-xl md:px-3 md:text-sm"
                             >
                               {clockingShowId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
-                              Clock out
+                              <span className="hidden md:inline">Clock out</span>
                             </button>
                           )}
                           <Link
                             to={`/shows/${show.id}`}
                             state={{ returnTo }}
-                            className="inline-flex h-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 px-3 text-sm leading-none text-white/75 transition hover:border-white/40 hover:text-white"
+                            aria-label="Edit show"
+                            className="inline-flex h-10 w-11 items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 text-xs leading-none text-white/75 transition hover:border-white/40 hover:text-white md:w-auto md:rounded-xl md:px-3 md:text-sm"
                           >
-                            Edit
+                            <Pencil className="h-4 w-4" />
+                            <span className="hidden md:inline">Edit</span>
                           </Link>
                           <button
                             type="button"
                             onClick={() => runShowAction(show.id, "delete")}
                             disabled={actionShowId === show.id}
-                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-300/25 bg-red-500/10 px-3 text-sm leading-none text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            aria-label="Delete show"
+                            className="inline-flex h-10 w-11 items-center justify-center gap-1.5 rounded-lg border border-red-300/25 bg-red-500/10 text-xs leading-none text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60 md:w-auto md:gap-2 md:rounded-xl md:px-3 md:text-sm"
                           >
                             {actionShowId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                            Delete
+                            <span className="hidden md:inline">Delete</span>
                           </button>
                         </>
                       ) : (
@@ -531,19 +556,21 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                             type="button"
                             onClick={() => runShowAction(show.id, "restore")}
                             disabled={actionShowId === show.id}
-                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm leading-none text-white/75 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                            aria-label="Restore show"
+                            className="inline-flex h-10 w-11 items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 text-xs leading-none text-white/75 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60 md:w-auto md:gap-2 md:rounded-xl md:px-3 md:text-sm"
                           >
                             {actionShowId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
-                            Restore
+                            <span className="hidden md:inline">Restore</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => runShowAction(show.id, "permanent-delete")}
                             disabled={actionShowId === show.id}
-                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-300/25 bg-red-500/10 px-3 text-sm leading-none text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            aria-label="Delete forever"
+                            className="inline-flex h-10 w-11 items-center justify-center gap-1.5 rounded-lg border border-red-300/25 bg-red-500/10 text-xs leading-none text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60 md:w-auto md:gap-2 md:rounded-xl md:px-3 md:text-sm"
                           >
                             {actionShowId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                            Delete forever
+                            <span className="hidden md:inline">Delete forever</span>
                           </button>
                         </>
                       )}

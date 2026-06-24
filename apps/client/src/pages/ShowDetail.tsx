@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Clock, Download, FileDown, FileSignature, FileText, Image, Loader2, Plus, ReceiptText, Save, Trash2, Upload, Video } from "lucide-react";
+import { ArrowLeft, ChevronDown, Clock, Download, FileDown, FileSignature, FileText, Image, Loader2, Plus, ReceiptText, Save, Trash2, Upload, Video } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
 type ScheduleItemType = "load in" | "load out" | "show" | "prep";
+type ShowSection = "overview" | "clients" | "media" | "scheduled" | "actual" | "equipment" | "costs" | "parameters";
 
 type ParameterOption = {
   id: number;
@@ -578,6 +579,48 @@ function formatClientName(client: ClientOption) {
   return name || client.company_name || client.email || "Unnamed client";
 }
 
+function compactSummary(value: string) {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function CollapsibleSection({
+  title,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  summary: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="overflow-hidden rounded-xl border border-white/15 bg-black/20">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-white/[0.03] md:px-4"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold text-white md:text-base">{title}</div>
+          <p className="mt-0.5 line-clamp-2 text-xs leading-5 text-white/55 md:text-sm">
+            {summary}
+          </p>
+        </div>
+        <ChevronDown className={`h-5 w-5 shrink-0 text-white/55 transition ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <div className="border-t border-white/10 p-3 md:p-4">
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function dollarsFromCents(cents: number | null | undefined) {
   return cents == null ? "" : String((cents / 100).toFixed(2));
 }
@@ -980,6 +1023,16 @@ export default function ShowDetailPage() {
   const [mediaDeleteId, setMediaDeleteId] = useState<string | null>(null);
   const [mediaDeleteConfirmation, setMediaDeleteConfirmation] = useState("");
   const [mediaDeletingId, setMediaDeletingId] = useState<string | null>(null);
+  const [expandedSections, setExpandedSections] = useState<Record<ShowSection, boolean>>({
+    overview: true,
+    clients: false,
+    media: false,
+    scheduled: false,
+    actual: false,
+    equipment: false,
+    costs: false,
+    parameters: false,
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [clocking, setClocking] = useState(false);
@@ -1020,6 +1073,47 @@ export default function ShowDetailPage() {
   const selectedClients = clients.filter((client) => form.client_user_ids.includes(client.id));
   const availableClients = clients.filter((client) => !form.client_user_ids.includes(client.id));
   const openLaborEntry = form.labor_entries.find((entry) => entry.clock_in_at && !entry.clock_out_at);
+  const selectedVenue = venues.find((venue) => venue.id === form.venue_id);
+  const showHeading = form.title.trim()
+    || selectedVenue?.name
+    || form.location_text.trim()
+    || (id && id !== "new" ? `Show ${id.slice(0, 8)}` : "New show");
+  const showSubheading = compactSummary([
+    form.status,
+    selectedVenue?.name || form.location_text || "",
+    createdAt ? `Created ${new Date(createdAt).toLocaleDateString()}` : "",
+  ].filter(Boolean).join(" · "));
+  const overviewSummary = compactSummary([
+    form.title || "Untitled show",
+    form.status,
+    selectedVenue?.name || form.location_text || "Location TBD",
+  ].filter(Boolean).join(" · "));
+  const clientsSummary = selectedClients.length
+    ? selectedClients.map(formatClientName).join(", ")
+    : "No clients attached yet.";
+  const mediaSummary = mediaUploads.length === 0
+    ? "No media attached."
+    : `${mediaUploads.length} file${mediaUploads.length === 1 ? "" : "s"} attached.`;
+  const scheduleSummary = form.schedule_items.length === 0
+    ? "No scheduled events yet."
+    : `${form.schedule_items.length} scheduled event${form.schedule_items.length === 1 ? "" : "s"} · Estimated labor ${formatCurrencyFromCents(laborCostCents)}.`;
+  const actualSummary = form.labor_entries.length === 0
+    ? "No actual work logged."
+    : `${form.labor_entries.length} actual entr${form.labor_entries.length === 1 ? "y" : "ies"} · Actual labor ${formatCurrencyFromCents(actualLaborCostCents)}.`;
+  const equipmentSummary = form.show_equipment_items.length === 0
+    ? "No equipment or packages added."
+    : `${form.show_equipment_items.length} line${form.show_equipment_items.length === 1 ? "" : "s"} · Equipment ${formatCurrencyFromCents(equipmentCostCents)}.`;
+  const costsSummary = `Total ${formatCurrencyFromCents(totalCents)} · Balance due ${formatCurrencyFromCents(balanceDueCents)}.`;
+  const parametersSummary = parameters.length === 0
+    ? "No custom show parameters."
+    : `${parameters.length} configurable parameter${parameters.length === 1 ? "" : "s"}.`;
+
+  function toggleSection(section: ShowSection) {
+    setExpandedSections((current) => ({
+      ...current,
+      [section]: !current[section],
+    }));
+  }
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -1766,19 +1860,19 @@ export default function ShowDetailPage() {
   }
 
   return (
-    <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
-      <main className="mx-auto max-w-5xl">
+    <div className="min-h-screen bg-black px-2 pb-10 pt-24 text-white sm:px-4 md:px-6 md:pb-12 md:pt-28">
+      <main className="mx-auto max-w-7xl">
         <SavedToast message={savedMessage} />
 
-        <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <div className="mb-4 flex flex-col gap-3 md:mb-6 md:flex-row md:items-end md:justify-between">
           <div>
-            <Link to={returnTo} className="mb-4 inline-flex items-center gap-2 text-sm text-white/65 hover:text-white">
+            <Link to={returnTo} className="mb-3 inline-flex items-center gap-2 text-sm text-white/65 hover:text-white">
               <ArrowLeft className="h-4 w-4" />
               Shows
             </Link>
-            <h1 className="text-3xl font-semibold md:text-4xl">Edit Show</h1>
-            <p className="mt-2 text-sm text-white/60">
-              {createdAt ? `Created ${new Date(createdAt).toLocaleString()}` : "Update show details."}
+            <h1 className="max-w-4xl truncate text-xl font-semibold md:text-2xl">{showHeading}</h1>
+            <p className="mt-1 text-xs text-white/60 md:text-sm">
+              {showSubheading || "Update show details."}
             </p>
           </div>
 
@@ -1831,7 +1925,13 @@ export default function ShowDetailPage() {
         )}
 
         {!loading && !error && (
-          <form onSubmit={handleSubmit} className="rounded-2xl border border-white/15 bg-white/10 p-4 md:p-6">
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <CollapsibleSection
+              title="Overview"
+              summary={overviewSummary}
+              open={expandedSections.overview}
+              onToggle={() => toggleSection("overview")}
+            >
             <div className="grid gap-4 md:grid-cols-2">
               <label className="text-sm text-white/75">
                 Title
@@ -1892,7 +1992,15 @@ export default function ShowDetailPage() {
 
             </div>
 
-            <div className="mt-4 rounded-xl border border-white/15 bg-black/20 p-4">
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              title="Clients"
+              summary={clientsSummary}
+              open={expandedSections.clients}
+              onToggle={() => toggleSection("clients")}
+            >
+            <div className="rounded-xl border border-white/15 bg-black/20 p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-base font-semibold">Clients</h2>
@@ -2023,6 +2131,7 @@ export default function ShowDetailPage() {
                 </div>
               )}
             </div>
+            </CollapsibleSection>
 
             {addingVenue && (
               <div className="mt-4 rounded-xl border border-white/15 bg-black/20 p-4">
@@ -2141,7 +2250,13 @@ export default function ShowDetailPage() {
               </div>
             )}
 
-            <div className="mt-6 border-t border-white/10 pt-6">
+            <CollapsibleSection
+              title="Media"
+              summary={mediaSummary}
+              open={expandedSections.media}
+              onToggle={() => toggleSection("media")}
+            >
+            <div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold">Media</h2>
@@ -2298,8 +2413,15 @@ export default function ShowDetailPage() {
                 </div>
               )}
             </div>
+            </CollapsibleSection>
 
-            <div className="mt-6 border-t border-white/10 pt-6">
+            <CollapsibleSection
+              title="Scheduled Events"
+              summary={scheduleSummary}
+              open={expandedSections.scheduled}
+              onToggle={() => toggleSection("scheduled")}
+            >
+            <div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold">Scheduled Events</h2>
@@ -2491,8 +2613,15 @@ export default function ShowDetailPage() {
                 })}
               </div>
             </div>
+            </CollapsibleSection>
 
-            <div className="mt-6 border-t border-white/10 pt-6">
+            <CollapsibleSection
+              title="Actual Work"
+              summary={actualSummary}
+              open={expandedSections.actual}
+              onToggle={() => toggleSection("actual")}
+            >
+            <div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold">Actual Work</h2>
@@ -2657,8 +2786,15 @@ export default function ShowDetailPage() {
                 })}
               </div>
             </div>
+            </CollapsibleSection>
 
-            <div className="mt-6 border-t border-white/10 pt-6">
+            <CollapsibleSection
+              title="Equipment & Packages"
+              summary={equipmentSummary}
+              open={expandedSections.equipment}
+              onToggle={() => toggleSection("equipment")}
+            >
+            <div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold">Equipment & Packages</h2>
@@ -2786,8 +2922,15 @@ export default function ShowDetailPage() {
                 })}
               </div>
             </div>
+            </CollapsibleSection>
 
-            <div className="mt-6 border-t border-white/10 pt-6">
+            <CollapsibleSection
+              title="Costs"
+              summary={costsSummary}
+              open={expandedSections.costs}
+              onToggle={() => toggleSection("costs")}
+            >
+            <div>
               <h2 className="text-lg font-semibold">Costs</h2>
               <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_1.2fr]">
                 <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
@@ -2893,15 +3036,23 @@ export default function ShowDetailPage() {
                 </div>
               </div>
             </div>
+            </CollapsibleSection>
 
-            <div className="mt-6 border-t border-white/10 pt-6">
+            <CollapsibleSection
+              title="Show Parameters"
+              summary={parametersSummary}
+              open={expandedSections.parameters}
+              onToggle={() => toggleSection("parameters")}
+            >
+            <div>
               <h2 className="text-lg font-semibold">Show Parameters</h2>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 {parameters.map((parameter) => renderParameter(parameter))}
               </div>
             </div>
+            </CollapsibleSection>
 
-            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
               <button
                 type="button"
                 onClick={() => saveShow({ stayOnPage: true })}
