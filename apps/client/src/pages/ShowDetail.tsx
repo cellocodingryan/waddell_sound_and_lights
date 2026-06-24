@@ -527,6 +527,15 @@ function actualDefaultsForScheduleItem(scheduleItem: ScheduleItemForm | undefine
   };
 }
 
+function nextScheduleItemForActualTime(scheduleItems: ScheduleItemForm[], laborEntries: LaborEntryForm[]) {
+  const savedScheduleItems = scheduleItems.filter((item) => item.id);
+  if (savedScheduleItems.length === 0) return scheduleItems[0];
+
+  const usedScheduleItemIds = new Set(laborEntries.map((entry) => entry.schedule_item_id).filter(Boolean));
+  return savedScheduleItems.find((item) => item.id && !usedScheduleItemIds.has(item.id))
+    ?? savedScheduleItems[savedScheduleItems.length - 1];
+}
+
 function fieldClass() {
   return "mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45";
 }
@@ -1409,9 +1418,7 @@ export default function ShowDetailPage() {
 
   function addLaborEntry() {
     setForm((current) => {
-      const defaultScheduleItem = current.schedule_items.find((item) => item.id && item.labor_rate_id)
-        ?? current.schedule_items.find((item) => item.id)
-        ?? current.schedule_items[0];
+      const defaultScheduleItem = nextScheduleItemForActualTime(current.schedule_items, current.labor_entries);
       const defaults = actualDefaultsForScheduleItem(defaultScheduleItem);
 
       return {
