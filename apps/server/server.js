@@ -18,6 +18,7 @@ import { packagesRouter } from "./packages/packages.routes.js";
 import { quoteRequestsRouter } from "./quotes/quotes.routes.js";
 import { showsRouter } from "./shows/shows.routes.js";
 import { venuesRouter } from "./venues/venues.routes.js";
+import { openApiSpec, renderOpenApiPage } from "./docs/openapi.js";
 import {
   logProcessError,
   logRequestError,
@@ -99,6 +100,14 @@ app.use("/api/clients", clientsRouter);
 app.use("/api/venues", venuesRouter);
 app.use("/api/packages", packagesRouter);
 app.use("/api/google-calendar", googleCalendarRouter);
+
+app.get("/api-docs.json", (_req, res) => {
+  res.json(openApiSpec);
+});
+
+app.get("/api-docs", (_req, res) => {
+  res.type("html").send(renderOpenApiPage());
+});
 
 app.use(express.static(dist, { index: false }));
 
