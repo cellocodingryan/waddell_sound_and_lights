@@ -470,7 +470,7 @@ export const openApiSpec = {
     "/api/shows/media/auto-match": {
       post: {
         tags: ["Shows"],
-        summary: "Upload media and auto-match files to shows by capture date",
+        summary: "Upload media and auto-match files to scheduled show events by capture date/time",
         security: [{ cookieAuth: [] }],
         requestBody: {
           content: {
@@ -487,7 +487,7 @@ export const openApiSpec = {
           },
         },
         responses: {
-          201: json({ type: "object", properties: { media: { type: "array", items: { $ref: "#/components/schemas/MediaUpload" } }, unmatched: { type: "array", items: { type: "object", properties: { filename: { type: "string" }, capture_date: { type: "string", nullable: true } } } } } }),
+          201: json({ type: "object", properties: { media: { type: "array", items: { $ref: "#/components/schemas/MediaUpload" } }, unmatched: { type: "array", items: { type: "object", properties: { filename: { type: "string" }, capture_date: { type: "string", nullable: true } } } }, manual_review: { type: "array", items: { type: "object", properties: { filename: { type: "string" }, capture_date: { type: "string", nullable: true }, taken_at: { type: "string", format: "date-time", nullable: true }, show_id: { type: "string", format: "uuid" }, show_title: { type: "string", nullable: true }, reason: { type: "string" } } } } } }),
           ...errorResponses,
         },
       },

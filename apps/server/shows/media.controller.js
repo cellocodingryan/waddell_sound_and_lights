@@ -1,6 +1,7 @@
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
+import { pipeline } from "stream/promises";
 import { fileURLToPath } from "url";
 import multer from "multer";
 import { pool } from "../db/pool.js";
@@ -12,9 +13,13 @@ const defaultUploadRoot = process.env.NODE_ENV === "production"
   ? path.join(__dirname, "..", "..", "..", "ops", "uploads", "media")
   : path.join(__dirname, "..", "uploads", "media");
 const uploadRoot = process.env.MEDIA_UPLOAD_DIR || defaultUploadRoot;
+const chunkRoot = path.join(uploadRoot, "chunks");
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const maxMediaUploadFileSizeMb = Number(process.env.MEDIA_UPLOAD_FILE_SIZE_MB || 250);
+const maxMediaUploadFileSizeBytes = maxMediaUploadFileSizeMb * 1024 * 1024;
 
 fs.mkdirSync(uploadRoot, { recursive: true });
+fs.mkdirSync(chunkRoot, { recursive: true });
 
 function safeOriginalName(value) {
   const fallback = "upload";
@@ -32,6 +37,16 @@ function cleanTimestamp(value) {
   if (!text) return null;
   const parsed = new Date(text);
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function cleanUploadId(value) {
+  const text = String(value || "").trim();
+  return /^[\w-]{8,80}$/.test(text) ? text : null;
+}
+
+function cleanPositiveInteger(value, max = 10000) {
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 0 && number <= max ? number : null;
 }
 
 function parseJsonArray(value) {
@@ -78,7 +93,7 @@ export const mediaUpload = multer({
   storage,
   limits: {
     files: 100,
-    fileSize: 250 * 1024 * 1024,
+    fileSize: maxMediaUploadFileSizeBytes,
   },
 });
 
@@ -137,46 +152,69 @@ async function selectShowShell(showId) {
   return result.rows[0] ?? null;
 }
 
-async function selectShowByEventDate(date) {
+async function selectShowByScheduledEvent(date, takenAt) {
   const result = await pool.query(
     `
-      with params as (
-        select
-          spv.show_id,
-          max(
-            case
-              when spd.key = 'date' and spv.value ~ '^\\d{4}-\\d{2}-\\d{2}$'
-                then spv.value::date
-              else null
-            end
-          ) as event_date
-        from show_parameter_values spv
-        join show_parameter_definitions spd on spd.id = spv.parameter_id
-        group by spv.show_id
-      ),
-      schedule as (
-        select
-          show_id,
-          max(starts_at::date) filter (where starts_at is not null) as latest_schedule_date
-        from show_schedule_items
-        group by show_id
-      )
       select
         s.id,
         s.venue_id,
         s.title,
-        coalesce(schedule.latest_schedule_date, params.event_date) as event_date
+        coalesce(ssi.starts_at, ssi.ends_at)::date as event_date,
+        (
+          $2::timestamptz is null
+          or (
+            ssi.starts_at is not null
+            and ssi.ends_at is not null
+            and $2::timestamptz between ssi.starts_at and ssi.ends_at
+          )
+          or exists (
+            select 1
+            from show_labor_entries sle
+            where sle.show_id = s.id
+              and sle.clock_in_at is not null
+              and $2::timestamptz >= sle.clock_in_at
+              and $2::timestamptz <= coalesce(sle.clock_out_at, now())
+          )
+        ) as is_inside_work_window
       from shows s
-      left join params on params.show_id = s.id
-      left join schedule on schedule.show_id = s.id
+      join show_schedule_items ssi on ssi.show_id = s.id
       where s.deleted_at is null
-        and coalesce(schedule.latest_schedule_date, params.event_date) = $1::date
+        and coalesce(ssi.starts_at, ssi.ends_at)::date = $1::date
       order by
+        case
+          when $2::timestamptz is not null
+            and ssi.starts_at is not null
+            and ssi.ends_at is not null
+            and $2::timestamptz between ssi.starts_at and ssi.ends_at
+            then 0
+          else 1
+        end,
+        case
+          when $2::timestamptz is not null
+            and exists (
+              select 1
+              from show_labor_entries sle
+              where sle.show_id = s.id
+                and sle.clock_in_at is not null
+                and $2::timestamptz >= sle.clock_in_at
+                and $2::timestamptz <= coalesce(sle.clock_out_at, now())
+            )
+            then 0
+          else 1
+        end,
+        case
+          when $2::timestamptz is not null and ssi.starts_at is not null
+            then abs(extract(epoch from (ssi.starts_at - $2::timestamptz)))
+          else null
+        end nulls last,
         case s.status when 'CONFIRMED' then 0 when 'QUOTE' then 1 else 2 end,
-        s.updated_at desc
+        ssi.sort_order,
+        coalesce(ssi.starts_at, ssi.ends_at),
+        s.updated_at desc,
+        s.id
       limit 1
     `,
-    [date]
+    [date, takenAt]
   );
   return result.rows[0] ?? null;
 }
@@ -202,6 +240,50 @@ async function listMediaRows(showId) {
     [showId]
   );
   return result.rows.map(mediaShape);
+}
+
+async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUserId }) {
+  const media = [];
+  const unmatched = [];
+  const manualReview = [];
+  const show = captureDate ? await selectShowByScheduledEvent(captureDate, takenAt) : null;
+
+  if (!show) {
+    unmatched.push({
+      filename: safeOriginalName(file.originalname),
+      capture_date: captureDate,
+    });
+    await fsp.unlink(file.path).catch(() => {});
+    return { media, unmatched, manual_review: manualReview };
+  }
+
+  if (!show.is_inside_work_window) {
+    manualReview.push({
+      filename: safeOriginalName(file.originalname),
+      capture_date: captureDate,
+      taken_at: takenAt,
+      show_id: show.id,
+      show_title: show.title || null,
+      reason: "outside_scheduled_and_actual_work_windows",
+    });
+    await fsp.unlink(file.path).catch(() => {});
+    return { media, unmatched, manual_review: manualReview };
+  }
+
+  media.push(await insertMediaRow({
+    file,
+    show,
+    uploadedByUserId,
+    takenAt,
+  }));
+
+  return { media, unmatched, manual_review: manualReview };
+}
+
+function appendAutoMatchResult(target, result) {
+  target.media.push(...result.media);
+  target.unmatched.push(...result.unmatched);
+  target.manual_review.push(...result.manual_review);
 }
 
 export async function listShowMedia(req, res) {
@@ -257,34 +339,86 @@ export async function autoMatchShowMedia(req, res) {
   try {
     const dateValues = parseJsonArray(req.body?.capture_dates).map(cleanDateOnly);
     const takenAtValues = parseJsonArray(req.body?.taken_at);
-    const uploaded = [];
-    const unmatched = [];
+    const result = { media: [], unmatched: [], manual_review: [] };
 
     for (const [index, file] of (req.files ?? []).entries()) {
       const captureDate = dateValues[index];
-      const show = captureDate ? await selectShowByEventDate(captureDate) : null;
-
-      if (!show) {
-        unmatched.push({
-          filename: safeOriginalName(file.originalname),
-          capture_date: captureDate,
-        });
-        await fsp.unlink(file.path).catch(() => {});
-        continue;
-      }
-
-      uploaded.push(await insertMediaRow({
+      const takenAt = cleanTimestamp(takenAtValues[index]);
+      appendAutoMatchResult(result, await processAutoMatchedFile({
         file,
-        show,
         uploadedByUserId: req.session?.user?.id,
-        takenAt: cleanTimestamp(takenAtValues[index]),
+        captureDate,
+        takenAt,
       }));
     }
 
-    return res.status(201).json({ media: uploaded, unmatched });
+    return res.status(201).json(result);
   } catch (err) {
     await removeUploadedFiles(req.files);
     logRequestError(req, err, "Auto-matching show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function autoMatchShowMediaChunk(req, res) {
+  const uploadId = cleanUploadId(req.body?.upload_id);
+  const chunkIndex = cleanPositiveInteger(req.body?.chunk_index);
+  const totalChunks = cleanPositiveInteger(req.body?.total_chunks, 10000);
+  const originalFilename = safeOriginalName(req.body?.original_filename);
+  const captureDate = cleanDateOnly(req.body?.capture_date);
+  const takenAt = cleanTimestamp(req.body?.taken_at);
+  const mimeType = String(req.body?.mime_type || req.file?.mimetype || "application/octet-stream").slice(0, 255);
+
+  if (!req.file || !uploadId || chunkIndex == null || !totalChunks || chunkIndex >= totalChunks) {
+    await fsp.unlink(req.file?.path || "").catch(() => {});
+    return res.status(400).json({ error: "invalid_chunk_upload" });
+  }
+
+  const chunkDir = path.join(chunkRoot, uploadId);
+  const chunkPath = path.join(chunkDir, `${chunkIndex}.part`);
+
+  try {
+    await fsp.mkdir(chunkDir, { recursive: true });
+    await fsp.rename(req.file.path, chunkPath);
+
+    const chunkFiles = await fsp.readdir(chunkDir).catch(() => []);
+    const receivedCount = chunkFiles.filter((filename) => filename.endsWith(".part")).length;
+    if (receivedCount < totalChunks) {
+      return res.status(202).json({ complete: false, received_chunks: receivedCount, total_chunks: totalChunks });
+    }
+
+    const ext = path.extname(originalFilename).slice(0, 24);
+    const assembledName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+    const assembledPath = path.join(uploadRoot, assembledName);
+    await fsp.rm(assembledPath, { force: true });
+
+    for (let index = 0; index < totalChunks; index += 1) {
+      await pipeline(
+        fs.createReadStream(path.join(chunkDir, `${index}.part`)),
+        fs.createWriteStream(assembledPath, { flags: "a" })
+      );
+    }
+
+    await fsp.rm(chunkDir, { recursive: true, force: true });
+    const stat = await fsp.stat(assembledPath);
+    const result = await processAutoMatchedFile({
+      file: {
+        filename: assembledName,
+        originalname: originalFilename,
+        path: assembledPath,
+        mimetype: mimeType,
+        size: stat.size,
+      },
+      uploadedByUserId: req.session?.user?.id,
+      captureDate,
+      takenAt,
+    });
+
+    return res.status(201).json({ complete: true, ...result });
+  } catch (err) {
+    await fsp.unlink(req.file?.path || "").catch(() => {});
+    await fsp.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
+    logRequestError(req, err, "Chunked auto-match media upload failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

@@ -17,6 +17,7 @@ import { laborRatesRouter } from "./labor-rates/laborRates.routes.js";
 import { packagesRouter } from "./packages/packages.routes.js";
 import { quoteRequestsRouter } from "./quotes/quotes.routes.js";
 import { showsRouter } from "./shows/shows.routes.js";
+import { maxMediaUploadFileSizeMb } from "./shows/media.controller.js";
 import { venuesRouter } from "./venues/venues.routes.js";
 import { openApiSpec, renderOpenApiPage } from "./docs/openapi.js";
 import {
@@ -116,11 +117,22 @@ app.get('/{*splat}', (_req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  logRequestError(req, err, "Unhandled Express error");
-
   if (res.headersSent) {
     return next(err);
   }
+
+  if (err?.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({
+      error: "file_too_large",
+      max_file_size_mb: maxMediaUploadFileSizeMb,
+    });
+  }
+
+  if (err?.code === "LIMIT_FILE_COUNT") {
+    return res.status(413).json({ error: "too_many_files" });
+  }
+
+  logRequestError(req, err, "Unhandled Express error");
 
   return res.status(500).json({ error: "server_error" });
 });

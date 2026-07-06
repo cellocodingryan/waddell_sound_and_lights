@@ -13,6 +13,7 @@ import {
   updateShow,
 } from "./shows.controller.js";
 import {
+  autoMatchShowMediaChunk,
   autoMatchShowMedia,
   deleteShowMedia,
   listShowMedia,
@@ -26,6 +27,7 @@ export const showsRouter = Router();
 showsRouter.get("/", requireAuth, listShows);
 showsRouter.post("/", requireAuth, createShow);
 showsRouter.post("/media/auto-match", requireAuth, mediaUpload.array("media"), autoMatchShowMedia);
+showsRouter.post("/media/auto-match/chunk", requireAuth, mediaUpload.single("chunk"), autoMatchShowMediaChunk);
 showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
 showsRouter.post("/:id/document/send", requireAuth, sendShowDocument);

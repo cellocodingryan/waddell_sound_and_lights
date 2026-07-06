@@ -307,17 +307,6 @@ function timePartFromDatetimeLocal(value: string) {
   return value.match(/T(\d{2}:\d{2})/)?.[1] ?? "";
 }
 
-function localDateFromFile(file: File) {
-  const date = new Date(file.lastModified);
-  if (Number.isNaN(date.getTime())) return "";
-
-  return [
-    date.getFullYear(),
-    pad2(date.getMonth() + 1),
-    pad2(date.getDate()),
-  ].join("-");
-}
-
 function timestampFromFile(file: File) {
   const date = new Date(file.lastModified);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
@@ -1019,7 +1008,6 @@ export default function ShowDetailPage() {
   const [createdAt, setCreatedAt] = useState("");
   const [mediaUploads, setMediaUploads] = useState<MediaUpload[]>([]);
   const [mediaUploading, setMediaUploading] = useState(false);
-  const [mediaAutoUploading, setMediaAutoUploading] = useState(false);
   const [mediaDeleteId, setMediaDeleteId] = useState<string | null>(null);
   const [mediaDeleteConfirmation, setMediaDeleteConfirmation] = useState("");
   const [mediaDeletingId, setMediaDeletingId] = useState<string | null>(null);
@@ -1347,45 +1335,6 @@ export default function ShowDetailPage() {
       setError("Unable to reach the server.");
     } finally {
       setMediaUploading(false);
-    }
-  }
-
-  async function autoMatchMediaFiles(files: FileList | null) {
-    if (!id || !files || files.length === 0) return;
-
-    setMediaAutoUploading(true);
-    setError(null);
-    setSavedMessage(null);
-
-    const selectedFiles = Array.from(files);
-    const body = new FormData();
-    selectedFiles.forEach((file) => body.append("media", file));
-    body.append("capture_dates", JSON.stringify(selectedFiles.map(localDateFromFile)));
-    body.append("taken_at", JSON.stringify(selectedFiles.map(timestampFromFile)));
-
-    try {
-      const res = await fetch("/api/shows/media/auto-match", {
-        method: "POST",
-        credentials: "include",
-        body,
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        setError(data.error ? `Could not auto-match media: ${data.error}` : "Could not auto-match media.");
-        return;
-      }
-
-      const matched = (data.media ?? []) as MediaUpload[];
-      const currentShowMedia = matched.filter((media) => media.show_id === id);
-      const unmatched = Array.isArray(data.unmatched) ? data.unmatched.length : 0;
-
-      mergeMediaUploads(currentShowMedia);
-      setSavedMessage(`Auto-matched ${matched.length} file${matched.length === 1 ? "" : "s"}${unmatched ? `; ${unmatched} had no show on that date` : ""}.`);
-    } catch {
-      setError("Unable to reach the server.");
-    } finally {
-      setMediaAutoUploading(false);
     }
   }
 
@@ -2277,20 +2226,13 @@ export default function ShowDetailPage() {
                       }}
                     />
                   </label>
-                  <label className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 ${mediaAutoUploading ? "cursor-not-allowed opacity-60" : ""}`}>
-                    {mediaAutoUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
+                  <Link
+                    to="/shows/media/auto-match"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+                  >
+                    <Clock className="h-4 w-4" />
                     Auto-match dates
-                    <input
-                      type="file"
-                      multiple
-                      className="sr-only"
-                      disabled={mediaAutoUploading}
-                      onChange={(event) => {
-                        void autoMatchMediaFiles(event.target.files);
-                        event.target.value = "";
-                      }}
-                    />
-                  </label>
+                  </Link>
                 </div>
               </div>
 
