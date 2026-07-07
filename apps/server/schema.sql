@@ -337,8 +337,32 @@ create table if not exists inventory_item (
   updated_at timestamptz not null default now()
 );
 
+alter table inventory_item
+  add column if not exists barcode text;
+
 create index if not exists inventory_item_name_idx
   on inventory_item(lower(name));
+
+create unique index if not exists inventory_item_barcode_unique_idx
+  on inventory_item(barcode)
+  where barcode is not null and barcode <> '';
+
+create table if not exists inventory_item_barcodes (
+  id uuid primary key default gen_random_uuid(),
+  inventory_item_id uuid not null references inventory_item(id) on delete cascade,
+  barcode text not null,
+  created_at timestamptz not null default now(),
+  unique (barcode)
+);
+
+insert into inventory_item_barcodes (inventory_item_id, barcode)
+select id, barcode
+from inventory_item
+where barcode is not null and barcode <> ''
+on conflict (barcode) do nothing;
+
+create index if not exists inventory_item_barcodes_item_idx
+  on inventory_item_barcodes(inventory_item_id);
 
 create table if not exists packages (
   id uuid primary key default gen_random_uuid(),

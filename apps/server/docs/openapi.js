@@ -130,6 +130,7 @@ export const openApiSpec = {
         properties: {
           id: { type: "string", format: "uuid" },
           name: { type: "string" },
+          barcodes: { type: "array", items: { type: "string" } },
           total_quantity: { type: "integer" },
           cost_cents: { type: "integer" },
           default_rental_price_cents: { type: "integer" },
@@ -642,6 +643,7 @@ Object.assign(openApiSpec.components.schemas, {
     required: ["name"],
     properties: {
       name: { type: "string" },
+      barcodes: { type: "array", items: { type: "string" } },
       total_quantity: { type: "integer", default: 0 },
       cost_cents: { type: "integer", default: 0 },
       default_rental_price_cents: { type: "integer", default: 0 },

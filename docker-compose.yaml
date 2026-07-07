@@ -64,6 +64,20 @@ services:
       db:
         condition: service_healthy
 
+  klassic-clickup-autofill:
+    build:
+      context: ./apps/klassic-clickup-autofill
+    ports:
+      - "127.0.0.1:4320:4320"
+    environment:
+      PORT: 4320
+      WADDELL_API_BASE: ${KLASSIC_WADDELL_API_BASE:-https://waddellsoundandlights.com}
+      CLICKUP_FORM_URL: ${KLASSIC_CLICKUP_FORM_URL:-XXXXX
+      TZ: America/New_York
+    volumes:
+      - ./ops/klassic-clickup-autofill:/app/data
+    restart: unless-stopped
+
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped

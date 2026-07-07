@@ -1381,6 +1381,12 @@ function normalizeDiscountPercent(value) {
 
 export function normalizeInventoryItem(body) {
   const name = cleanText(body.name);
+  const legacyBarcode = cleanText(body.barcode);
+  const rawBarcodes = Array.isArray(body.barcodes) ? body.barcodes : [];
+  const barcodes = [...rawBarcodes, legacyBarcode]
+    .map((barcode) => cleanText(barcode))
+    .filter(Boolean);
+  const uniqueBarcodes = [...new Set(barcodes)];
   const totalQuantity = Number(body.total_quantity);
   const costCents = normalizeMoneyCents(body.cost_cents);
   const defaultRentalPriceCents = normalizeMoneyCents(body.default_rental_price_cents);
@@ -1393,6 +1399,7 @@ export function normalizeInventoryItem(body) {
   return {
     inventoryItem: {
       name,
+      barcodes: uniqueBarcodes,
       totalQuantity,
       costCents,
       defaultRentalPriceCents,
@@ -1931,6 +1938,14 @@ export const inventoryItemSelect = `
   select
     id,
     name,
+    coalesce(
+      (
+        select json_agg(iib.barcode order by iib.created_at, iib.barcode)
+        from inventory_item_barcodes iib
+        where iib.inventory_item_id = inventory_item.id
+      ),
+      '[]'::json
+    ) as barcodes,
     total_quantity,
     cost_cents,
     default_rental_price_cents,
@@ -2246,6 +2261,10 @@ export async function createInventoryItem(req, res) {
 
     return res.status(201).json({ inventory_item: result.rows[0] });
   } catch (err) {
+    if (err?.code === "23505" && (err?.constraint === "inventory_item_barcode_unique_idx" || err?.constraint === "inventory_item_barcodes_barcode_key")) {
+      return res.status(409).json({ error: "duplicate_barcode" });
+    }
+
     logRequestError(req, err, "Creating inventory item failed");
     return res.status(500).json({ error: "server_error" });
   }
@@ -2285,6 +2304,10 @@ export async function updateInventoryItem(req, res) {
     if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
     return res.json({ inventory_item: result.rows[0] });
   } catch (err) {
+    if (err?.code === "23505" && (err?.constraint === "inventory_item_barcode_unique_idx" || err?.constraint === "inventory_item_barcodes_barcode_key")) {
+      return res.status(409).json({ error: "duplicate_barcode" });
+    }
+
     logRequestError(req, err, "Updating inventory item failed");
     return res.status(500).json({ error: "server_error" });
   }
