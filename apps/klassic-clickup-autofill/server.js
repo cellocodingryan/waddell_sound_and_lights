@@ -749,7 +749,13 @@ async function fillClickupForm(payload) {
     previousXPath: "/html/body/app-root/cu-public-auth-checker/cu-form/div/div[2]/div/div[4]/div/div/div/div[1]/span[1]",
   });
 
-  await page.bringToFront().catch(() => null);
+  const submitXPath = "/html/body/app-root/cu-public-auth-checker/cu-form/div/div[2]/button";
+  await page.waitForTimeout(10_000);
+  await clickXPath(submitXPath);
+  result.submitted = true;
+  await page.waitForTimeout(1_000);
+  await page.close();
+  result.closed = true;
   return result;
 }
 
