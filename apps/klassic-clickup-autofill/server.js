@@ -896,7 +896,27 @@ app.get("/{*splat}", (_req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Klassic ClickUp Autofill listening on http://localhost:${PORT}`);
   console.log(`Using Waddell API: ${cleanApiBase()}`);
 });
+
+async function closeClickupBrowser() {
+  if (!clickupBrowserPromise) return;
+  try {
+    const browser = await clickupBrowserPromise;
+    await browser.close();
+  } catch {}
+}
+
+function shutdown(signal) {
+  console.log(`Received ${signal}; shutting down Klassic ClickUp Autofill.`);
+  server.close(async () => {
+    await closeClickupBrowser();
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 5_000).unref();
+}
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
