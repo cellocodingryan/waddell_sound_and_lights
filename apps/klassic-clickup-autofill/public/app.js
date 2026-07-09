@@ -190,7 +190,7 @@ function showCard(show) {
       <div><strong>Client</strong><span>${escapeHtml(clientText)}</span></div>
       <div><strong>Actual Hours</strong><span>${Number(show.actual_hours || 0).toFixed(2)}</span></div>
       <div><strong>Actual Range</strong><span>${escapeHtml(timeRange)}</span></div>
-      <div><strong>Entries</strong><span>${show.actual_entry_count || 0}</span></div>
+      <div><strong>Entry</strong><span>${show.labor_entry_index || 1}</span></div>
     </div>
   `;
 

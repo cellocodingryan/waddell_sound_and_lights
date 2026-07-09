@@ -110,7 +110,7 @@ fi
 
 PORT_TO_USE="${PORT:-}"
 if [ -z "$PORT_TO_USE" ]; then
-  for candidate in 4320 4321 4322 4323 4324 4325 4326 4327 4328 4329 4330 4331 4332 4333 4334 4335 4336 4337 4338; do
+  for candidate in 4320 4321 4322 4323 4324 4325 4326 4327 4328 4329 4330 4331 4332 4333 4334 4335 4336 4337 4338 4339 4400 4401 4402 4403; do
     if is_port_free "$candidate"; then
       PORT_TO_USE="$candidate"
       break

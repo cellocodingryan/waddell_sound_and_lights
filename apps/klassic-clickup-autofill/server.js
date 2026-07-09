@@ -227,60 +227,70 @@ function showMatchesKlassic(show) {
 }
 
 function summarizeShow(show, submissions) {
-  const completeEntries = (show.labor_entries || []).filter((entry) => entry.clock_in_at && entry.clock_out_at);
-  const actualHours = completeEntries.reduce((total, entry) => total + hoursBetween(entry.clock_in_at, entry.clock_out_at), 0);
-  const starts = completeEntries.map((entry) => entry.clock_in_at).filter(Boolean).sort();
-  const ends = completeEntries.map((entry) => entry.clock_out_at).filter(Boolean).sort();
+  const completeEntries = (show.labor_entries || [])
+    .filter((entry) => entry.clock_in_at && entry.clock_out_at)
+    .sort((a, b) => String(a.clock_in_at || "").localeCompare(String(b.clock_in_at || "")));
   const clients = (show.show_clients || []).map(clientDisplayName).filter(Boolean);
-  const submission = submissions[show.id] || null;
-  const actualInTimeParts = formatTimePickerParts(starts[0]);
+  const entries = completeEntries.length ? completeEntries : [{ id: "missing-actual", clock_in_at: null, clock_out_at: null }];
 
-  return {
-    id: show.id,
-    title: show.title || show.contact_name || "Untitled show",
-    status: show.status,
-    event_date: formatDateOnly(show.event_date),
-    location: show.venue_name || show.location_text || show.location || "",
-    clients,
-    contact_name: show.contact_name || "",
-    contact_email: show.contact_email || "",
-    actual_hours: Math.round(actualHours * 100) / 100,
-    actual_entry_count: completeEntries.length,
-    first_clock_in_at: starts[0] || null,
-    last_clock_out_at: ends[ends.length - 1] || null,
-    notes: show.notes || "",
-    submitted: Boolean(submission),
-    submitted_at: submission?.submitted_at || null,
-    submission,
-    clickup_payload: {
+  return entries.map((entry, index) => {
+    const summaryId = `${show.id}:${entry.id || index}`;
+    const actualHours = hoursBetween(entry.clock_in_at, entry.clock_out_at);
+    const submission = submissions[summaryId] || null;
+    const actualInTimeParts = formatTimePickerParts(entry.clock_in_at);
+    const actualOutTimeParts = formatTimePickerParts(entry.clock_out_at);
+
+    return {
+      id: summaryId,
       show_id: show.id,
-      full_name: "XXXXX",
-      email: "XXXXX",
-      show_title: show.title || show.contact_name || "Untitled show",
-      client: clients.join(", ") || show.contact_name || "",
+      labor_entry_id: entry.id || null,
+      labor_entry_index: index + 1,
+      title: show.title || show.contact_name || "Untitled show",
+      status: show.status,
       event_date: formatDateOnly(show.event_date),
       location: show.venue_name || show.location_text || show.location || "",
+      clients,
+      contact_name: show.contact_name || "",
+      contact_email: show.contact_email || "",
       actual_hours: Math.round(actualHours * 100) / 100,
-      actual_in_date: formatDateOnly(starts[0]),
-      actual_in_time: formatDateTimeInput(starts[0]),
-      actual_in_time_hour: actualInTimeParts?.hour || "",
-      actual_in_time_minute: actualInTimeParts?.minute || "",
-      actual_in_time_meridiem: actualInTimeParts?.meridiem || "",
-      actual_out_time: formatDateTimeInput(ends[ends.length - 1]),
-      actual_out_date: formatDateOnly(ends[ends.length - 1]),
-      actual_out_time_hour: formatTimePickerParts(ends[ends.length - 1])?.hour || "",
-      actual_out_time_minute: formatTimePickerParts(ends[ends.length - 1])?.minute || "",
-      actual_out_time_meridiem: formatTimePickerParts(ends[ends.length - 1])?.meridiem || "",
-      actual_in_time_display: formatDateTime(starts[0]),
-      actual_out_time_display: formatDateTime(ends[ends.length - 1]),
-      actual_time_range: starts[0] && ends[ends.length - 1]
-        ? `${formatDateTime(starts[0])} - ${formatDateTime(ends[ends.length - 1])}`
-        : "",
-      took_lunch: "No",
+      actual_entry_count: 1,
+      first_clock_in_at: entry.clock_in_at || null,
+      last_clock_out_at: entry.clock_out_at || null,
       notes: show.notes || "",
-      source_show_url: `${cleanApiBase()}/api/shows/${show.id}`,
-    },
-  };
+      submitted: Boolean(submission),
+      submitted_at: submission?.submitted_at || null,
+      submission,
+      clickup_payload: {
+        show_id: show.id,
+        labor_entry_id: entry.id || null,
+        full_name: "XXXXX",
+        email: "XXXXX",
+        show_title: show.title || show.contact_name || "Untitled show",
+        client: clients.join(", ") || show.contact_name || "",
+        event_date: formatDateOnly(show.event_date),
+        location: show.venue_name || show.location_text || show.location || "",
+        actual_hours: Math.round(actualHours * 100) / 100,
+        actual_in_date: formatDateOnly(entry.clock_in_at),
+        actual_in_time: formatDateTimeInput(entry.clock_in_at),
+        actual_in_time_hour: actualInTimeParts?.hour || "",
+        actual_in_time_minute: actualInTimeParts?.minute || "",
+        actual_in_time_meridiem: actualInTimeParts?.meridiem || "",
+        actual_out_time: formatDateTimeInput(entry.clock_out_at),
+        actual_out_date: formatDateOnly(entry.clock_out_at),
+        actual_out_time_hour: actualOutTimeParts?.hour || "",
+        actual_out_time_minute: actualOutTimeParts?.minute || "",
+        actual_out_time_meridiem: actualOutTimeParts?.meridiem || "",
+        actual_in_time_display: formatDateTime(entry.clock_in_at),
+        actual_out_time_display: formatDateTime(entry.clock_out_at),
+        actual_time_range: entry.clock_in_at && entry.clock_out_at
+          ? `${formatDateTime(entry.clock_in_at)} - ${formatDateTime(entry.clock_out_at)}`
+          : "",
+        took_lunch: "No",
+        notes: show.notes || "",
+        source_show_url: `${cleanApiBase()}/api/shows/${show.id}`,
+      },
+    };
+  });
 }
 
 async function getPlaywright() {
@@ -710,7 +720,9 @@ async function fillClickupForm(payload) {
     await page.keyboard.press("Tab");
     await replaceFocusedText(minute);
     await page.keyboard.press("Tab");
-    await replaceFocusedText(meridiem);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press(meridiem === "AM" ? "ArrowUp" : "ArrowDown");
+    await page.keyboard.type(String(meridiem));
     await page.keyboard.press("Enter");
     result.filled.push(label);
     return true;
@@ -819,12 +831,12 @@ app.get("/api/shows/klassic", async (req, res) => {
         if (!detailResponse.ok || !detailData?.show) continue;
 
         if (showMatchesKlassic(detailData.show)) {
-          summaries.push(summarizeShow(detailData.show, submissions));
+          summaries.push(...summarizeShow(detailData.show, submissions));
         }
       }
     }
 
-    summaries.sort((a, b) => String(b.event_date || "").localeCompare(String(a.event_date || "")));
+    summaries.sort((a, b) => String(b.first_clock_in_at || b.event_date || "").localeCompare(String(a.first_clock_in_at || a.event_date || "")));
     return res.json({ shows: summaries });
   } catch (error) {
     return res.status(502).json({ error: "waddell_api_unavailable", detail: error.message });
