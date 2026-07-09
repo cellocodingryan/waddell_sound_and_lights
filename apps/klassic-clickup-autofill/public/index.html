@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Klassic ClickUp Autofill</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <h1>Klassic ClickUp Autofill</h1>
+          <p id="connectionLabel">Connect to Waddell Sound & Lights to pull Klassic show actual time.</p>
+          <p id="runtimeLabel" class="runtime-label"></p>
+        </div>
+        <div class="top-actions">
+          <button id="refreshButton" type="button" class="ghost" hidden>Refresh</button>
+          <button id="logoutButton" type="button" class="ghost" hidden>Log out</button>
+        </div>
+      </header>
+
+      <section id="loginPanel" class="panel login-panel">
+        <form id="loginForm" class="login-form">
+          <label>
+            Email
+            <input id="emailInput" type="email" autocomplete="username" required>
+          </label>
+          <label>
+            Password
+            <input id="passwordInput" type="password" autocomplete="current-password" required>
+          </label>
+          <button type="submit">Log in</button>
+        </form>
+        <p class="fine-print">Your Waddell session cookie is held by this local Express app and is not exposed to the browser.</p>
+      </section>
+
+      <section id="appPanel" hidden>
+        <section class="toolbar panel">
+          <label>
+            Views
+            <select id="viewSelect" multiple size="3">
+              <option value="past" selected>Past</option>
+              <option value="upcoming" selected>Upcoming</option>
+              <option value="quotes" selected>Quotes</option>
+              <option value="cancelled">Cancelled</option>
+              <option value="deleted">Deleted</option>
+            </select>
+          </label>
+          <label>
+            Search
+            <input id="searchInput" type="search" placeholder="Client, show, location">
+          </label>
+          <label class="check-row">
+            <input id="includeSubmittedInput" type="checkbox">
+            Show completed
+          </label>
+          <button id="helperButton" type="button" class="secondary">Autofill Helper</button>
+        </section>
+
+        <section class="stats">
+          <div>
+            <span id="showCount">0</span>
+            <small>shows</small>
+          </div>
+          <div>
+            <span id="hourCount">0.00</span>
+            <small>actual hours</small>
+          </div>
+          <div>
+            <span id="submittedCount">0</span>
+            <small>submitted</small>
+          </div>
+        </section>
+
+        <section id="status" class="status" hidden></section>
+        <section id="showList" class="show-list"></section>
+      </section>
+    </main>
+
+    <dialog id="helperDialog">
+      <form method="dialog" class="dialog-card">
+        <header>
+          <h2>ClickUp Autofill Helper</h2>
+          <button value="close" type="submit" class="icon-button" aria-label="Close">x</button>
+        </header>
+        <p>Use “Fill ClickUp” on a show to open and fill the form. Keep this bookmarklet as a fallback if browser automation is unavailable.</p>
+        <a id="bookmarkletLink" class="bookmarklet" href="#">Klassic Autofill</a>
+        <div class="mapping-grid">
+          <label>Full name label<input data-map-key="full_name" type="text"></label>
+          <label>First name label<input data-map-key="first_name" type="text"></label>
+          <label>Last name label<input data-map-key="last_name" type="text"></label>
+          <label>Email label<input data-map-key="email" type="text"></label>
+          <label>Client label<input data-map-key="client" type="text"></label>
+          <label>Show label<input data-map-key="show_title" type="text"></label>
+          <label>Date label<input data-map-key="event_date" type="text"></label>
+          <label>Hours label<input data-map-key="actual_hours" type="text"></label>
+          <label>In date label<input data-map-key="actual_in_date" type="text"></label>
+          <label>In time label<input data-map-key="actual_in_time" type="text"></label>
+          <label>Out date label<input data-map-key="actual_out_date" type="text"></label>
+          <label>Out time label<input data-map-key="actual_out_time" type="text"></label>
+          <label>Time range label<input data-map-key="actual_time_range" type="text"></label>
+          <label>Lunch label<input data-map-key="took_lunch" type="text"></label>
+          <label>Location label<input data-map-key="location" type="text"></label>
+          <label>Notes label<input data-map-key="notes" type="text"></label>
+        </div>
+        <button id="saveMappingButton" value="close" type="button">Save helper labels</button>
+      </form>
+    </dialog>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
