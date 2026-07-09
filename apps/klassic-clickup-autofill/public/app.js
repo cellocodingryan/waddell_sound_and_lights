@@ -255,8 +255,25 @@ async function loadMe() {
   } catch {
     state.user = null;
   }
+  if (!state.user && state.config?.has_waddell_credentials) {
+    await loginWithSavedCredentials();
+  }
   renderAuth();
   if (state.user) await loadShows();
+}
+
+async function loginWithSavedCredentials() {
+  setStatus("Logging in to Waddell Sound & Lights...");
+  try {
+    const data = await api("/api/login", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    state.user = data.user;
+    setStatus("");
+  } catch (error) {
+    setStatus(`Saved Waddell login failed: ${error.data?.error || error.message}`, "error");
+  }
 }
 
 async function login(event) {
@@ -297,15 +314,22 @@ async function toggleSubmitted(show) {
     show.submitted_at = null;
     show.submission = null;
   } else {
-    const data = await api(`/api/submissions/${encodeURIComponent(show.id)}`, {
-      method: "POST",
-      body: JSON.stringify({ payload: show.clickup_payload }),
-    });
-    show.submitted = true;
-    show.submitted_at = data.submission.submitted_at;
-    show.submission = data.submission;
+    await markSubmitted(show);
   }
   renderShows();
+}
+
+async function markSubmitted(show, notes = "") {
+  const data = await api(`/api/submissions/${encodeURIComponent(show.id)}`, {
+    method: "POST",
+    body: JSON.stringify({
+      payload: show.clickup_payload,
+      notes,
+    }),
+  });
+  show.submitted = true;
+  show.submitted_at = data.submission.submitted_at;
+  show.submission = data.submission;
 }
 
 async function fillClickUp(show) {
@@ -334,7 +358,12 @@ async function fillClickUp(show) {
     });
     const filledText = result.filled?.length ? ` Filled: ${result.filled.join(", ")}.` : "";
     const missingText = result.missing?.length ? ` Could not find: ${result.missing.join(", ")}.` : "";
-    setStatus(`ClickUp form opened.${filledText}${missingText}`, result.missing?.length ? "warn" : "success");
+    if (result.submitted) {
+      await markSubmitted(show, "Submitted automatically after ClickUp autofill.");
+      renderShows();
+    }
+    const submittedText = result.submitted ? " Marked submitted." : "";
+    setStatus(`ClickUp form submitted.${filledText}${missingText}${submittedText}`, result.missing?.length ? "warn" : "success");
   } catch (error) {
     const detail = error.data?.detail || error.message;
     const displayHint = error.data?.error === "no_browser_display"

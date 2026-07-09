@@ -36,10 +36,18 @@ Environment variables:
 
 - `PORT`: local port, defaults to `4320`
 - `WADDELL_API_BASE`: Waddell API origin, defaults to `https://waddellsoundandlights.com`
+- `WADDELL_USERNAME`: Waddell login email/username for automatic login
+- `WADDELL_PASSWORD`: Waddell login password for automatic login
 - `CLICKUP_FORM_URL`: ClickUp form URL, defaults to the Klassic form
 - `CLICKUP_BROWSER`: Browser used for one-click autofill, defaults to `chromium`; use `firefox` if you specifically want Firefox
 - `CLICKUP_BROWSER_PATH`: Optional explicit browser executable path
 - `CLICKUP_BROWSER_HEADLESS`: Set to `true` for invisible browser automation, defaults to `false`
+
+Copy `.env_example` to `.env` and fill in the Waddell credentials for automatic login:
+
+```bash
+cp .env_example .env
+```
 
 Example:
 

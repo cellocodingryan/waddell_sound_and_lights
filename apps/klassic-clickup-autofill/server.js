@@ -7,6 +7,35 @@ import express from "express";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+async function loadEnvFile(filePath) {
+  let text = "";
+  try {
+    text = await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const separatorIndex = trimmed.indexOf("=");
+    if (separatorIndex === -1) continue;
+
+    const key = trimmed.slice(0, separatorIndex).trim();
+    let value = trimmed.slice(separatorIndex + 1).trim();
+    if (!key || process.env[key] != null) continue;
+
+    const quote = value[0];
+    if ((quote === "\"" || quote === "'") && value.endsWith(quote)) {
+      value = value.slice(1, -1);
+    }
+    process.env[key] = value;
+  }
+}
+
+await loadEnvFile(path.join(__dirname, ".env"));
+
 const {
   PORT = 4320,
   WADDELL_API_BASE = "https://waddellsoundandlights.com",
@@ -14,6 +43,8 @@ const {
   CLICKUP_BROWSER = "chromium",
   CLICKUP_BROWSER_PATH = "",
   CLICKUP_BROWSER_HEADLESS = "false",
+  WADDELL_USERNAME = "",
+  WADDELL_PASSWORD = "",
 } = process.env;
 
 const app = express();
@@ -772,6 +803,7 @@ app.get("/api/config", (_req, res) => {
     clickup_browser: CLICKUP_BROWSER,
     clickup_browser_headless: CLICKUP_BROWSER_HEADLESS,
     has_desktop_display: hasDesktopDisplay(),
+    has_waddell_credentials: Boolean(WADDELL_USERNAME && WADDELL_PASSWORD),
     display: process.env.DISPLAY || process.env.WAYLAND_DISPLAY || "",
     hostname: process.env.HOSTNAME || "",
   });
@@ -782,8 +814,8 @@ app.post("/api/login", async (req, res) => {
     const response = await waddellFetch(req, res, "/api/auth/login", {
       method: "POST",
       body: JSON.stringify({
-        email: req.body?.email,
-        password: req.body?.password,
+        email: req.body?.email || WADDELL_USERNAME,
+        password: req.body?.password || WADDELL_PASSWORD,
       }),
     });
     const data = await readJsonResponse(response);
