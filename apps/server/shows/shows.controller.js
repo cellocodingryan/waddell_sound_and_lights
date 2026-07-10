@@ -5,6 +5,8 @@ import {
   getShow as getShowFromLegacyController,
   getShowDocument as getShowDocumentFromLegacyController,
   listShows as listShowsFromLegacyController,
+  parseQuoteDescription as parseQuoteDescriptionFromLegacyController,
+  parseShowUpdateDescription as parseShowUpdateDescriptionFromLegacyController,
   permanentlyDeleteShow as permanentlyDeleteShowFromLegacyController,
   restoreShow as restoreShowFromLegacyController,
   sendShowDocument as sendShowDocumentFromLegacyController,
@@ -13,6 +15,14 @@ import {
 
 export async function listShows(req, res) {
   return listShowsFromLegacyController(req, res);
+}
+
+export async function parseQuoteDescription(req, res) {
+  return parseQuoteDescriptionFromLegacyController(req, res);
+}
+
+export async function parseShowUpdateDescription(req, res) {
+  return parseShowUpdateDescriptionFromLegacyController(req, res);
 }
 
 export async function createShow(req, res) {

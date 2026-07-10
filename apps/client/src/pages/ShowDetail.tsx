@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ChevronDown, Clock, Download, FileDown, FileSignature, FileText, Image, Loader2, Plus, ReceiptText, Save, Trash2, Upload, Video } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Clock, Download, FileDown, FileSignature, FileText, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
 type ScheduleItemType = "load in" | "load out" | "show" | "prep";
-type ShowSection = "overview" | "clients" | "media" | "scheduled" | "actual" | "equipment" | "costs" | "parameters";
+type ShowSection = "overview" | "llm" | "clients" | "media" | "scheduled" | "actual" | "equipment" | "costs" | "parameters";
 
 type ParameterOption = {
   id: number;
@@ -41,6 +41,36 @@ type ShowForm = {
   schedule_items: ScheduleItemForm[];
   labor_entries: LaborEntryForm[];
   show_equipment_items: ShowEquipmentItemForm[];
+};
+
+type ParsedSchedule = {
+  starts_at: string | null;
+  ends_at: string | null;
+  notes: string;
+};
+
+type ParsedQuote = ParsedSchedule & {
+  title: string;
+  location_text: string;
+  status: ShowStatus | "";
+  schedule_action: "add" | "update" | "none";
+  target_schedule_index: number | null;
+  item_type: ScheduleItemType | "";
+  venue_id: string | null;
+  venue_name: string;
+  suggested_new_venue: SuggestedVenue | null;
+};
+
+type SuggestedVenue = {
+  name: string;
+  address_line1: string;
+  address_line2: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  contact_name: string;
+  contact_email: string;
+  contact_phone: string;
 };
 
 type ScheduleItemForm = {
@@ -530,6 +560,24 @@ function fieldClass() {
   return "mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45";
 }
 
+function formatParsedDateTime(value: string | null) {
+  if (!value) return "Not found";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not found";
+  return date.toLocaleString();
+}
+
+function parsedValue(value: string | null | undefined) {
+  return value?.trim() || "Not found";
+}
+
+function suggestedVenueAddress(venue: SuggestedVenue) {
+  return [
+    venue.address_line1,
+    [venue.city, venue.state, venue.postal_code].filter(Boolean).join(", "),
+  ].filter(Boolean).join(" ");
+}
+
 function formatLaborRate(rate: LaborRate) {
   const amount = new Intl.NumberFormat(undefined, {
     style: "currency",
@@ -570,6 +618,93 @@ function formatClientName(client: ClientOption) {
 
 function compactSummary(value: string) {
   return value.replace(/\s+/g, " ").trim();
+}
+
+function normalizedVenueTokens(value: string) {
+  const stopWords = new Set(["a", "an", "and", "at", "by", "for", "in", "of", "on", "the", "venue"]);
+  return value
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token && !stopWords.has(token));
+}
+
+function normalizedVenuePhrase(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function locationNamePhraseCandidates(value: string) {
+  const firstSegment = value.split(",")[0] ?? value;
+  const normalized = normalizedVenuePhrase(firstSegment);
+  if (!normalized) return [];
+
+  const candidates = new Set([normalized]);
+  const atIndex = normalized.indexOf(" at ");
+  if (atIndex > 0) candidates.add(normalized.slice(0, atIndex).trim());
+  return Array.from(candidates).filter(Boolean);
+}
+
+function findSimilarVenue(locationText: string, venues: VenueOption[]) {
+  const locationTokens = normalizedVenueTokens(locationText);
+  if (locationTokens.length === 0) return null;
+
+  const locationNormalized = locationTokens.join(" ");
+  const namePhraseCandidates = locationNamePhraseCandidates(locationText);
+  let bestMatch: { venue: VenueOption; score: number } | null = null;
+
+  for (const venue of venues) {
+    const venueTokens = normalizedVenueTokens(venue.name);
+    if (venueTokens.length === 0) continue;
+
+    const venueNormalized = venueTokens.join(" ");
+    const venuePhrase = normalizedVenuePhrase(venue.name);
+    if (
+      venuePhrase
+      && namePhraseCandidates.some((candidate) => (
+        candidate === venuePhrase
+        || candidate.startsWith(`${venuePhrase} at `)
+        || candidate.startsWith(`${venuePhrase} in `)
+      ))
+    ) {
+      return venue;
+    }
+
+    const locationTokenSet = new Set(locationTokens);
+    const sharedCount = venueTokens.filter((token) => locationTokenSet.has(token)).length;
+    const coverage = sharedCount / Math.max(venueTokens.length, 1);
+    const reverseCoverage = sharedCount / Math.max(locationTokens.length, 1);
+    const venueTokenSet = new Set(venueTokens);
+    const shortLocationAlias = locationTokens.length <= 2
+      && locationTokens.every((token) => token.length >= 4 && venueTokenSet.has(token));
+    const strongMultiTokenOverlap = sharedCount >= 2 && reverseCoverage >= 0.67 && coverage >= 0.5;
+    if (shortLocationAlias || strongMultiTokenOverlap) {
+      return venue;
+    }
+
+    if (coverage === 1 && sharedCount >= 2 && venueTokens.length <= 3) {
+      return venue;
+    }
+
+    const contains = locationNormalized.includes(venueNormalized) || venueNormalized.includes(locationNormalized);
+    const exact = locationNormalized === venueNormalized;
+    const score = (exact ? 1 : 0)
+      + (contains ? 0.75 : 0)
+      + coverage
+      + reverseCoverage;
+
+    if (sharedCount >= 2 && (!bestMatch || score > bestMatch.score)) {
+      bestMatch = { venue, score };
+    }
+  }
+
+  return bestMatch && bestMatch.score >= 1.35 ? bestMatch.venue : null;
 }
 
 function CollapsibleSection({
@@ -1005,6 +1140,7 @@ export default function ShowDetailPage() {
   const [addingVenue, setAddingVenue] = useState(false);
   const [newVenue, setNewVenue] = useState<NewVenueForm>(emptyNewVenueForm);
   const [creatingVenue, setCreatingVenue] = useState(false);
+  const [creatingSuggestedVenue, setCreatingSuggestedVenue] = useState(false);
   const [createdAt, setCreatedAt] = useState("");
   const [mediaUploads, setMediaUploads] = useState<MediaUpload[]>([]);
   const [mediaUploading, setMediaUploading] = useState(false);
@@ -1013,6 +1149,7 @@ export default function ShowDetailPage() {
   const [mediaDeletingId, setMediaDeletingId] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<Record<ShowSection, boolean>>({
     overview: true,
+    llm: false,
     clients: false,
     media: false,
     scheduled: false,
@@ -1022,6 +1159,9 @@ export default function ShowDetailPage() {
     parameters: false,
   });
   const [loading, setLoading] = useState(true);
+  const [llmDescription, setLlmDescription] = useState("");
+  const [pendingParsedQuote, setPendingParsedQuote] = useState<ParsedQuote | null>(null);
+  const [llmParsing, setLlmParsing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [clocking, setClocking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1076,6 +1216,18 @@ export default function ShowDetailPage() {
     form.status,
     selectedVenue?.name || form.location_text || "Location TBD",
   ].filter(Boolean).join(" · "));
+  const llmSummary = pendingParsedQuote
+    ? "Parsed fields are ready for review."
+    : llmDescription.trim()
+      ? "Text is ready to parse."
+      : "Paste a text or email and apply found fields to this show.";
+  const pendingVenueMatch = pendingParsedQuote
+    ? (
+        pendingParsedQuote.venue_id
+          ? venues.find((venue) => venue.id === pendingParsedQuote.venue_id) ?? null
+          : findSimilarVenue(pendingParsedQuote.location_text, venues)
+      )
+    : null;
   const clientsSummary = selectedClients.length
     ? selectedClients.map(formatClientName).join(", ")
     : "No clients attached yet.";
@@ -1173,6 +1325,243 @@ export default function ShowDetailPage() {
       cancelled = true;
     };
   }, [user, authLoading, id]);
+
+  async function parseLlmDescription() {
+    if (!llmDescription.trim()) {
+      setError("Paste a text, email, or show description first.");
+      return;
+    }
+
+    setLlmParsing(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch("/api/shows/parse-update", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          description: llmDescription,
+          title: form.title,
+          status: form.status,
+          location_text: form.location_text,
+          schedule_items: form.schedule_items.map((item) => ({
+            item_type: item.item_type,
+            starts_at: fromDatetimeLocal(item.starts_at),
+            ends_at: fromDatetimeLocal(item.ends_at),
+            notes: item.notes,
+          })),
+          venues: venues.map((venue) => ({
+            id: venue.id,
+            venue_id: venue.id,
+            name: venue.name,
+            address_line1: venue.address_line1,
+            city: venue.city,
+            state: venue.state,
+            postal_code: venue.postal_code,
+          })),
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.update) {
+        setError(data.error ? `Could not parse description: ${data.error}` : "Could not parse description.");
+        return;
+      }
+
+      const quote = data.update as {
+        title?: string;
+        location_text?: string;
+        status?: ShowStatus;
+        schedule_action?: "add" | "update" | "none";
+        target_schedule_index?: number | null;
+        item_type?: ScheduleItemType | "";
+        venue_id?: string | null;
+        venue_name?: string | null;
+        suggested_new_venue?: SuggestedVenue | null;
+        starts_at?: string | null;
+        ends_at?: string | null;
+        notes?: string | null;
+      };
+
+      setPendingParsedQuote({
+        title: quote.title ?? "",
+        location_text: quote.location_text ?? "",
+        status: quote.status ?? "QUOTE",
+        schedule_action: quote.schedule_action ?? "none",
+        target_schedule_index: quote.target_schedule_index ?? null,
+        item_type: quote.item_type ?? "",
+        venue_id: quote.venue_id ?? null,
+        venue_name: quote.venue_name ?? "",
+        suggested_new_venue: quote.suggested_new_venue ?? null,
+        starts_at: quote.starts_at ?? null,
+        ends_at: quote.ends_at ?? null,
+        notes: quote.notes ?? "",
+      });
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setLlmParsing(false);
+    }
+  }
+
+  function removePendingParsedField(field: keyof ParsedQuote) {
+    setPendingParsedQuote((current) => {
+      if (!current) return current;
+
+      if (field === "starts_at" || field === "ends_at") {
+        return { ...current, [field]: null };
+      }
+
+      if (field === "target_schedule_index") {
+        return { ...current, target_schedule_index: null };
+      }
+
+      if (field === "schedule_action") {
+        return { ...current, schedule_action: "none" };
+      }
+
+      if (field === "venue_id") {
+        return { ...current, venue_id: null, venue_name: "" };
+      }
+
+      if (field === "suggested_new_venue") {
+        return { ...current, suggested_new_venue: null };
+      }
+
+      return { ...current, [field]: "" };
+    });
+  }
+
+  function rejectParsedQuote() {
+    setPendingParsedQuote(null);
+    setError(null);
+  }
+
+  function approveParsedQuote() {
+    if (!pendingParsedQuote) return;
+
+    const startsAt = toDatetimeLocal(pendingParsedQuote.starts_at);
+    const endsAt = toDatetimeLocal(pendingParsedQuote.ends_at);
+    const startParts = schedulePartsFromDatetimeLocal(startsAt);
+    const endParts = schedulePartsFromDatetimeLocal(endsAt);
+    const llmVenue = pendingParsedQuote.venue_id
+      ? venues.find((venue) => venue.id === pendingParsedQuote.venue_id)
+      : null;
+    const matchedVenue = llmVenue ?? findSimilarVenue(pendingParsedQuote.location_text, venues);
+
+    setForm((current) => {
+      const nextScheduleItems = [...current.schedule_items];
+      const targetIndex = pendingParsedQuote.target_schedule_index != null
+        ? pendingParsedQuote.target_schedule_index - 1
+        : -1;
+
+      if (pendingParsedQuote.schedule_action === "update" && targetIndex >= 0 && targetIndex < nextScheduleItems.length) {
+        const existing = nextScheduleItems[targetIndex];
+        nextScheduleItems[targetIndex] = {
+          ...existing,
+          item_type: pendingParsedQuote.item_type || existing.item_type,
+          start_date: startsAt ? startParts.date : existing.start_date,
+          start_year: startsAt ? startParts.year : existing.start_year,
+          start_time: startsAt ? startParts.time : existing.start_time,
+          end_date: endsAt ? endParts.date : existing.end_date,
+          end_year: endsAt ? endParts.year : existing.end_year,
+          end_time: endsAt ? endParts.time : existing.end_time,
+          starts_at: startsAt || existing.starts_at,
+          ends_at: endsAt || existing.ends_at,
+          notes: pendingParsedQuote.notes.trim() || existing.notes,
+        };
+      } else if (
+        pendingParsedQuote.schedule_action === "add"
+        && (startsAt || endsAt || pendingParsedQuote.notes.trim() || pendingParsedQuote.item_type)
+      ) {
+        nextScheduleItems.push({
+          id: null,
+          item_type: pendingParsedQuote.item_type || "show",
+          start_date: startParts.date,
+          start_year: startParts.year,
+          start_time: startParts.time,
+          end_date: endParts.date || startParts.date,
+          end_year: endParts.year || startParts.year,
+          end_time: endParts.time,
+          starts_at: startsAt,
+          ends_at: endsAt,
+          auto_end_at: "",
+          labor_rate_id: "",
+          selected_labor_bonus_ids: [],
+          notes: pendingParsedQuote.notes,
+        });
+      }
+
+      return {
+        ...current,
+        title: pendingParsedQuote.title || current.title,
+        status: pendingParsedQuote.status || current.status,
+        venue_id: matchedVenue?.id || current.venue_id,
+        location_text: matchedVenue ? current.location_text : pendingParsedQuote.location_text || current.location_text,
+        schedule_items: nextScheduleItems,
+      };
+    });
+
+    setPendingParsedQuote(null);
+    setError(null);
+    setSavedMessage(matchedVenue
+      ? `Parsed fields applied and venue matched to ${matchedVenue.name}. Save the show to keep them.`
+      : "Parsed fields applied. Save the show to keep them."
+    );
+    setExpandedSections((current) => ({
+      ...current,
+      overview: true,
+      scheduled: true,
+    }));
+  }
+
+  async function createSuggestedVenue() {
+    const suggestedVenue = pendingParsedQuote?.suggested_new_venue;
+    if (!suggestedVenue?.name) return;
+
+    setCreatingSuggestedVenue(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch("/api/venues", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(suggestedVenue),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.venue?.id) {
+        setError(data.error ? `Could not create venue: ${data.error}` : "Could not create venue.");
+        return;
+      }
+
+      const venue: VenueOption = data.venue;
+      setVenues((current) => [...current, venue].sort((a, b) => a.name.localeCompare(b.name)));
+      updateField("venue_id", venue.id);
+      setPendingParsedQuote((current) => current
+        ? {
+            ...current,
+            venue_id: venue.id,
+            venue_name: venue.name,
+            suggested_new_venue: null,
+          }
+        : current
+      );
+      setSavedMessage("Venue added.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setCreatingSuggestedVenue(false);
+    }
+  }
 
   function updateField<K extends keyof Omit<ShowForm, "parameters">>(key: K, value: ShowForm[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -1617,6 +2006,10 @@ export default function ShowDetailPage() {
 
   async function saveShow({ stayOnPage }: { stayOnPage: boolean }) {
     if (!id) return false;
+    if (pendingParsedQuote) {
+      setError("Approve or reject the parsed result before saving the show.");
+      return false;
+    }
 
     setSaving(true);
     setError(null);
@@ -1704,6 +2097,11 @@ export default function ShowDetailPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingParsedQuote) {
+      setError("Approve or reject the parsed result before saving the show.");
+      return;
+    }
+
     await saveShow({ stayOnPage: false });
   }
 
@@ -1941,6 +2339,265 @@ export default function ShowDetailPage() {
 
             </div>
 
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              title="LLM"
+              summary={llmSummary}
+              open={expandedSections.llm}
+              onToggle={() => toggleSection("llm")}
+            >
+            <div className="space-y-4">
+              <label className="text-sm text-white/75">
+                Paste a text, email, or show description
+                <textarea
+                  value={llmDescription}
+                  onChange={(event) => {
+                    setLlmDescription(event.target.value);
+                    setPendingParsedQuote(null);
+                  }}
+                  className={`${fieldClass()} min-h-32 resize-y`}
+	                  placeholder="Examples: Change the first event to start at 8:30am. There is another event load out starts at 5pm."
+                />
+              </label>
+
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="text-xs text-white/50">
+                  Parsed fields apply to this draft only until you save.
+                </div>
+                <button
+                  type="button"
+                  onClick={parseLlmDescription}
+                  disabled={llmParsing}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white transition hover:border-white/40 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {llmParsing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                  Parse with LLM
+                </button>
+              </div>
+
+              {pendingParsedQuote && (
+	                <div className="rounded-xl border border-amber-300/30 bg-amber-300/10 p-4">
+	                  <div className="grid gap-3 text-sm sm:grid-cols-2">
+	                    <div>
+	                      <div className="flex items-center justify-between gap-2">
+	                        <div className="text-xs uppercase text-white/45">Action</div>
+	                        <button
+	                          type="button"
+	                          onClick={() => removePendingParsedField("schedule_action")}
+	                          aria-label="Remove parsed schedule action"
+	                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+	                        >
+	                          <X className="h-3.5 w-3.5" />
+	                        </button>
+	                      </div>
+	                      <div className="mt-1 text-white">{parsedValue(pendingParsedQuote.schedule_action)}</div>
+	                    </div>
+
+	                    <div>
+	                      <div className="flex items-center justify-between gap-2">
+	                        <div className="text-xs uppercase text-white/45">Target Event</div>
+	                        <button
+	                          type="button"
+	                          onClick={() => removePendingParsedField("target_schedule_index")}
+	                          aria-label="Remove parsed target event"
+	                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+	                        >
+	                          <X className="h-3.5 w-3.5" />
+	                        </button>
+	                      </div>
+	                      <div className="mt-1 text-white">
+	                        {pendingParsedQuote.target_schedule_index
+	                          ? `#${pendingParsedQuote.target_schedule_index}`
+	                          : "Not found"}
+	                      </div>
+	                    </div>
+
+	                    <div className="sm:col-span-2">
+	                      <div className="flex items-center justify-between gap-2">
+	                        <div className="text-xs uppercase text-white/45">Event Type</div>
+	                        <button
+	                          type="button"
+	                          onClick={() => removePendingParsedField("item_type")}
+	                          aria-label="Remove parsed event type"
+	                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+	                        >
+	                          <X className="h-3.5 w-3.5" />
+	                        </button>
+	                      </div>
+	                      <div className="mt-1 text-white">{parsedValue(pendingParsedQuote.item_type)}</div>
+	                    </div>
+
+	                    <div>
+	                      <div className="flex items-center justify-between gap-2">
+	                        <div className="text-xs uppercase text-white/45">Title</div>
+                        <button
+                          type="button"
+                          onClick={() => removePendingParsedField("title")}
+                          aria-label="Remove parsed title"
+                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-1 text-white">{parsedValue(pendingParsedQuote.title)}</div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs uppercase text-white/45">Status</div>
+                        <button
+                          type="button"
+                          onClick={() => removePendingParsedField("status")}
+                          aria-label="Remove parsed status"
+                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-1 text-white">{parsedValue(pendingParsedQuote.status)}</div>
+                    </div>
+
+	                    <div className="sm:col-span-2">
+	                      <div className="flex items-center justify-between gap-2">
+	                        <div className="text-xs uppercase text-white/45">Location</div>
+                        <button
+                          type="button"
+                          onClick={() => removePendingParsedField("location_text")}
+                          aria-label="Remove parsed location"
+                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+	                      </div>
+	                      <div className="mt-1 text-white">{parsedValue(pendingParsedQuote.location_text)}</div>
+	                    </div>
+
+		                    <div className="sm:col-span-2">
+		                      <div className="flex items-center justify-between gap-2">
+		                        <div className="text-xs uppercase text-white/45">Previous Venue</div>
+	                        <button
+	                          type="button"
+	                          onClick={() => {
+	                            removePendingParsedField("venue_id");
+	                            removePendingParsedField("location_text");
+	                          }}
+	                          aria-label="Remove parsed previous venue"
+	                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+	                        >
+	                          <X className="h-3.5 w-3.5" />
+	                        </button>
+	                      </div>
+	                      <div className="mt-1 text-white">
+		                        {pendingVenueMatch ? `${pendingVenueMatch.name} based on what we found` : "Not found"}
+		                      </div>
+		                    </div>
+
+		                    {pendingParsedQuote.suggested_new_venue && (
+		                      <div className="sm:col-span-2 rounded-xl border border-sky-300/30 bg-sky-300/10 p-3">
+		                        <div className="flex items-start justify-between gap-3">
+		                          <div>
+		                            <div className="text-xs uppercase text-white/45">Suggested New Venue</div>
+		                            <div className="mt-1 font-medium text-white">{pendingParsedQuote.suggested_new_venue.name}</div>
+		                            <div className="mt-1 text-xs text-white/65">
+		                              {suggestedVenueAddress(pendingParsedQuote.suggested_new_venue) || "Address not found"}
+		                            </div>
+		                          </div>
+		                          <button
+		                            type="button"
+		                            onClick={() => removePendingParsedField("suggested_new_venue")}
+		                            aria-label="Remove suggested new venue"
+		                            className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+		                          >
+		                            <X className="h-3.5 w-3.5" />
+		                          </button>
+		                        </div>
+		                        <button
+		                          type="button"
+		                          onClick={createSuggestedVenue}
+		                          disabled={creatingSuggestedVenue}
+		                          className="mt-3 inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+		                        >
+		                          {creatingSuggestedVenue ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+		                          Add venue
+		                        </button>
+		                      </div>
+		                    )}
+
+		                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs uppercase text-white/45">Start</div>
+                        <button
+                          type="button"
+                          onClick={() => removePendingParsedField("starts_at")}
+                          aria-label="Remove parsed start"
+                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-1 text-white">{formatParsedDateTime(pendingParsedQuote.starts_at)}</div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs uppercase text-white/45">End</div>
+                        <button
+                          type="button"
+                          onClick={() => removePendingParsedField("ends_at")}
+                          aria-label="Remove parsed end"
+                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-1 text-white">{formatParsedDateTime(pendingParsedQuote.ends_at)}</div>
+                    </div>
+
+	                    <div className="sm:col-span-2">
+	                      <div className="flex items-center justify-between gap-2">
+	                        <div className="text-xs uppercase text-white/45">Notes</div>
+                        <button
+                          type="button"
+                          onClick={() => removePendingParsedField("notes")}
+                          aria-label="Remove parsed notes"
+                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+	                      </div>
+	                      <div className="mt-1 whitespace-pre-wrap text-white">{parsedValue(pendingParsedQuote.notes)}</div>
+	                    </div>
+	                  </div>
+
+	                  <div className="mt-4">
+	                    <div className="text-xs uppercase text-white/45">Parsed JSON</div>
+	                    <pre className="mt-2 max-h-64 overflow-auto rounded-xl border border-white/10 bg-black/35 p-3 text-xs leading-5 text-white/80">
+	                      {JSON.stringify(pendingParsedQuote, null, 2)}
+	                    </pre>
+	                  </div>
+
+	                  <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                    <button
+                      type="button"
+                      onClick={rejectParsedQuote}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/20 px-3 py-2 text-sm font-medium text-white transition hover:border-white/40 hover:bg-white/10"
+                    >
+                      <X className="h-4 w-4" />
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={approveParsedQuote}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+                    >
+                      <Check className="h-4 w-4" />
+                      Approve
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
             </CollapsibleSection>
 
             <CollapsibleSection

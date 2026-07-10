@@ -1,12 +1,66 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ArrowLeft, Loader2, Plus } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Plus, Sparkles, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
 
+type ParsedSchedule = {
+  starts_at: string | null;
+  ends_at: string | null;
+  notes: string;
+};
+
+type ParsedQuote = ParsedSchedule & {
+  title: string;
+  location_text: string;
+  venue_id: string | null;
+  venue_name: string;
+  suggested_new_venue: SuggestedVenue | null;
+  status: ShowStatus | "";
+};
+
+type SuggestedVenue = {
+  name: string;
+  address_line1: string;
+  address_line2: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  contact_name: string;
+  contact_email: string;
+  contact_phone: string;
+};
+
+type VenueOption = {
+  id: string;
+  name: string;
+  address_line1: string | null;
+  city: string | null;
+  state: string | null;
+  postal_code: string | null;
+};
+
 function fieldClass() {
   return "mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45";
+}
+
+function formatParsedDateTime(value: string | null) {
+  if (!value) return "Not found";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Not found";
+  return date.toLocaleString();
+}
+
+function parsedValue(value: string | null | undefined) {
+  return value?.trim() || "Not found";
+}
+
+function suggestedVenueAddress(venue: SuggestedVenue) {
+  return [
+    venue.address_line1,
+    [venue.city, venue.state, venue.postal_code].filter(Boolean).join(", "),
+  ].filter(Boolean).join(" ");
 }
 
 function getReturnTo(state: unknown) {
@@ -19,11 +73,21 @@ export default function AddQuotePage() {
   const location = useLocation();
   const { user, loading: authLoading } = useAuth();
   const [title, setTitle] = useState("");
+  const [venueId, setVenueId] = useState("");
   const [locationText, setLocationText] = useState("");
   const [status, setStatus] = useState<ShowStatus>("QUOTE");
+  const [venues, setVenues] = useState<VenueOption[]>([]);
+  const [description, setDescription] = useState("");
+  const [pendingParsedQuote, setPendingParsedQuote] = useState<ParsedQuote | null>(null);
+  const [parsedSchedule, setParsedSchedule] = useState<ParsedSchedule | null>(null);
+  const [parsing, setParsing] = useState(false);
+  const [creatingSuggestedVenue, setCreatingSuggestedVenue] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const returnTo = getReturnTo(location.state);
+  const pendingVenue = pendingParsedQuote?.venue_id
+    ? venues.find((venue) => venue.id === pendingParsedQuote.venue_id) ?? null
+    : null;
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -31,8 +95,189 @@ export default function AddQuotePage() {
     }
   }, [user, authLoading, navigate]);
 
+  useEffect(() => {
+    if (!user || authLoading) return;
+
+    let cancelled = false;
+
+    async function loadVenues() {
+      try {
+        const res = await fetch("/api/venues", { credentials: "include" });
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok) {
+          setVenues(data.venues ?? []);
+        }
+      } catch {
+        if (!cancelled) setVenues([]);
+      }
+    }
+
+    loadVenues();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  async function parseDescription() {
+    if (!description.trim()) {
+      setError("Paste a text, email, or show description first.");
+      return;
+    }
+
+    setParsing(true);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/shows/parse-quote", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          description,
+          venues: venues.map((venue) => ({
+            id: venue.id,
+            venue_id: venue.id,
+            name: venue.name,
+            address_line1: venue.address_line1,
+            city: venue.city,
+            state: venue.state,
+            postal_code: venue.postal_code,
+          })),
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.quote) {
+        setError(data.error ? `Could not parse description: ${data.error}` : "Could not parse description.");
+        return;
+      }
+
+      const quote = data.quote as {
+        title?: string;
+        location_text?: string;
+        venue_id?: string | null;
+        venue_name?: string | null;
+        suggested_new_venue?: SuggestedVenue | null;
+        status?: ShowStatus;
+        starts_at?: string | null;
+        ends_at?: string | null;
+        notes?: string | null;
+      };
+
+      setPendingParsedQuote({
+        title: quote.title ?? "",
+        location_text: quote.location_text ?? "",
+        venue_id: quote.venue_id ?? null,
+        venue_name: quote.venue_name ?? "",
+        suggested_new_venue: quote.suggested_new_venue ?? null,
+        status: quote.status ?? "QUOTE",
+        starts_at: quote.starts_at ?? null,
+        ends_at: quote.ends_at ?? null,
+        notes: quote.notes ?? "",
+      });
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setParsing(false);
+    }
+  }
+
+  function approveParsedQuote() {
+    if (!pendingParsedQuote) return;
+
+    if (pendingParsedQuote.title) setTitle(pendingParsedQuote.title);
+    if (pendingParsedQuote.venue_id) {
+      setVenueId(pendingParsedQuote.venue_id);
+    } else if (pendingParsedQuote.location_text) {
+      setLocationText(pendingParsedQuote.location_text);
+    }
+    if (pendingParsedQuote.status) setStatus(pendingParsedQuote.status);
+    setParsedSchedule({
+      starts_at: pendingParsedQuote.starts_at,
+      ends_at: pendingParsedQuote.ends_at,
+      notes: pendingParsedQuote.notes,
+    });
+    setPendingParsedQuote(null);
+    setError(null);
+  }
+
+  function removePendingParsedField(field: keyof ParsedQuote) {
+    setPendingParsedQuote((current) => {
+      if (!current) return current;
+
+      if (field === "starts_at" || field === "ends_at") {
+        return { ...current, [field]: null };
+      }
+
+      if (field === "venue_id") {
+        return { ...current, venue_id: null, venue_name: "" };
+      }
+
+      if (field === "suggested_new_venue") {
+        return { ...current, suggested_new_venue: null };
+      }
+
+      return { ...current, [field]: "" };
+    });
+  }
+
+  async function createSuggestedVenue() {
+    const suggestedVenue = pendingParsedQuote?.suggested_new_venue;
+    if (!suggestedVenue?.name) return;
+
+    setCreatingSuggestedVenue(true);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/venues", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(suggestedVenue),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.venue?.id) {
+        setError(data.error ? `Could not create venue: ${data.error}` : "Could not create venue.");
+        return;
+      }
+
+      const venue = data.venue as VenueOption;
+      setVenues((current) => [...current, venue].sort((a, b) => a.name.localeCompare(b.name)));
+      setVenueId(venue.id);
+      setPendingParsedQuote((current) => current
+        ? {
+            ...current,
+            venue_id: venue.id,
+            venue_name: venue.name,
+            suggested_new_venue: null,
+          }
+        : current
+      );
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setCreatingSuggestedVenue(false);
+    }
+  }
+
+  function rejectParsedQuote() {
+    setPendingParsedQuote(null);
+    setError(null);
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (pendingParsedQuote) {
+      setError("Approve or reject the parsed result before creating the quote.");
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -48,6 +293,20 @@ export default function AddQuotePage() {
           title,
           status,
           location_text: locationText,
+          venue_id: venueId || null,
+          schedule_items: parsedSchedule?.starts_at || parsedSchedule?.ends_at
+            ? [
+                {
+                  id: null,
+                  item_type: "show",
+                  starts_at: parsedSchedule.starts_at,
+                  ends_at: parsedSchedule.ends_at,
+                  labor_rate_id: null,
+                  selected_labor_bonus_ids: [],
+                  notes: parsedSchedule.notes,
+                },
+              ]
+            : [],
         }),
       });
 
@@ -87,6 +346,201 @@ export default function AddQuotePage() {
             </div>
           )}
 
+          <div className="mb-5 rounded-xl border border-white/15 bg-black/25 p-4">
+            <label className="text-sm text-white/75">
+              Paste a text, email, or show description
+              <textarea
+                value={description}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  setPendingParsedQuote(null);
+                }}
+                className={`${fieldClass()} min-h-32 resize-y`}
+                placeholder="Example: Can you quote audio for the Johnson gala at Union Mills on Sept 14 from 6-10pm?"
+              />
+            </label>
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              {pendingParsedQuote ? (
+                <div className="text-xs text-amber-100/80">Review the parsed result before applying it.</div>
+              ) : parsedSchedule ? (
+                <div className="text-xs text-white/60">
+                  Approved time: {formatParsedDateTime(parsedSchedule.starts_at)}
+                  {parsedSchedule.ends_at ? ` to ${formatParsedDateTime(parsedSchedule.ends_at)}` : ""}
+                </div>
+              ) : (
+                <div className="text-xs text-white/45">The parser will fill the fields below for review.</div>
+              )}
+              <button
+                type="button"
+                onClick={parseDescription}
+                disabled={parsing}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white transition hover:border-white/40 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {parsing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                Parse with LLM
+              </button>
+            </div>
+
+            {pendingParsedQuote && (
+              <div className="mt-4 rounded-xl border border-amber-300/30 bg-amber-300/10 p-4">
+                <div className="grid gap-3 text-sm sm:grid-cols-2">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs uppercase text-white/45">Title</div>
+                      <button
+                        type="button"
+                        onClick={() => removePendingParsedField("title")}
+                        aria-label="Remove parsed title"
+                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="mt-1 text-white">{parsedValue(pendingParsedQuote.title)}</div>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs uppercase text-white/45">Status</div>
+                      <button
+                        type="button"
+                        onClick={() => removePendingParsedField("status")}
+                        aria-label="Remove parsed status"
+                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="mt-1 text-white">{parsedValue(pendingParsedQuote.status)}</div>
+                  </div>
+	                  <div className="sm:col-span-2">
+	                    <div className="flex items-center justify-between gap-2">
+	                      <div className="text-xs uppercase text-white/45">Location</div>
+                      <button
+                        type="button"
+                        onClick={() => removePendingParsedField("location_text")}
+                        aria-label="Remove parsed location"
+                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+	                    </div>
+	                    <div className="mt-1 text-white">{parsedValue(pendingParsedQuote.location_text)}</div>
+	                  </div>
+		                  <div className="sm:col-span-2">
+		                    <div className="flex items-center justify-between gap-2">
+		                      <div className="text-xs uppercase text-white/45">Existing Venue</div>
+	                      <button
+	                        type="button"
+	                        onClick={() => removePendingParsedField("venue_id")}
+	                        aria-label="Remove parsed existing venue"
+	                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+	                      >
+	                        <X className="h-3.5 w-3.5" />
+	                      </button>
+		                    </div>
+		                    <div className="mt-1 text-white">{pendingVenue?.name ?? parsedValue(pendingParsedQuote.venue_name)}</div>
+		                  </div>
+		                  {pendingParsedQuote.suggested_new_venue && (
+		                    <div className="sm:col-span-2 rounded-xl border border-sky-300/30 bg-sky-300/10 p-3">
+		                      <div className="flex items-start justify-between gap-3">
+		                        <div>
+		                          <div className="text-xs uppercase text-white/45">Suggested New Venue</div>
+		                          <div className="mt-1 font-medium text-white">{pendingParsedQuote.suggested_new_venue.name}</div>
+		                          <div className="mt-1 text-xs text-white/65">
+		                            {suggestedVenueAddress(pendingParsedQuote.suggested_new_venue) || "Address not found"}
+		                          </div>
+		                        </div>
+		                        <button
+		                          type="button"
+		                          onClick={() => removePendingParsedField("suggested_new_venue")}
+		                          aria-label="Remove suggested new venue"
+		                          className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+		                        >
+		                          <X className="h-3.5 w-3.5" />
+		                        </button>
+		                      </div>
+		                      <button
+		                        type="button"
+		                        onClick={createSuggestedVenue}
+		                        disabled={creatingSuggestedVenue}
+		                        className="mt-3 inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+		                      >
+		                        {creatingSuggestedVenue ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+		                        Add venue
+		                      </button>
+		                    </div>
+		                  )}
+		                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs uppercase text-white/45">Start</div>
+                      <button
+                        type="button"
+                        onClick={() => removePendingParsedField("starts_at")}
+                        aria-label="Remove parsed start"
+                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="mt-1 text-white">{formatParsedDateTime(pendingParsedQuote.starts_at)}</div>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs uppercase text-white/45">End</div>
+                      <button
+                        type="button"
+                        onClick={() => removePendingParsedField("ends_at")}
+                        aria-label="Remove parsed end"
+                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <div className="mt-1 text-white">{formatParsedDateTime(pendingParsedQuote.ends_at)}</div>
+                  </div>
+	                  <div className="sm:col-span-2">
+	                    <div className="flex items-center justify-between gap-2">
+	                      <div className="text-xs uppercase text-white/45">Notes</div>
+                      <button
+                        type="button"
+                        onClick={() => removePendingParsedField("notes")}
+                        aria-label="Remove parsed notes"
+                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+	                    </div>
+	                    <div className="mt-1 whitespace-pre-wrap text-white">{parsedValue(pendingParsedQuote.notes)}</div>
+	                  </div>
+	                </div>
+	                <div className="mt-4">
+	                  <div className="text-xs uppercase text-white/45">Parsed JSON</div>
+	                  <pre className="mt-2 max-h-64 overflow-auto rounded-xl border border-white/10 bg-black/35 p-3 text-xs leading-5 text-white/80">
+	                    {JSON.stringify(pendingParsedQuote, null, 2)}
+	                  </pre>
+	                </div>
+	                <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={rejectParsedQuote}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/20 px-3 py-2 text-sm font-medium text-white transition hover:border-white/40 hover:bg-white/10"
+                  >
+                    <X className="h-4 w-4" />
+                    Reject
+                  </button>
+                  <button
+                    type="button"
+                    onClick={approveParsedQuote}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+                  >
+                    <Check className="h-4 w-4" />
+                    Approve
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="grid gap-4 md:grid-cols-2">
             <label className="text-sm text-white/75">
               Title
@@ -112,6 +566,22 @@ export default function AddQuotePage() {
             </label>
 
             <label className="text-sm text-white/75 md:col-span-2">
+              Venue
+              <select
+                value={venueId}
+                onChange={(event) => setVenueId(event.target.value)}
+                className={fieldClass()}
+              >
+                <option value="">{venues.length === 0 ? "No venues yet" : "Select venue"}</option>
+                {venues.map((venue) => (
+                  <option key={venue.id} value={venue.id}>
+                    {venue.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="text-sm text-white/75 md:col-span-2">
               Location
               <input
                 value={locationText}
@@ -131,7 +601,7 @@ export default function AddQuotePage() {
             </Link>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || Boolean(pendingParsedQuote)}
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}

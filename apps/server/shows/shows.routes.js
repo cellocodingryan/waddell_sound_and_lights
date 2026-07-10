@@ -7,6 +7,8 @@ import {
   getShow,
   getShowDocument,
   listShows,
+  parseQuoteDescription,
+  parseShowUpdateDescription,
   permanentlyDeleteShow,
   restoreShow,
   sendShowDocument,
@@ -25,6 +27,8 @@ import {
 export const showsRouter = Router();
 
 showsRouter.get("/", requireAuth, listShows);
+showsRouter.post("/parse-quote", requireAuth, parseQuoteDescription);
+showsRouter.post("/parse-update", requireAuth, parseShowUpdateDescription);
 showsRouter.post("/", requireAuth, createShow);
 showsRouter.post("/media/auto-match", requireAuth, mediaUpload.array("media"), autoMatchShowMedia);
 showsRouter.post("/media/auto-match/chunk", requireAuth, mediaUpload.single("chunk"), autoMatchShowMediaChunk);

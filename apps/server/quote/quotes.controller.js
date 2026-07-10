@@ -24,6 +24,39 @@ const allowedPkg = new Set(["essentials", "lights-sound", "showcase", "custom"])
 const allowedShowStatus = new Set(["QUOTE", "CONFIRMED", "CANCELLED"]);
 const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "prep"]);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const localLlmBaseUrl = process.env.LOCAL_LLM_BASE_URL || "http://localhost:8080";
+const localLlmModel = process.env.LOCAL_LLM_MODEL || "Qwen2.5-14B-Instruct-Q4_K_M";
+const quoteParseTemplate = {
+  title: null,
+  location_text: null,
+  venue_id: null,
+  venue_name: null,
+  suggested_new_venue: null,
+  status: null,
+  starts_at: null,
+  ends_at: null,
+  notes: null,
+};
+const showUpdateParseTemplate = {
+  title: null,
+  location_text: null,
+  venue_id: null,
+  venue_name: null,
+  suggested_new_venue: null,
+  status: null,
+  schedule_action: "none",
+  target_schedule_index: null,
+  item_type: null,
+  starts_at: null,
+  ends_at: null,
+  notes: null,
+};
+const venueMatchTemplate = {
+  venue_id: null,
+  venue_name: null,
+  confidence: "none",
+  reason: null,
+};
 
 export function cleanText(v) {
   if (v == null) return "";
@@ -36,6 +69,162 @@ function normalizeTimestamp(value) {
 
   const parsed = new Date(text);
   return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
+}
+
+function textHasExplicitLocalTime(sourceText, timestamp) {
+  const source = cleanText(sourceText);
+  if (!source || !timestamp) return false;
+
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return false;
+
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value);
+  const minute = parts.find((part) => part.type === "minute")?.value;
+  const dayPeriod = parts.find((part) => part.type === "dayPeriod")?.value?.toLowerCase();
+  if (!hour || !minute || !dayPeriod) return false;
+
+  const meridiemPattern = dayPeriod.startsWith("a") ? "a\\.?\\s*m\\.?" : "p\\.?\\s*m\\.?";
+  const hourPattern = `0?${hour}`;
+  const compactHourPattern = hour < 10 ? `0?${hour}` : String(hour);
+  const hour24 = dayPeriod.startsWith("p") && hour !== 12
+    ? hour + 12
+    : dayPeriod.startsWith("a") && hour === 12
+      ? 0
+      : hour;
+  const hour24Pattern = hour24 < 10 ? `0?${hour24}` : String(hour24);
+  const candidates = [
+    `\\b${hourPattern}:${minute}\\s*${meridiemPattern}\\b`,
+    `\\b${compactHourPattern}${minute}\\s*${meridiemPattern}\\b`,
+    `\\b${hourPattern}:${minute}\\b`,
+    `\\b${hour24Pattern}:${minute}\\b`,
+  ];
+
+  if (minute === "00") {
+    candidates.push(`\\b${hourPattern}\\s*${meridiemPattern}\\b`);
+  }
+
+  return candidates.some((pattern) => new RegExp(pattern, "i").test(source));
+}
+
+function localDatePartFromTimestamp(value) {
+  const timestamp = normalizeTimestamp(value);
+  if (!timestamp) return "";
+
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+  return year && month && day ? `${year}-${month}-${day}` : "";
+}
+
+function currentLocalYear() {
+  const year = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+  }).format(new Date());
+  return Number(year) || new Date().getFullYear();
+}
+
+function extractExplicitDatePart(sourceText) {
+  const text = cleanText(sourceText);
+  if (!text) return "";
+
+  const monthNames = {
+    jan: 1,
+    january: 1,
+    feb: 2,
+    february: 2,
+    mar: 3,
+    march: 3,
+    apr: 4,
+    april: 4,
+    may: 5,
+    jun: 6,
+    june: 6,
+    jul: 7,
+    july: 7,
+    aug: 8,
+    august: 8,
+    sep: 9,
+    sept: 9,
+    september: 9,
+    oct: 10,
+    october: 10,
+    nov: 11,
+    november: 11,
+    dec: 12,
+    december: 12,
+  };
+  const monthPattern = Object.keys(monthNames).join("|");
+  const monthDay = text.match(new RegExp(`\\b(${monthPattern})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "i"));
+  const numericDate = text.match(/\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b/);
+
+  let month = 0;
+  let day = 0;
+  let year = 0;
+
+  if (monthDay) {
+    month = monthNames[monthDay[1].toLowerCase().replace(".", "")];
+    day = Number(monthDay[2]);
+    year = Number(monthDay[3] || 0);
+  } else if (numericDate) {
+    month = Number(numericDate[1]);
+    day = Number(numericDate[2]);
+    year = Number(numericDate[3] || 0);
+    if (year > 0 && year < 100) year += 2000;
+  }
+
+  if (!month || !day) return "";
+  if (!year) {
+    year = currentLocalYear();
+    const today = new Date();
+    const candidate = new Date(year, month - 1, day, 23, 59, 59);
+    if (candidate < today) year += 1;
+  }
+
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return "";
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function extractExplicitTimeParts(sourceText) {
+  const text = cleanText(sourceText);
+  if (!text) return null;
+
+  if (/\bnoon\b/i.test(text)) return "12:00";
+  if (/\bmidnight\b/i.test(text)) return "00:00";
+
+  const match = text.match(/\b(?:at\s+)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?\s*m\.?|p\.?\s*m\.?)\b/i);
+  if (!match) return null;
+
+  let hour = Number(match[1]);
+  const minute = match[2] || "00";
+  const meridiem = match[3].toLowerCase().startsWith("p") ? "pm" : "am";
+  if (meridiem === "pm" && hour !== 12) hour += 12;
+  if (meridiem === "am" && hour === 12) hour = 0;
+
+  return `${String(hour).padStart(2, "0")}:${minute}`;
+}
+
+function timestampFromLocalDateAndTime(datePart, timePart) {
+  if (!datePart || !timePart) return null;
+
+  const date = new Date(`${datePart}T${timePart}:00`);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 function normalizeScheduleItems(value) {
@@ -79,6 +268,370 @@ function normalizeScheduleItems(value) {
   }
 
   return { items };
+}
+
+function extractJsonObject(text) {
+  const cleaned = cleanText(text)
+    .replace(/^```(?:json)?/i, "")
+    .replace(/```$/i, "")
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {}
+
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end === -1 || end <= start) return null;
+
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+function isDateOnlyText(value) {
+  const text = cleanText(value)
+    .toLowerCase()
+    .replace(/\b(?:st|nd|rd|th)\b/g, "")
+    .replace(/[,]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return false;
+
+  const monthNames = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+  const monthDay = new RegExp(`^(?:on\\s+)?(?:${monthNames})\\s+\\d{1,2}(?:\\s+\\d{4})?$`, "i");
+  const numericDate = /^(?:on\s+)?\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?$/i;
+  const weekdayDate = new RegExp(`^(?:on\\s+)?(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\\s+(?:${monthNames}\\s+)?\\d{1,2}$`, "i");
+
+  return monthDay.test(text) || numericDate.test(text) || weekdayDate.test(text);
+}
+
+function normalizeParsedLocationText(value) {
+  return cleanText(value)
+    .replace(/^(?:at|in|inside|near|@)\s+(?:the\s+)?/i, "")
+    .replace(/^the\s+/i, "")
+    .trim();
+}
+
+function venueMatchTokens(value) {
+  const stopWords = new Set(["a", "an", "and", "at", "by", "for", "in", "of", "on", "the", "venue"]);
+  return normalizeParsedLocationText(value)
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token && !stopWords.has(token));
+}
+
+function venueMatchPhrase(value) {
+  return normalizeParsedLocationText(value)
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function venueNamePhraseCandidates(value) {
+  const firstSegment = cleanText(value).split(",")[0] ?? "";
+  const normalized = venueMatchPhrase(firstSegment);
+  if (!normalized) return [];
+
+  const candidates = new Set([normalized]);
+  const atIndex = normalized.indexOf(" at ");
+  if (atIndex > 0) candidates.add(normalized.slice(0, atIndex).trim());
+  return Array.from(candidates).filter(Boolean);
+}
+
+function findSimilarParsedVenue(locationText, possibleVenues = []) {
+  const locationTokens = venueMatchTokens(locationText);
+  if (locationTokens.length === 0) return null;
+
+  const locationNormalized = locationTokens.join(" ");
+  const namePhraseCandidates = venueNamePhraseCandidates(locationText);
+  let bestMatch = null;
+  for (const venue of possibleVenues) {
+    const venueTokens = venueMatchTokens(venue.name);
+    if (venueTokens.length === 0) continue;
+
+    const venueNormalized = venueTokens.join(" ");
+    const venuePhrase = venueMatchPhrase(venue.name);
+    if (
+      venuePhrase
+      && namePhraseCandidates.some((candidate) => (
+        candidate === venuePhrase
+        || candidate.startsWith(`${venuePhrase} at `)
+        || candidate.startsWith(`${venuePhrase} in `)
+      ))
+    ) {
+      return venue;
+    }
+
+    const venueTokenSet = new Set(venueTokens);
+    const sharedCount = locationTokens.filter((token) => venueTokenSet.has(token)).length;
+    const reverseCoverage = sharedCount / Math.max(locationTokens.length, 1);
+    const coverage = sharedCount / Math.max(venueTokens.length, 1);
+    const shortLocationAlias = locationTokens.length <= 2
+      && locationTokens.every((token) => token.length >= 4 && venueTokenSet.has(token));
+    const strongMultiTokenOverlap = sharedCount >= 2 && reverseCoverage >= 0.67 && coverage >= 0.5;
+    const contains = locationNormalized.includes(venueNormalized) || venueNormalized.includes(locationNormalized);
+
+    if (shortLocationAlias || strongMultiTokenOverlap || (contains && sharedCount >= 2)) {
+      const score = (contains ? 1 : 0) + reverseCoverage + coverage;
+      if (!bestMatch || score > bestMatch.score) {
+        bestMatch = { venue, score };
+      }
+    }
+  }
+
+  return bestMatch?.venue || null;
+}
+
+function isPlausibleVenueMatch(locationText, venue) {
+  if (!locationText || !venue?.name) return false;
+  if (findSimilarParsedVenue(locationText, [venue])) return true;
+
+  const locationTokens = venueMatchTokens(locationText);
+  const venueTokens = venueMatchTokens(venue.name);
+  if (locationTokens.length === 0 || venueTokens.length === 0) return false;
+
+  const locationTokenSet = new Set(locationTokens);
+  const sharedCount = venueTokens.filter((token) => locationTokenSet.has(token)).length;
+  return sharedCount >= 1 && locationTokens.some((token) => token.length >= 4);
+}
+
+async function matchVenueWithLlm(locationText, possibleVenues = []) {
+  const venueText = normalizeParsedLocationText(locationText);
+  if (!venueText || !Array.isArray(possibleVenues) || possibleVenues.length === 0) return null;
+
+  const systemPrompt = [
+    "You match a parsed venue/location text to one existing venue for an AV production company.",
+    "Return only a JSON object. Do not include markdown, comments, explanations, or extra keys.",
+    "Use this exact JSON shape:",
+    JSON.stringify(venueMatchTemplate),
+    "Choose an existing venue only when it is clearly the same place by name, nickname, abbreviation, or address.",
+    "If the parsed venue is a different real venue, or you are not confident, return venue_id null, venue_name null, confidence none.",
+    "Do not choose the nearest-looking venue. Do not guess.",
+    "For example, parsed venue 'capital one arena' is not the same place as 'Gaylord National Harbor'.",
+    "For example, parsed venue 'gaylord' can match 'Gaylord National Harbor' when that venue is in the list.",
+  ].join(" ");
+
+  const llmRes = await fetch(`${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: localLlmModel,
+      temperature: 0,
+      max_tokens: 250,
+      messages: [
+        { role: "system", content: systemPrompt },
+        {
+          role: "user",
+          content: [
+            "Parsed venue/location text:",
+            venueText,
+            "Possible existing venues:",
+            JSON.stringify(possibleVenues.map((venue) => ({
+              venue_id: venue.id,
+              venue_name: venue.name,
+              address_line1: venue.address_line1,
+              city: venue.city,
+              state: venue.state,
+              postal_code: venue.postal_code,
+            }))),
+            "Output JSON template:",
+            JSON.stringify(venueMatchTemplate),
+          ].join("\n"),
+        },
+      ],
+    }),
+  });
+
+  const llmData = await llmRes.json().catch(() => ({}));
+  if (!llmRes.ok) return null;
+
+  const parsed = extractJsonObject(llmData.choices?.[0]?.message?.content);
+  const venueId = cleanText(parsed?.venue_id);
+  const confidence = cleanText(parsed?.confidence).toLowerCase();
+  if (!venueId || !["high", "medium"].includes(confidence)) return null;
+
+  const venue = possibleVenues.find((candidate) => candidate.id === venueId);
+  if (!venue || !isPlausibleVenueMatch(venueText, venue)) return null;
+
+  return venue;
+}
+
+async function applyLlmVenueMatch(parsed, possibleVenues = []) {
+  if (!parsed?.location_text || parsed.venue_id) return parsed;
+
+  const matchedVenue = await matchVenueWithLlm(parsed.location_text, possibleVenues);
+  if (!matchedVenue) return parsed;
+
+  return {
+    ...parsed,
+    venue_id: matchedVenue.id,
+    venue_name: matchedVenue.name,
+    suggested_new_venue: null,
+  };
+}
+
+function normalizeSuggestedNewVenue(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+
+  const venue = {
+    name: normalizeParsedLocationText(value.name),
+    address_line1: cleanText(value.address_line1),
+    address_line2: cleanText(value.address_line2),
+    city: cleanText(value.city),
+    state: cleanText(value.state).toUpperCase(),
+    postal_code: cleanText(value.postal_code),
+    contact_name: cleanText(value.contact_name),
+    contact_email: cleanText(value.contact_email),
+    contact_phone: cleanText(value.contact_phone),
+  };
+
+  if (!venue.name) return null;
+  if (venue.contact_email && !isEmail(venue.contact_email)) venue.contact_email = "";
+
+  return venue;
+}
+
+function inferKnownDmvVenueSuggestion(locationText) {
+  const tokens = new Set(venueMatchTokens(locationText));
+
+  if (tokens.has("white") && tokens.has("house")) {
+    return {
+      name: "The White House",
+      address_line1: "1600 Pennsylvania Avenue NW",
+      address_line2: "",
+      city: "Washington",
+      state: "DC",
+      postal_code: "20500",
+      contact_name: "",
+      contact_email: "",
+      contact_phone: "",
+    };
+  }
+
+  if (tokens.has("capital") && tokens.has("one") && tokens.has("arena")) {
+    return {
+      name: "Capital One Arena",
+      address_line1: "601 F Street NW",
+      address_line2: "",
+      city: "Washington",
+      state: "DC",
+      postal_code: "20004",
+      contact_name: "",
+      contact_email: "",
+      contact_phone: "",
+    };
+  }
+
+  return null;
+}
+
+function normalizeParsedQuotePayload(value, sourceText = "", possibleVenues = []) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+
+  const status = cleanText(value.status).toUpperCase();
+  const locationText = normalizeParsedLocationText(value.location_text);
+  const venue = resolveParsedVenue({ ...value, location_text: locationText }, possibleVenues);
+  const suggestedNewVenue = venue.venue_id
+    ? null
+    : normalizeSuggestedNewVenue(value.suggested_new_venue) || inferKnownDmvVenueSuggestion(locationText);
+  const rawStartsAt = normalizeTimestamp(value.starts_at);
+  const rawEndsAt = normalizeTimestamp(value.ends_at);
+  const explicitDate = extractExplicitDatePart(sourceText);
+  const explicitTime = extractExplicitTimeParts(sourceText);
+  const inferredStartsAt = explicitDate
+    ? timestampFromLocalDateAndTime(explicitDate, explicitTime || "08:00")
+    : null;
+  const startsAt = rawStartsAt && textHasExplicitLocalTime(sourceText, rawStartsAt)
+    ? rawStartsAt
+    : inferredStartsAt;
+  const endsAt = rawEndsAt && textHasExplicitLocalTime(sourceText, rawEndsAt) ? rawEndsAt : null;
+
+  return {
+    title: cleanText(value.title),
+    location_text: isDateOnlyText(locationText) ? "" : locationText,
+    venue_id: venue.venue_id,
+    venue_name: venue.venue_name,
+    suggested_new_venue: suggestedNewVenue,
+    status: allowedShowStatus.has(status) ? status : "",
+    starts_at: rawStartsAt === undefined ? null : startsAt,
+    ends_at: rawEndsAt === undefined ? null : endsAt,
+    notes: cleanText(value.notes),
+  };
+}
+
+function resolveParsedVenue(value, possibleVenues = []) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { venue_id: null, venue_name: "" };
+
+  const venueId = cleanText(value.venue_id) || cleanText(value.id);
+  const venueName = cleanText(value.venue_name) || cleanText(value.name);
+  const locationText = normalizeParsedLocationText(value.location_text);
+  const byId = venueId ? possibleVenues.find((venue) => venue.id === venueId) : null;
+  if (byId && (!locationText || findSimilarParsedVenue(locationText, [byId]))) {
+    return { venue_id: byId.id, venue_name: byId.name };
+  }
+
+  const normalizedName = venueName.toLowerCase();
+  const namedVenue = normalizedName
+    ? possibleVenues.find((venue) => venue.name.toLowerCase() === normalizedName)
+    : null;
+  const byName = namedVenue && (!locationText || findSimilarParsedVenue(locationText, [namedVenue]))
+    ? namedVenue
+    : null;
+  const byLocation = !byName && locationText ? findSimilarParsedVenue(locationText, possibleVenues) : null;
+  const matchedVenue = byName || byLocation;
+  return matchedVenue
+    ? { venue_id: matchedVenue.id, venue_name: matchedVenue.name }
+    : { venue_id: null, venue_name: "" };
+}
+
+function normalizeParsedShowUpdatePayload(value, sourceText = "", scheduleItems = [], possibleVenues = []) {
+  const parsed = normalizeParsedQuotePayload(value, sourceText, possibleVenues);
+  if (!parsed || !value || typeof value !== "object" || Array.isArray(value)) return null;
+
+  const scheduleAction = cleanText(value.schedule_action).toLowerCase();
+  const itemType = cleanText(value.item_type).toLowerCase();
+  const status = cleanText(value.status).toUpperCase();
+  const venue = resolveParsedVenue(value, possibleVenues);
+  const rawTargetIndex = Number(value.target_schedule_index);
+  const targetScheduleIndex = Number.isInteger(rawTargetIndex)
+    && rawTargetIndex >= 1
+    && rawTargetIndex <= scheduleItems.length
+    ? rawTargetIndex
+    : null;
+  const explicitTime = extractExplicitTimeParts(sourceText);
+  const explicitDate = extractExplicitDatePart(sourceText);
+  const dateSource = targetScheduleIndex
+    ? scheduleItems[targetScheduleIndex - 1]
+    : scheduleAction === "add"
+      ? scheduleItems[0]
+      : null;
+  const inferredStartsAt = !parsed.starts_at && explicitTime && dateSource
+    ? timestampFromLocalDateAndTime(
+        localDatePartFromTimestamp(dateSource.starts_at || dateSource.ends_at),
+        explicitTime
+      )
+    : !parsed.starts_at && explicitDate
+      ? timestampFromLocalDateAndTime(explicitDate, "08:00")
+    : null;
+
+  return {
+    ...parsed,
+    starts_at: inferredStartsAt || parsed.starts_at,
+    status: allowedShowStatus.has(status) ? status : "",
+    schedule_action: ["add", "update", "none"].includes(scheduleAction) ? scheduleAction : "none",
+    target_schedule_index: targetScheduleIndex,
+    item_type: allowedScheduleItemTypes.has(itemType) ? itemType : "",
+    venue_id: venue.venue_id,
+    venue_name: venue.venue_name,
+  };
 }
 
 function normalizeLaborEntries(value, currentUserId) {
@@ -2798,6 +3351,216 @@ export async function listShows(req, res) {
   }
 }
 
+export async function parseQuoteDescription(req, res) {
+  const description = cleanText(req.body?.description);
+  if (!description) return res.status(400).json({ error: "missing_description" });
+
+  const possibleVenues = Array.isArray(req.body?.venues)
+    ? req.body.venues
+        .map((venue) => ({
+          id: cleanText(venue?.id),
+          venue_id: cleanText(venue?.id),
+          name: cleanText(venue?.name),
+          address_line1: cleanText(venue?.address_line1) || null,
+          city: cleanText(venue?.city) || null,
+          state: cleanText(venue?.state) || null,
+          postal_code: cleanText(venue?.postal_code) || null,
+        }))
+        .filter((venue) => uuidPattern.test(venue.id) && venue.name)
+    : [];
+  const now = new Date();
+  const systemPrompt = [
+    "You extract event show quote details for an AV production company.",
+    "Return only a JSON object. Do not include markdown, comments, explanations, or extra keys.",
+    "Use this exact JSON shape and fill only what the text clearly provides:",
+    JSON.stringify(quoteParseTemplate),
+    "Unknown or unstated values must stay null. It is correct for most fields to be null.",
+    "Allowed status values are QUOTE, CONFIRMED, CANCELLED, or null.",
+    "Use status only when the text clearly says quote, confirmed, or cancelled; otherwise use null.",
+    "A date by itself is not a location. If the text is only availability/date wording like 'are you free Aug 14th', leave location_text null.",
+    "location_text should be the venue name only; strip leading wording like at, at the, in, or the. For 'this is at the gaylord', use 'gaylord'.",
+    "If location_text appears to match one of the possible_venues by name, nickname, or address, return that venue's exact venue_id and venue_name.",
+    "If no possible venue matches, but the text names a venue in the DMV area that you can confidently identify, set suggested_new_venue to an object with keys name, address_line1, address_line2, city, state, postal_code, contact_name, contact_email, contact_phone. Use null/empty strings for unknown address parts.",
+    "Only suggest a new venue when the venue identity is clear. Do not invent an address for generic or ambiguous text.",
+    "For example, 'this is at the white house' should use location_text 'white house' and suggested_new_venue name 'The White House', address_line1 '1600 Pennsylvania Avenue NW', city 'Washington', state 'DC', postal_code '20500' when no existing venue matches.",
+    "For example, 'this is at the capital one arena' should use location_text 'capital one arena' and suggested_new_venue name 'Capital One Arena', address_line1 '601 F Street NW', city 'Washington', state 'DC', postal_code '20004' when no existing venue matches.",
+    "Use ISO 8601 timestamps with an explicit America/New_York offset when a date is stated.",
+    "If a date is stated without a start time, set starts_at to that date at 8:00am America/New_York.",
+    "If an end time is not stated, leave ends_at as null; never infer an end time or shift duration.",
+    "Words such as audio tech, lighting tech, full, half, lead, A1, A2, stagehand, or FOH are labor role notes, not times.",
+    "For example, 'are you free Jul 25 audio tech full at 8:30am Hotel Washington' means starts_at is Jul 25 at 8:30am, ends_at is null, location_text is Hotel Washington, and the role belongs in notes.",
+    "Use null for unknown fields. Do not invent missing information.",
+  ].join(" ");
+
+  try {
+    const llmRes = await fetch(`${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: localLlmModel,
+        temperature: 0,
+        max_tokens: 500,
+        messages: [
+          { role: "system", content: systemPrompt },
+          {
+            role: "user",
+            content: [
+              `Current date: ${now.toISOString()}`,
+              "Local timezone: America/New_York",
+              "Output JSON template:",
+              JSON.stringify(quoteParseTemplate),
+              "Possible venues:",
+              JSON.stringify(possibleVenues),
+              "Potential show text:",
+              description,
+            ].join("\n"),
+          },
+        ],
+      }),
+    });
+
+    const llmData = await llmRes.json().catch(() => ({}));
+    if (!llmRes.ok) {
+      return res.status(502).json({
+        error: "llm_request_failed",
+        detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
+      });
+    }
+
+    const content = llmData.choices?.[0]?.message?.content;
+    const parsed = await applyLlmVenueMatch(
+      normalizeParsedQuotePayload(extractJsonObject(content), description, possibleVenues),
+      possibleVenues
+    );
+    if (!parsed) return res.status(502).json({ error: "llm_parse_failed" });
+
+    return res.json({ quote: parsed });
+  } catch (err) {
+    logRequestError(req, err, "Parsing quote description with local LLM failed");
+    return res.status(502).json({ error: "llm_unavailable" });
+  }
+}
+
+export async function parseShowUpdateDescription(req, res) {
+  const description = cleanText(req.body?.description);
+  if (!description) return res.status(400).json({ error: "missing_description" });
+
+  const scheduleItems = Array.isArray(req.body?.schedule_items)
+    ? req.body.schedule_items.map((item, index) => ({
+        index: index + 1,
+        item_type: cleanText(item?.item_type),
+        starts_at: cleanText(item?.starts_at) || null,
+        ends_at: cleanText(item?.ends_at) || null,
+        notes: cleanText(item?.notes) || null,
+      }))
+    : [];
+  const possibleVenues = Array.isArray(req.body?.venues)
+    ? req.body.venues
+        .map((venue) => ({
+          id: cleanText(venue?.id),
+          venue_id: cleanText(venue?.id),
+          name: cleanText(venue?.name),
+          address_line1: cleanText(venue?.address_line1) || null,
+          city: cleanText(venue?.city) || null,
+          state: cleanText(venue?.state) || null,
+          postal_code: cleanText(venue?.postal_code) || null,
+        }))
+        .filter((venue) => uuidPattern.test(venue.id) && venue.name)
+    : [];
+  const showContext = {
+    title: cleanText(req.body?.title) || null,
+    status: cleanText(req.body?.status) || null,
+    location_text: cleanText(req.body?.location_text) || null,
+    schedule_items: scheduleItems,
+    possible_venues: possibleVenues,
+  };
+  const now = new Date();
+  const systemPrompt = [
+    "You extract updates to an existing AV production show.",
+    "Return only a JSON object. Do not include markdown, comments, explanations, or extra keys.",
+    "Use this exact JSON shape and fill only what the text clearly provides:",
+    JSON.stringify(showUpdateParseTemplate),
+    "Unknown or unstated values must stay null, except schedule_action should stay none when there is no schedule change.",
+    "Allowed status values are QUOTE, CONFIRMED, CANCELLED, or null.",
+    "Allowed schedule_action values are add, update, none.",
+    "Allowed item_type values are load in, load out, show, prep, or null.",
+    "Use status only when the text clearly says quote, confirmed, or cancelled; otherwise use null.",
+    "A date by itself is not a location. If the text is only availability/date wording like 'are you free Aug 14th', leave location_text null.",
+    "location_text should be the venue name only; strip leading wording like at, at the, in, or the. For 'this is at the gaylord', use 'gaylord'.",
+    "If location_text appears to match one of the possible_venues by name, nickname, or address, return that venue's exact venue_id and venue_name.",
+    "If no possible venue matches, but the text names a venue in the DMV area that you can confidently identify, set suggested_new_venue to an object with keys name, address_line1, address_line2, city, state, postal_code, contact_name, contact_email, contact_phone. Use null/empty strings for unknown address parts.",
+    "Only suggest a new venue when the venue identity is clear. Do not invent an address for generic or ambiguous text.",
+    "For example, 'this is at the white house' should use location_text 'white house' and suggested_new_venue name 'The White House', address_line1 '1600 Pennsylvania Avenue NW', city 'Washington', state 'DC', postal_code '20500' when no existing venue matches.",
+    "For example, 'this is at the capital one arena' should use location_text 'capital one arena' and suggested_new_venue name 'Capital One Arena', address_line1 '601 F Street NW', city 'Washington', state 'DC', postal_code '20004' when no existing venue matches.",
+    "For example, if location_text is 'The Hall at Boro, 7704 Old National Pike, Boonsboro, MD 21713' and possible_venues contains 'The Hall', return that venue.",
+    "If no possible venue is a clear match, use null for venue_id and venue_name.",
+    "Use schedule_action update when the text refers to an existing scheduled event such as first event, first show, second event, last event, or existing load out.",
+    "Use schedule_action add when the text says another event, add event, new event, additional event, or describes a new load in, load out, prep, or show that is not an existing event.",
+    "Use schedule_action none when the text only changes overview fields.",
+    "target_schedule_index is 1-based and must match the referenced existing scheduled event; use null when adding or when no existing event is clearly referenced.",
+    "For 'first show' or 'first event', target_schedule_index is 1 unless the context makes another existing event clearly intended.",
+    "item_type must be one of load in, load out, show, prep when stated; otherwise use null.",
+    "Use ISO 8601 timestamps with an explicit America/New_York offset when a date or exact time is stated.",
+    "If a date is stated without a start time, set starts_at to that date at 8:00am America/New_York.",
+    "If the update gives a time but no date, use the referenced existing event date for updates, or the first existing scheduled event date for added events. If no context date exists, leave the timestamp null.",
+    "Phrases like 'the first show is actually at 4pm' or 'first event is at 4pm' mean update the referenced event starts_at to that time.",
+    "If an end time is not stated, leave ends_at as null; never infer an end time or shift duration.",
+    "Words such as audio tech, lighting tech, full, half, lead, A1, A2, stagehand, or FOH are labor role notes, not times.",
+    "For example, 'change the first show to start at 8:30am' means schedule_action update, target_schedule_index 1, starts_at at 8:30am on that event's existing date.",
+    "For example, 'the first show is actually at 4pm' means schedule_action update, target_schedule_index 1, starts_at at 4pm on that event's existing date, and ends_at null.",
+    "For example, 'there is another event load out starts at 5pm' means schedule_action add, item_type load out, starts_at 5pm on the first existing scheduled event date if present, and ends_at null.",
+    "Use null for unknown fields. Do not invent missing information.",
+  ].join(" ");
+
+  try {
+    const llmRes = await fetch(`${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: localLlmModel,
+        temperature: 0,
+        max_tokens: 700,
+        messages: [
+          { role: "system", content: systemPrompt },
+          {
+            role: "user",
+            content: [
+              `Current date: ${now.toISOString()}`,
+              "Local timezone: America/New_York",
+              "Output JSON template:",
+              JSON.stringify(showUpdateParseTemplate),
+              "Existing show context:",
+              JSON.stringify(showContext),
+              "Requested update text:",
+              description,
+            ].join("\n"),
+          },
+        ],
+      }),
+    });
+
+    const llmData = await llmRes.json().catch(() => ({}));
+    if (!llmRes.ok) {
+      return res.status(502).json({
+        error: "llm_request_failed",
+        detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
+      });
+    }
+
+    const content = llmData.choices?.[0]?.message?.content;
+    const parsed = await applyLlmVenueMatch(
+      normalizeParsedShowUpdatePayload(extractJsonObject(content), description, scheduleItems, possibleVenues),
+      possibleVenues
+    );
+    if (!parsed) return res.status(502).json({ error: "llm_parse_failed" });
+
+    return res.json({ update: parsed });
+  } catch (err) {
+    logRequestError(req, err, "Parsing show update with local LLM failed");
+    return res.status(502).json({ error: "llm_unavailable" });
+  }
+}
+
 export async function createShow(req, res) {
   const body = req.body ?? {};
   const title = cleanText(body.title) || null;
@@ -2805,9 +3568,14 @@ export async function createShow(req, res) {
   const locationText = cleanText(body.location_text) || null;
   const venueId = cleanText(body.venue_id) || null;
   const clientUserIds = normalizeClientUserIds(body.client_user_ids);
+  const normalizedScheduleItems = normalizeScheduleItems(body.schedule_items);
 
   if (!allowedShowStatus.has(status)) {
     return res.status(400).json({ error: "invalid_status" });
+  }
+
+  if (normalizedScheduleItems.error) {
+    return res.status(400).json({ error: normalizedScheduleItems.error });
   }
 
   if (venueId && !uuidPattern.test(venueId)) {
@@ -2838,6 +3606,31 @@ export async function createShow(req, res) {
       [title, status, locationText, clientUserIds[0] ?? null, venueId]
     );
     await replaceShowClients(client, result.rows[0].id, clientUserIds);
+
+    const scheduleItems = normalizedScheduleItems.items;
+    if (scheduleItems) {
+      for (const item of scheduleItems) {
+        await client.query(
+          `
+            insert into show_schedule_items
+              (show_id, item_type, starts_at, ends_at, labor_rate_id, selected_labor_bonus_ids, notes, sort_order)
+            values
+              ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6::uuid[], $7, $8)
+          `,
+          [
+            result.rows[0].id,
+            item.itemType,
+            item.startsAt,
+            item.endsAt,
+            item.laborRateId,
+            item.selectedLaborBonusIds,
+            item.notes,
+            item.sortOrder,
+          ]
+        );
+      }
+    }
+
     await client.query("commit");
 
     const show = await selectShowById(result.rows[0].id);

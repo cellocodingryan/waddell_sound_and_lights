@@ -34,6 +34,7 @@ const dist = path.join(__dirname, "client/dist");
 const {
   NODE_ENV = "development",
   CLIENT_ORIGIN = "http://localhost:3000",
+  HOST,
   PORT = 3000,
   SESSION_SECRET,
 } = process.env;
@@ -47,6 +48,7 @@ if (!SESSION_SECRET) {
 }
 
 const isProd = NODE_ENV === "production";
+const listenHost = HOST || (isProd ? "0.0.0.0" : "127.0.0.1");
 
 process.on("uncaughtException", (error) => {
   logProcessError("Uncaught exception", error);
@@ -137,6 +139,26 @@ app.use((err, req, res, next) => {
   return res.status(500).json({ error: "server_error" });
 });
 
-app.listen(PORT, () => {
-  console.log(`Listening on port ${PORT}`);
-});
+let server;
+
+async function startServer() {
+  try {
+    await pool.query("select 1");
+  } catch (error) {
+    const databaseUrl = process.env.DATABASE_URL || "";
+    const target = databaseUrl.match(/@([^/]+)/)?.[1] || "configured database";
+    console.error(`Database connection failed before startup (${target}).`);
+    console.error("Start the configured Postgres service, then run the server again.");
+    if (error?.message) console.error(error.message);
+    process.exitCode = 1;
+    return;
+  }
+
+  server = app.listen(PORT, listenHost, () => {
+    console.log(`Listening on ${listenHost}:${PORT}`);
+  });
+}
+
+await startServer();
+
+export { server };
