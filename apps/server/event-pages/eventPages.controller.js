@@ -175,6 +175,14 @@ function serviceActionPhrase(services = []) {
   return "";
 }
 
+function isLaborOnlyServiceSet(services = [], equipmentUsed = "") {
+  const serviceText = services.join(" ").toLowerCase();
+  return !cleanLongText(equipmentUsed, 900) && (
+    /\blabor\b/.test(serviceText)
+    || /\ba1\b|\ba2\b|audio tech|lighting tech|video tech|production support/.test(serviceText)
+  );
+}
+
 function buildPageSummary({ services, eventType, venue, location, equipmentUsed, clientLabel }) {
   const serviceText = services.length ? services.join(" and ").toLowerCase() : "production support";
   const actionPhrase = serviceActionPhrase(services);
@@ -186,6 +194,9 @@ function buildPageSummary({ services, eventType, venue, location, equipmentUsed,
       : "";
   const equipmentText = equipmentUsed ? " with the equipment details noted below" : "";
   if (actionPhrase) {
+    if (clientText && isLaborOnlyServiceSet(services, equipmentUsed)) {
+      return `I did this work for ${clientText}${placeText}, handling ${serviceText}.`;
+    }
     return `I ${actionPhrase}${clientText ? ` for ${clientText}` : ` for this ${eventType.toLowerCase()}`}${placeText}${equipmentText}.`;
   }
   return `I helped support ${clientText || `this ${eventType.toLowerCase()}`} with their production${placeText}${equipmentText}.`;
@@ -206,7 +217,8 @@ function fallbackPolishEventPage(payload) {
   const equipmentUsed = equipmentSource
     ? sentenceCase(equipmentSource)
     : "";
-  const summary = buildPageSummary({
+  const draftSummary = cleanLongText(payload.summary, 1200);
+  const summary = draftSummary || buildPageSummary({
     services,
     eventType,
     venue,
@@ -277,6 +289,7 @@ async function draftEventPageFromContext(context) {
     equipment_used: "",
     summary: "",
     quote_cta: "",
+    client_label: "",
   };
 
   try {
@@ -297,9 +310,10 @@ async function draftEventPageFromContext(context) {
               "Use context.all_parameters, including Notes and any custom show parameters, when determining event type, labor/service defaults, location, equipment details, and summary.",
               "The business is usually a one-person operation. Unless the context clearly says multiple people were involved, write summary and equipment copy in first person singular.",
               "Default summary voice should be 'I handled/provided X for [client or event context]...' when X can be inferred from labor, services, schedule notes, or title.",
+              "When a safe public client/company label is available and the job is labor-only, prefer saying who the work was for, for example 'I did this work for [production company], handling A1 audio labor.'",
               "If X cannot be inferred, use wording like 'I helped support [client or event context] with their production.'",
               "Do not mention private client contact details, emails, phone numbers, internal notes, prices, payments, or labor rates.",
-              "You may use a safe public-facing client or company label when it is available, but never expose email addresses or phone numbers.",
+              "You may use a safe public-facing client or company label when it is available, especially another production company for labor-only work, but never expose email addresses or phone numbers.",
               "title should be a polished public page title, usually Event Type at Venue or Event Type in City.",
               "event_type should be concise, such as Wedding Ceremony, Corporate Meeting, Live Music, Graduation Party, Festival, or Private Event.",
               "city must be only the city name. state should be a two-letter abbreviation when known. venue_name should be venue/place name only.",
@@ -331,7 +345,7 @@ async function draftEventPageFromContext(context) {
     if (!llmRes.ok) return fallback;
     const parsed = extractJsonObject(llmData.choices?.[0]?.message?.content);
     if (!parsed) return fallback;
-    return fallbackPolishEventPage(parsed);
+    return fallbackPolishEventPage({ ...parsed, client_label: fallback.client_label });
   } catch {
     return fallback;
   }
@@ -348,6 +362,7 @@ async function polishEventPageCopy(payload) {
     equipment_used: "",
     summary: "",
     quote_cta: "",
+    client_label: "",
   };
 
   try {
@@ -364,13 +379,21 @@ async function polishEventPageCopy(payload) {
             content: [
               "You polish local SEO event-page copy for Waddell Sound & Lights, an event production company.",
               "Return only JSON. Do not include markdown or explanation.",
+              "Every public field in your JSON will be saved directly as the final approval draft. There is no hard-coded fallback copy in this finalize step.",
+              "You must return complete final text for title, event_type, city, services_provided, summary, and quote_cta.",
+              "The user's draft is the primary source of truth and should have heavy influence on the final result.",
+              "The user may provide LLM-only instructions. Follow those instructions when they do not conflict with public safety, factuality, or the draft fields. Do not copy instruction text into the public page unless the user clearly intended that wording as content.",
+              "Preserve the user's intended wording, emphasis, client references, service framing, and specific details whenever they are public-safe and coherent.",
+              "Only lightly edit the draft for grammar, clarity, casing, field formatting, and removal of private/unsafe details.",
+              "Do not replace a specific user-written summary with a generic generated summary.",
               "Keep factual details from the user's draft. Do not invent dates, clients, awards, guest counts, brands, or equipment not provided.",
               "The business is usually a one-person operation. Unless the draft clearly says multiple people were involved, write in first person singular.",
               "Prefer phrasing like 'I provided sound support' or 'I handled lighting setup'. Do not say 'our team', 'we', or 'we provided' unless the draft explicitly mentions a team.",
               "Default summary voice should be 'I handled/provided X for [client or event context]...' when X can be inferred from labor, services, schedule notes, or title.",
+              "When a safe public client/company label is available and the job is labor-only, prefer saying who the work was for, for example 'I did this work for [production company], handling A1 audio labor.'",
               "If X cannot be inferred, use wording like 'I helped support [client or event context] with their production.'",
               "Clean and normalize every field, not only the summary.",
-              "Move facts into the right fields when the draft puts them in the wrong place.",
+              "Move facts into the right fields when the draft puts them in the wrong place, but preserve the meaning of the user's draft.",
               "title should be a polished public page title, usually Event Type at Venue or Event Type in City. Keep it factual and natural.",
               "event_type should be a concise human category like Wedding Ceremony, Corporate Meeting, Live Music, Graduation Party, Festival, or Private Event.",
               "city must be only the city name. Do not include venue names, street addresses, ZIP codes, or state abbreviations in city.",
@@ -379,7 +402,7 @@ async function polishEventPageCopy(payload) {
               "services_provided should be a clean array of short title-case services such as Sound, Lighting, Video, Uplighting, Microphones, DJ Support, Live Sound, or Event Production.",
               "If equipment_used is empty and the draft does not clearly mention rentals or gear, default services_provided to labor-only wording such as A1 Labor, Audio Labor, Lighting Labor, Video Labor, or Production Support.",
               "equipment_used should be a brief visitor-facing description of the real equipment/services mentioned. Use first person when natural, such as 'I provided...'. If the draft does not provide equipment, gear, or concrete production details, return an empty string for equipment_used.",
-              "summary must summarize the other output fields shown on the page: event_type, venue/location, services_provided, and equipment_used when present. Do not introduce new facts in summary.",
+              "summary should stay close to the user's draft summary when provided. It should remain consistent with event_type, venue/location, services_provided, and equipment_used, but user-entered details should dominate over generic wording.",
               "quote_cta should be concise and action-oriented.",
               "Make the copy professional, specific, concise, and visitor-facing.",
               "Use this exact JSON shape:",
@@ -400,7 +423,10 @@ async function polishEventPageCopy(payload) {
                 equipment_used: cleanLongText(payload.equipment_used, 900),
                 summary: cleanLongText(payload.summary),
                 quote_cta: cleanText(payload.quote_cta, 160),
+                client_label: publicClientLabel(payload.client_label),
               }),
+              "LLM-only instructions:",
+              cleanLongText(payload.llm_instructions, 1000) || "(none)",
               "Output JSON only.",
             ].join("\n"),
           },
@@ -409,25 +435,24 @@ async function polishEventPageCopy(payload) {
     });
 
     const llmData = await llmRes.json().catch(() => ({}));
-    if (!llmRes.ok) return fallbackPolishEventPage(payload);
+    if (!llmRes.ok) return null;
 
     const parsed = extractJsonObject(llmData.choices?.[0]?.message?.content);
-    if (!parsed) return fallbackPolishEventPage(payload);
+    if (!parsed) return null;
 
-    return fallbackPolishEventPage({
-      ...payload,
-      title: parsed.title,
-      event_type: parsed.event_type,
-      city: parsed.city,
-      state: parsed.state,
-      venue_name: parsed.venue_name,
-      services_provided: parsed.services_provided,
-      equipment_used: parsed.equipment_used,
-      summary: parsed.summary,
-      quote_cta: parsed.quote_cta,
-    });
+    return {
+      title: cleanText(parsed.title, 180),
+      event_type: cleanText(parsed.event_type, 90),
+      city: cleanText(parsed.city, 90),
+      state: cleanText(parsed.state, 20),
+      venue_name: cleanText(parsed.venue_name, 180),
+      services_provided: cleanTextArray(parsed.services_provided),
+      equipment_used: cleanLongText(parsed.equipment_used, 900),
+      summary: cleanLongText(parsed.summary),
+      quote_cta: cleanText(parsed.quote_cta, 160),
+    };
   } catch {
-    return fallbackPolishEventPage(payload);
+    return null;
   }
 }
 
@@ -718,6 +743,22 @@ async function selectShowExists(showId) {
   return Boolean(result.rows[0]);
 }
 
+async function selectPublicClientLabelForShow(showId) {
+  const result = await pool.query(
+    `
+      select u.first_name, u.last_name, u.company_name, u.email
+      from show_clients sc
+      join users u on u.id = sc.client_user_id
+      where sc.show_id = $1
+      order by sc.created_at
+    `,
+    [showId]
+  );
+  const company = result.rows.find((client) => publicClientLabel(client.company_name))?.company_name;
+  const displayName = result.rows.find((client) => publicClientLabel(clientDisplayName(client)));
+  return publicClientLabel(company || clientDisplayName(displayName));
+}
+
 async function uniqueSlug(base, showId) {
   const fallback = "event";
   let candidate = cleanSlug(base) || fallback;
@@ -946,10 +987,25 @@ export async function finalizeShowEventPage(req, res) {
   if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
 
   try {
+    const clientLabel = await selectPublicClientLabelForShow(showId);
     const polishedPayload = await polishEventPageCopy({
       ...req.body,
+      client_label: clientLabel,
       is_published: false,
     });
+    if (!polishedPayload) {
+      return res.status(502).json({ error: "llm_finalize_failed" });
+    }
+    if (
+      !polishedPayload.title
+      || !polishedPayload.event_type
+      || !polishedPayload.city
+      || polishedPayload.services_provided.length === 0
+      || !polishedPayload.summary
+      || !polishedPayload.quote_cta
+    ) {
+      return res.status(502).json({ error: "llm_finalize_incomplete" });
+    }
     const result = await saveShowEventPageFromPayload(showId, {
       ...req.body,
       ...polishedPayload,

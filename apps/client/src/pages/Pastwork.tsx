@@ -1,30 +1,135 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowUpRight, X, Search, SlidersHorizontal } from "lucide-react";
-import { WORK_ITEMS, TAGS, ROLES } from "../data/past_work";
+import { Link } from "react-router-dom";
+import { WORK_ITEMS, TAGS, ROLES, type WorkItem } from "../data/past_work";
+
+type WorkTag = WorkItem["tags"][number];
+
+type EventPageListItem = {
+  id: string;
+  slug: string;
+  title: string;
+  event_type: string;
+  city: string;
+  state: string | null;
+  venue_name: string | null;
+  services_provided: string[];
+  summary: string | null;
+  media_upload_ids: string[];
+  published_at: string | null;
+  updated_at: string;
+};
+
+type DisplayWork =
+  | (WorkItem & { kind: "static"; href?: never })
+  | {
+      kind: "event";
+      id: string;
+      title: string;
+      img: string;
+      tags: WorkTag[];
+      year: number;
+      location?: string;
+      roleDescription?: string;
+      href: string;
+      eventType: string;
+      services: string[];
+    };
+type StaticDisplayWork = Extract<DisplayWork, { kind: "static" }>;
+
+function inferEventTags(page: EventPageListItem): WorkTag[] {
+  const text = `${page.event_type} ${page.services_provided.join(" ")}`.toLowerCase();
+  const tags = new Set<WorkTag>();
+
+  if (text.includes("wedding")) tags.add("wedding");
+  if (text.includes("corporate") || text.includes("meeting") || text.includes("conference")) tags.add("corporate");
+  if (text.includes("concert") || text.includes("live music") || text.includes("band")) tags.add("concert");
+  if (text.includes("festival")) tags.add("festival");
+  if (text.includes("theater") || text.includes("theatre")) tags.add("theater");
+
+  return Array.from(tags);
+}
+
+function yearFromDate(value: string | null) {
+  const year = value ? new Date(value).getFullYear() : NaN;
+  return Number.isFinite(year) ? year : new Date().getFullYear();
+}
+
+function eventPageToDisplayWork(page: EventPageListItem): DisplayWork {
+  const location = [page.venue_name, [page.city, page.state].filter(Boolean).join(", ")]
+    .filter(Boolean)
+    .join(" in ");
+  const firstMediaId = page.media_upload_ids[0];
+
+  return {
+    kind: "event",
+    id: page.id,
+    title: page.title,
+    img: firstMediaId ? `/api/event-pages/${page.slug}/media/${firstMediaId}/content` : "/images/site/hero.webp",
+    tags: inferEventTags(page),
+    year: yearFromDate(page.published_at || page.updated_at),
+    location,
+    roleDescription: page.summary || `${page.event_type} production${location ? ` at ${location}` : ""}.`,
+    href: `/events/${page.slug}`,
+    eventType: page.event_type,
+    services: page.services_provided,
+  };
+}
 
 export default function WorkPage() {
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState<(typeof TAGS)[number]["key"]>("all");
   const [year, setYear] = useState<number | "all">("all");
-  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [lightboxWork, setLightboxWork] = useState<StaticDisplayWork | null>(null);
+  const [eventPages, setEventPages] = useState<EventPageListItem[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadEventPages() {
+      try {
+        const res = await fetch("/api/event-pages");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled) setEventPages(data.event_pages ?? []);
+      } catch {
+        if (!cancelled) setEventPages([]);
+      }
+    }
+
+    void loadEventPages();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const workItems = useMemo<DisplayWork[]>(() => {
+    const staticWork = WORK_ITEMS.map((item) => ({ ...item, kind: "static" as const }));
+    const publishedWork = eventPages.map(eventPageToDisplayWork);
+    return [...publishedWork, ...staticWork];
+  }, [eventPages]);
 
   const years = useMemo(() => {
-    const ys = Array.from(new Set(WORK_ITEMS.map((w) => w.year))).sort((a, b) => b - a);
+    const ys = Array.from(new Set(workItems.map((w) => w.year))).sort((a, b) => b - a);
     return ys;
-  }, []);
+  }, [workItems]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return WORK_ITEMS.filter((w) => {
-      const matchesQ = !q || w.title.toLowerCase().includes(q) || w.location?.toLowerCase().includes(q);
+    return workItems.filter((w) => {
+      const matchesQ =
+        !q ||
+        w.title.toLowerCase().includes(q) ||
+        w.location?.toLowerCase().includes(q) ||
+        ("eventType" in w && w.eventType.toLowerCase().includes(q)) ||
+        ("services" in w && w.services.some((service) => service.toLowerCase().includes(q)));
       const matchesTag = tag === "all" || w.tags.includes(tag);
       const matchesYear = year === "all" || w.year === year;
       return matchesQ && matchesTag && matchesYear;
     });
-  }, [query, tag, year]);
-
-  const activeWork = lightboxIdx === null ? null : filtered[lightboxIdx];
+  }, [query, tag, workItems, year]);
 
   return (
     <div className="min-h-screen bg-black text-white">
@@ -85,15 +190,37 @@ export default function WorkPage() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {filtered.map((w, idx) => (
                 <motion.figure
-                  key={`${w.title}-${idx}`}
+                  key={w.kind === "event" ? w.id : `${w.title}-${idx}`}
                   layout
                   className="group overflow-hidden rounded-2xl border border-white/10 bg-white/5 p-1 backdrop-blur transition hover:border-white/30 hover:bg-white/10"
                 >
-                  <button
-                    onClick={() => setLightboxIdx(idx)}
-                    className="relative block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-                    aria-label={`Open details for ${w.title}`}
-                  >
+                  {w.kind === "event" ? (
+                    <Link
+                      to={w.href}
+                      className="relative block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      aria-label={`Open event page for ${w.title}`}
+                    >
+                      <img src={w.img} alt={`${w.title}${w.location ? ` in ${w.location}` : ""} event production photo`} className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105" />
+                      <div className="absolute inset-x-0 top-0 h-24 rounded-t-xl bg-gradient-to-b from-black/75 via-black/30 to-transparent" />
+                      <div className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg border border-white/25 bg-black/75 px-2.5 py-1 text-xs font-medium text-white shadow-lg shadow-black/50 backdrop-blur-md">
+                        View event <ArrowUpRight className="h-3.5 w-3.5" />
+                      </div>
+                      <figcaption className="absolute inset-x-0 bottom-0 rounded-xl bg-gradient-to-t from-black/85 via-black/55 to-transparent p-3 text-sm">
+                        <div className="flex items-end justify-between gap-3">
+                          <div>
+                            <div className="font-medium drop-shadow">{w.title}</div>
+                            <div className="text-white/80 drop-shadow">{w.location ?? ""}</div>
+                          </div>
+                          <div className="rounded-full border border-white/20 bg-black/70 px-2 py-0.5 text-xs text-white/90 backdrop-blur">{w.year}</div>
+                        </div>
+                      </figcaption>
+                    </Link>
+                  ) : (
+                    <button
+                      onClick={() => setLightboxWork(w)}
+                      className="relative block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                      aria-label={`Open details for ${w.title}`}
+                    >
                     <img src={w.img} alt={`${w.title}${w.location ? ` in ${w.location}` : ""} event production photo`} className="h-64 w-full rounded-xl object-cover transition-transform duration-300 group-hover:scale-105" />
                     <div className="absolute inset-x-0 top-0 h-24 rounded-t-xl bg-gradient-to-b from-black/75 via-black/30 to-transparent" />
                     <div className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg border border-white/25 bg-black/75 px-2.5 py-1 text-xs font-medium text-white shadow-lg shadow-black/50 backdrop-blur-md">
@@ -108,7 +235,8 @@ export default function WorkPage() {
                         <div className="rounded-full border border-white/20 bg-black/70 px-2 py-0.5 text-xs text-white/90 backdrop-blur">{w.year}</div>
                       </div>
                     </figcaption>
-                  </button>
+                    </button>
+                  )}
                 </motion.figure>
               ))}
             </div>
@@ -117,45 +245,45 @@ export default function WorkPage() {
       </main>
 
       <AnimatePresence>
-        {activeWork && (
+        {lightboxWork && (
           <motion.div
             className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={() => setLightboxIdx(null)}
+            onClick={() => setLightboxWork(null)}
           >
             <div
               className="relative max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-white/15 bg-neutral-950 shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             >
               <button
-                onClick={() => setLightboxIdx(null)}
+                onClick={() => setLightboxWork(null)}
                 className="absolute right-3 top-3 z-10 rounded-lg border border-white/20 bg-black/70 p-2 text-white backdrop-blur transition hover:bg-black"
                 aria-label="Close"
               >
                 <X className="h-5 w-5" />
               </button>
               <img
-                src={activeWork.img}
-                alt={`${activeWork.title}${activeWork.location ? ` in ${activeWork.location}` : ""} event production photo`}
+                src={lightboxWork.img}
+                alt={`${lightboxWork.title}${lightboxWork.location ? ` in ${lightboxWork.location}` : ""} event production photo`}
                 className="h-72 w-full object-cover sm:h-96"
               />
               <div className="p-5 md:p-6">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-white/65">
-                  <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">{activeWork.year}</span>
-                  {activeWork.location && (
-                    <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">{activeWork.location}</span>
+                  <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">{lightboxWork.year}</span>
+                  {lightboxWork.location && (
+                    <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">{lightboxWork.location}</span>
                   )}
                   <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1">
-                    {ROLES[activeWork.role || "Setup"].label}
+                    {ROLES[lightboxWork.role || "Setup"].label}
                   </span>
                 </div>
-                <h2 className="mt-4 text-2xl font-semibold sm:text-3xl">{activeWork.title}</h2>
+                <h2 className="mt-4 text-2xl font-semibold sm:text-3xl">{lightboxWork.title}</h2>
                 <section className="mt-5 rounded-lg border border-white/10 bg-white/10 p-4">
                   <h3 className="text-lg font-semibold">What I did</h3>
                   <p className="mt-2 text-base leading-7 text-white/88">
-                    {activeWork.roleDescription || ROLES[activeWork.role || "Setup"].description}
+                    {lightboxWork.roleDescription || ROLES[lightboxWork.role || "Setup"].description}
                   </p>
                 </section>
               </div>

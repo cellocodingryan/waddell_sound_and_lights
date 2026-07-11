@@ -1203,6 +1203,7 @@ export default function ShowDetailPage() {
   const [mediaDeletingId, setMediaDeletingId] = useState<string | null>(null);
   const [eventPage, setEventPage] = useState<EventPage | null>(null);
   const [eventPageForm, setEventPageForm] = useState<EventPageForm>(() => eventPageFormFromPage(null));
+  const [eventPageLlmInstructions, setEventPageLlmInstructions] = useState("");
   const [eventPageSaving, setEventPageSaving] = useState(false);
   const [eventPageGenerating, setEventPageGenerating] = useState(false);
   const [eventPageFinalizing, setEventPageFinalizing] = useState(false);
@@ -2025,6 +2026,7 @@ export default function ShowDetailPage() {
         body: JSON.stringify({
           ...eventPageForm,
           services_provided: parseCommaList(eventPageForm.services_provided),
+          llm_instructions: eventPageLlmInstructions,
           is_published: false,
         }),
       });
@@ -3482,6 +3484,16 @@ export default function ShowDetailPage() {
                           <label className="text-sm text-white/75 md:col-span-2">
                             Page summary
                             <textarea value={eventPageForm.summary} onChange={(event) => updateEventPageField("summary", event.target.value)} rows={4} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75 md:col-span-2">
+                            LLM instructions only
+                            <textarea
+                              value={eventPageLlmInstructions}
+                              onChange={(event) => setEventPageLlmInstructions(event.target.value)}
+                              rows={3}
+                              className={fieldClass()}
+                              placeholder="Example: Keep the client company name, emphasize this was labor-only A1 work, and do not mention equipment rental."
+                            />
                           </label>
                           <label className="text-sm text-white/75 md:col-span-2">
                             Quote call-to-action
