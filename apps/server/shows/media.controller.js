@@ -5,6 +5,7 @@ import { pipeline } from "stream/promises";
 import { fileURLToPath } from "url";
 import multer from "multer";
 import { pool } from "../db/pool.js";
+import { ensureEventPageDraftForShow } from "../event-pages/eventPages.controller.js";
 import { logRequestError } from "../utils/logging.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -327,6 +328,10 @@ export async function uploadShowMedia(req, res) {
       }));
     }
 
+    if (media.some((item) => item.mime_type.startsWith("image/"))) {
+      await ensureEventPageDraftForShow(showId);
+    }
+
     return res.status(201).json({ media });
   } catch (err) {
     await removeUploadedFiles(req.files);
@@ -350,6 +355,10 @@ export async function autoMatchShowMedia(req, res) {
         captureDate,
         takenAt,
       }));
+    }
+
+    for (const showId of new Set(result.media.filter((item) => item.mime_type.startsWith("image/")).map((item) => item.show_id))) {
+      await ensureEventPageDraftForShow(showId);
     }
 
     return res.status(201).json(result);
@@ -413,6 +422,10 @@ export async function autoMatchShowMediaChunk(req, res) {
       captureDate,
       takenAt,
     });
+
+    for (const showId of new Set(result.media.filter((item) => item.mime_type.startsWith("image/")).map((item) => item.show_id))) {
+      await ensureEventPageDraftForShow(showId);
+    }
 
     return res.status(201).json({ complete: true, ...result });
   } catch (err) {

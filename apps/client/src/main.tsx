@@ -7,6 +7,8 @@ import Home from './pages/Home';
 import { AuthProvider } from './AuthContext.tsx';
 
 const PastWork = lazy(() => import('./pages/Pastwork'));
+const EventPages = lazy(() => import('./pages/EventPages.tsx'));
+const EventPage = lazy(() => import('./pages/EventPage.tsx'));
 const Packages = lazy(() => import('./pages/Packages.tsx'));
 const About = lazy(() => import('./pages/About.tsx'));
 const RequestQuote = lazy(() => import('./pages/RequestQuote.tsx'));
@@ -38,6 +40,8 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Home /> },        // /
       { path: 'pastwork', element: withSuspense(<PastWork />) }, // /pastwork
+      { path: 'events', element: withSuspense(<EventPages />) },
+      { path: 'events/:slug', element: withSuspense(<EventPage />) },
       { path: 'packages', element: withSuspense(<Packages />) },
       { path: 'about', element: withSuspense(<About />) },
       { path: 'request-quote', element: withSuspense(<RequestQuote />) },

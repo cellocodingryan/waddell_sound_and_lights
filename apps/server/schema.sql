@@ -530,6 +530,85 @@ create index if not exists media_uploads_venue_idx
 create index if not exists media_uploads_show_idx
   on media_uploads(show_id);
 
+create table if not exists event_pages (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+
+  slug text not null unique,
+  title text not null,
+  event_type text not null,
+  city text not null,
+  state text,
+  venue_name text,
+  services_provided text[] not null default '{}'::text[],
+  equipment_used text,
+  summary text,
+  quote_cta text not null default 'Request a quote for your event',
+  media_upload_ids uuid[] not null default '{}'::uuid[],
+  is_published boolean not null default false,
+  published_at timestamptz,
+
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table event_pages
+  add column if not exists show_id uuid references shows(id) on delete cascade;
+
+alter table event_pages
+  add column if not exists slug text;
+
+alter table event_pages
+  add column if not exists title text;
+
+alter table event_pages
+  add column if not exists event_type text;
+
+alter table event_pages
+  add column if not exists city text;
+
+alter table event_pages
+  add column if not exists state text;
+
+alter table event_pages
+  add column if not exists venue_name text;
+
+alter table event_pages
+  add column if not exists services_provided text[] not null default '{}'::text[];
+
+alter table event_pages
+  add column if not exists equipment_used text;
+
+alter table event_pages
+  add column if not exists summary text;
+
+alter table event_pages
+  add column if not exists quote_cta text not null default 'Request a quote for your event';
+
+alter table event_pages
+  add column if not exists media_upload_ids uuid[] not null default '{}'::uuid[];
+
+alter table event_pages
+  add column if not exists is_published boolean not null default false;
+
+alter table event_pages
+  add column if not exists published_at timestamptz;
+
+alter table event_pages
+  add column if not exists created_at timestamptz not null default now();
+
+alter table event_pages
+  add column if not exists updated_at timestamptz not null default now();
+
+create unique index if not exists event_pages_show_idx
+  on event_pages(show_id);
+
+create unique index if not exists event_pages_slug_idx
+  on event_pages(slug);
+
+create index if not exists event_pages_published_idx
+  on event_pages(is_published, published_at desc);
+
 create table if not exists notes (
   id uuid primary key default gen_random_uuid(),
 

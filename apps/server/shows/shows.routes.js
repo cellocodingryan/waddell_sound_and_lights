@@ -23,6 +23,13 @@ import {
   serveShowMedia,
   uploadShowMedia,
 } from "./media.controller.js";
+import {
+  deleteShowEventPage,
+  finalizeShowEventPage,
+  generateShowEventPage,
+  getShowEventPage,
+  updateShowEventPage,
+} from "../event-pages/eventPages.controller.js";
 
 export const showsRouter = Router();
 
@@ -35,6 +42,11 @@ showsRouter.post("/media/auto-match/chunk", requireAuth, mediaUpload.single("chu
 showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
 showsRouter.post("/:id/document/send", requireAuth, sendShowDocument);
+showsRouter.get("/:id/event-page", requireAuth, getShowEventPage);
+showsRouter.post("/:id/event-page/generate", requireAuth, generateShowEventPage);
+showsRouter.post("/:id/event-page/finalize", requireAuth, finalizeShowEventPage);
+showsRouter.put("/:id/event-page", requireAuth, updateShowEventPage);
+showsRouter.delete("/:id/event-page", requireAuth, deleteShowEventPage);
 showsRouter.get("/:id/media", requireAuth, listShowMedia);
 showsRouter.post("/:id/media", requireAuth, mediaUpload.array("media"), uploadShowMedia);
 showsRouter.get("/:id/media/:mediaId/content", requireAuth, serveShowMedia);

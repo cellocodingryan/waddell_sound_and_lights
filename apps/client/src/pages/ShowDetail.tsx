@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Check, ChevronDown, Clock, Download, FileDown, FileSignature, FileText, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
 type ScheduleItemType = "load in" | "load out" | "show" | "prep";
-type ShowSection = "overview" | "llm" | "clients" | "media" | "scheduled" | "actual" | "equipment" | "costs" | "parameters";
+type ShowSection = "overview" | "llm" | "clients" | "media" | "eventPage" | "scheduled" | "actual" | "equipment" | "costs" | "parameters";
 
 type ParameterOption = {
   id: number;
@@ -234,6 +234,39 @@ type MediaUpload = {
   download_url: string;
 };
 
+type EventPage = {
+  id: string;
+  show_id: string;
+  slug: string;
+  title: string;
+  event_type: string;
+  city: string;
+  state: string | null;
+  venue_name: string | null;
+  services_provided: string[];
+  equipment_used: string | null;
+  summary: string | null;
+  quote_cta: string;
+  media_upload_ids: string[];
+  is_published: boolean;
+  published_at: string | null;
+};
+
+type EventPageForm = {
+  slug: string;
+  title: string;
+  event_type: string;
+  city: string;
+  state: string;
+  venue_name: string;
+  services_provided: string;
+  equipment_used: string;
+  summary: string;
+  quote_cta: string;
+  media_upload_ids: string[];
+  is_published: boolean;
+};
+
 type ShowResponse = {
   id: string;
   title?: string | null;
@@ -367,6 +400,27 @@ function isVideo(media: MediaUpload) {
 
 function isPdf(media: MediaUpload) {
   return media.mime_type === "application/pdf" || media.original_filename.toLowerCase().endsWith(".pdf");
+}
+
+function eventPageFormFromPage(page: EventPage | null): EventPageForm {
+  return {
+    slug: page?.slug ?? "",
+    title: page?.title ?? "",
+    event_type: page?.event_type ?? "",
+    city: page?.city ?? "",
+    state: page?.state ?? "",
+    venue_name: page?.venue_name ?? "",
+    services_provided: (page?.services_provided ?? []).join(", "),
+    equipment_used: page?.equipment_used ?? "",
+    summary: page?.summary ?? "",
+    quote_cta: page?.quote_cta ?? "Request a quote for your event",
+    media_upload_ids: page?.media_upload_ids ?? [],
+    is_published: Boolean(page?.is_published),
+  };
+}
+
+function parseCommaList(value: string) {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
 }
 
 function monthDayFromDatePart(value: string) {
@@ -1147,11 +1201,20 @@ export default function ShowDetailPage() {
   const [mediaDeleteId, setMediaDeleteId] = useState<string | null>(null);
   const [mediaDeleteConfirmation, setMediaDeleteConfirmation] = useState("");
   const [mediaDeletingId, setMediaDeletingId] = useState<string | null>(null);
+  const [eventPage, setEventPage] = useState<EventPage | null>(null);
+  const [eventPageForm, setEventPageForm] = useState<EventPageForm>(() => eventPageFormFromPage(null));
+  const [eventPageSaving, setEventPageSaving] = useState(false);
+  const [eventPageGenerating, setEventPageGenerating] = useState(false);
+  const [eventPageFinalizing, setEventPageFinalizing] = useState(false);
+  const [eventPageFinalPreview, setEventPageFinalPreview] = useState(false);
+  const [eventPageClearing, setEventPageClearing] = useState(false);
+  const [eventPageClearConfirming, setEventPageClearConfirming] = useState(false);
   const [expandedSections, setExpandedSections] = useState<Record<ShowSection, boolean>>({
     overview: true,
     llm: false,
     clients: false,
     media: false,
+    eventPage: false,
     scheduled: false,
     actual: false,
     equipment: false,
@@ -1234,6 +1297,16 @@ export default function ShowDetailPage() {
   const mediaSummary = mediaUploads.length === 0
     ? "No media attached."
     : `${mediaUploads.length} file${mediaUploads.length === 1 ? "" : "s"} attached.`;
+  const imageMediaUploads = mediaUploads.filter(isImage);
+  const selectedEventPageMedia = eventPageForm.media_upload_ids
+    .map((mediaId) => imageMediaUploads.find((media) => media.id === mediaId))
+    .filter((media): media is MediaUpload => Boolean(media));
+  const eventPagePhotoCount = eventPageForm.media_upload_ids.length;
+  const eventPageSummary = eventPage?.is_published
+    ? `Published at /events/${eventPage.slug} with ${eventPagePhotoCount} photo${eventPagePhotoCount === 1 ? "" : "s"}.`
+    : eventPage
+      ? `Draft ready with ${eventPagePhotoCount} selected photo${eventPagePhotoCount === 1 ? "" : "s"}.`
+      : "No event page draft yet.";
   const scheduleSummary = form.schedule_items.length === 0
     ? "No scheduled events yet."
     : `${form.schedule_items.length} scheduled event${form.schedule_items.length === 1 ? "" : "s"} · Estimated labor ${formatCurrencyFromCents(laborCostCents)}.`;
@@ -1312,6 +1385,18 @@ export default function ShowDetailPage() {
         setVenues(show.venues ?? []);
         setMediaUploads(show.media_uploads ?? []);
         setCreatedAt(show.created_at ?? "");
+
+        const eventPageRes = await fetch(`/api/shows/${id}/event-page`, {
+          credentials: "include",
+        });
+        if (eventPageRes.ok) {
+          const eventPageData = await eventPageRes.json();
+          const loadedEventPage: EventPage | null = eventPageData.event_page ?? null;
+          if (!cancelled) {
+            setEventPage(loadedEventPage);
+            setEventPageForm(eventPageFormFromPage(loadedEventPage));
+          }
+        }
       } catch {
         if (!cancelled) setError("Unable to reach the server.");
       } finally {
@@ -1719,6 +1804,15 @@ export default function ShowDetailPage() {
 
       const media = (data.media ?? []) as MediaUpload[];
       mergeMediaUploads(media);
+      if (!eventPage && media.some(isImage)) {
+        const eventPageRes = await fetch(`/api/shows/${id}/event-page`, { credentials: "include" });
+        if (eventPageRes.ok) {
+          const eventPageData = await eventPageRes.json();
+          const page: EventPage | null = eventPageData.event_page ?? null;
+          setEventPage(page);
+          setEventPageForm(eventPageFormFromPage(page));
+        }
+      }
       setSavedMessage(`Uploaded ${media.length} media file${media.length === 1 ? "" : "s"}.`);
     } catch {
       setError("Unable to reach the server.");
@@ -1762,6 +1856,10 @@ export default function ShowDetailPage() {
       }
 
       setMediaUploads((current) => current.filter((item) => item.id !== media.id));
+      setEventPageForm((current) => ({
+        ...current,
+        media_upload_ids: current.media_upload_ids.filter((mediaId) => mediaId !== media.id),
+      }));
       setMediaDeleteId(null);
       setMediaDeleteConfirmation("");
       setSavedMessage("Media deleted.");
@@ -1769,6 +1867,183 @@ export default function ShowDetailPage() {
       setError("Unable to reach the server.");
     } finally {
       setMediaDeletingId(null);
+    }
+  }
+
+  function updateEventPageField<K extends keyof EventPageForm>(key: K, value: EventPageForm[K]) {
+    setEventPageFinalPreview(false);
+    setEventPageClearConfirming(false);
+    setEventPageForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function toggleEventPageMedia(mediaId: string) {
+    setEventPageFinalPreview(false);
+    setEventPageClearConfirming(false);
+    setEventPageForm((current) => {
+      const selected = current.media_upload_ids.includes(mediaId);
+      const nextMediaIds = selected
+        ? current.media_upload_ids.filter((id) => id !== mediaId)
+        : [...current.media_upload_ids, mediaId].slice(0, 10);
+      return { ...current, media_upload_ids: nextMediaIds };
+    });
+  }
+
+  async function generateEventPage() {
+    if (!id) return;
+
+    setEventPageGenerating(true);
+    setError(null);
+    setSavedMessage(null);
+    setEventPageClearConfirming(false);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/event-page/generate`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.event_page) {
+        setError(data.error ? `Could not generate event page: ${data.error}` : "Could not generate event page.");
+        return;
+      }
+
+      const page: EventPage = data.event_page;
+      setEventPage(page);
+      setEventPageForm(eventPageFormFromPage(page));
+      setEventPageFinalPreview(false);
+      setExpandedSections((current) => ({ ...current, eventPage: true }));
+      setSavedMessage("Event page draft generated.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setEventPageGenerating(false);
+    }
+  }
+
+  async function clearEventPage() {
+    if (!id) return;
+
+    if (!eventPageClearConfirming) {
+      setEventPageClearConfirming(true);
+      setSavedMessage(null);
+      return;
+    }
+
+    setEventPageClearing(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/event-page`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not clear event page: ${data.error}` : "Could not clear event page.");
+        return;
+      }
+
+      setEventPage(null);
+      setEventPageForm(eventPageFormFromPage(null));
+      setEventPageFinalPreview(false);
+      setEventPageClearConfirming(false);
+      setSavedMessage("Event page cleared. You can start from scratch.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setEventPageClearing(false);
+    }
+  }
+
+  async function saveEventPage(publish: boolean) {
+    if (!id) return;
+
+    const nextIsPublished = publish || eventPageForm.is_published;
+
+    if (eventPageForm.media_upload_ids.length < 5 && nextIsPublished) {
+      setError("Choose at least 5 photos before publishing the event page.");
+      return;
+    }
+
+    setEventPageSaving(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/event-page`, {
+        method: "PUT",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ...eventPageForm,
+          services_provided: parseCommaList(eventPageForm.services_provided),
+          is_published: nextIsPublished,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.event_page) {
+        setError(data.error ? `Could not save event page: ${data.error}` : "Could not save event page.");
+        return;
+      }
+
+      const page: EventPage = data.event_page;
+      setEventPage(page);
+      setEventPageForm(eventPageFormFromPage(page));
+      setSavedMessage(nextIsPublished ? "Event page published." : "Event page saved as a draft.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setEventPageSaving(false);
+    }
+  }
+
+  async function finalizeEventPage() {
+    if (!id) return;
+
+    if (eventPageForm.media_upload_ids.length < 5) {
+      setError("Choose at least 5 photos before finalizing the event page.");
+      return;
+    }
+
+    setEventPageFinalizing(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/event-page/finalize`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ...eventPageForm,
+          services_provided: parseCommaList(eventPageForm.services_provided),
+          is_published: false,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.event_page) {
+        setError(data.error ? `Could not finalize event page: ${data.error}` : "Could not finalize event page.");
+        return;
+      }
+
+      const page: EventPage = data.event_page;
+      setEventPage(page);
+      setEventPageForm(eventPageFormFromPage(page));
+      setEventPageFinalPreview(true);
+      setSavedMessage("Event page finalized for approval.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setEventPageFinalizing(false);
     }
   }
 
@@ -3012,6 +3287,279 @@ export default function ShowDetailPage() {
                 </div>
               )}
             </div>
+            </CollapsibleSection>
+
+            <CollapsibleSection
+              title="Event Page"
+              summary={eventPageSummary}
+              open={expandedSections.eventPage}
+              onToggle={() => toggleSection("eventPage")}
+            >
+              <div>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-lg font-semibold">Event page</h2>
+                    <p className="mt-1 text-sm text-white/55">Create a local SEO page from this show and its selected photos.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {eventPage?.is_published && (
+                      <Link
+                        to={`/events/${eventPage.slug}`}
+                        target="_blank"
+                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                        View page
+                      </Link>
+                    )}
+                    {(eventPage || eventPageForm.title) && (
+                      <button
+                        type="button"
+                        onClick={() => void clearEventPage()}
+                        disabled={eventPageClearing || eventPageGenerating || eventPageSaving || eventPageFinalizing}
+                        className={`inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                          eventPageClearConfirming
+                            ? "border-red-200/40 bg-red-200 text-black hover:bg-red-100"
+                            : "border-red-300/25 bg-red-500/10 text-red-100 hover:border-red-200/50 hover:bg-red-500/20"
+                        }`}
+                      >
+                        {eventPageClearing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                        {eventPageClearConfirming ? "Click again to clear" : "Clear page"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void generateEventPage()}
+                      disabled={eventPageGenerating || eventPageSaving || eventPageClearing || eventPageFinalizing}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {eventPageGenerating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                      Generate draft
+                    </button>
+                  </div>
+                </div>
+
+                {!eventPage && !eventPageForm.title ? (
+                  <div className="mt-4 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
+                    Generate a draft after the event, then review the details and publish it.
+                  </div>
+                ) : (
+                  <div className="mt-4 space-y-5">
+                    {eventPageFinalPreview ? (
+                      <>
+                        <div className="overflow-hidden rounded-xl border border-white/15 bg-neutral-950">
+                          <header className="relative min-h-[520px] overflow-hidden">
+                            {selectedEventPageMedia[0] ? (
+                              <img src={selectedEventPageMedia[0].view_url} alt={`${eventPageForm.title} event production`} className="absolute inset-0 h-full w-full object-cover" />
+                            ) : (
+                              <div className="absolute inset-0 bg-neutral-900" />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/45 to-black/30" />
+                            <div className="relative flex min-h-[520px] flex-col justify-end px-5 pb-10 pt-24 md:px-8">
+                              <div className="mb-4 flex flex-wrap gap-2 text-sm text-white/85">
+                                <span className="rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">
+                                  {[eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ")}
+                                </span>
+                                <span className="rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">{eventPageForm.event_type}</span>
+                              </div>
+                              <h1 className="max-w-4xl text-4xl font-semibold leading-tight md:text-6xl">{eventPageForm.title}</h1>
+                              <p className="mt-5 max-w-2xl text-lg leading-8 text-white/88">{eventPageForm.summary}</p>
+                              <div className="mt-7 flex flex-wrap gap-3">
+                                <span className="inline-flex items-center justify-center rounded-lg bg-white px-5 py-3 text-sm font-semibold text-black">
+                                  {eventPageForm.quote_cta}
+                                </span>
+                                <span className="inline-flex items-center justify-center rounded-lg border border-white/25 bg-black/35 px-5 py-3 text-sm font-semibold text-white">
+                                  More past work
+                                </span>
+                              </div>
+                            </div>
+                          </header>
+
+                          <section className="border-y border-white/10 bg-black py-8">
+                            <div className="grid gap-4 px-5 md:grid-cols-4 md:px-8">
+                              <div>
+                                <div className="text-xs uppercase tracking-wider text-white/45">Event type</div>
+                                <div className="mt-2 text-lg font-semibold">{eventPageForm.event_type}</div>
+                              </div>
+                              <div>
+                                <div className="text-xs uppercase tracking-wider text-white/45">Location</div>
+                                <div className="mt-2 text-lg font-semibold">
+                                  {[eventPageForm.venue_name, [eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ")].filter(Boolean).join(" in ")}
+                                </div>
+                              </div>
+                              <div className="md:col-span-2">
+                                <div className="text-xs uppercase tracking-wider text-white/45">Services</div>
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                  {parseCommaList(eventPageForm.services_provided).map((service) => (
+                                    <span key={service} className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-sm">
+                                      <Check className="h-4 w-4" />
+                                      {service}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          </section>
+
+                          <section className="px-5 py-10 md:px-8">
+                            <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr]">
+                              <div>
+                                {eventPageForm.equipment_used && (
+                                  <>
+                                    <h2 className="text-2xl font-semibold">Production Details</h2>
+                                    <p className="mt-4 leading-8 text-white/72">{eventPageForm.equipment_used}</p>
+                                  </>
+                                )}
+                                <span className="mt-6 inline-flex items-center rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-black">
+                                  Request a quote
+                                </span>
+                              </div>
+                              <div className="grid gap-3 sm:grid-cols-2">
+                                {selectedEventPageMedia.slice(0, 10).map((media, index) => (
+                                  <figure key={media.id} className={index === 0 ? "sm:col-span-2" : ""}>
+                                    <img src={media.view_url} alt={`${eventPageForm.title} photo ${index + 1}`} className="aspect-video w-full rounded-lg object-cover" loading={index === 0 ? "eager" : "lazy"} />
+                                  </figure>
+                                ))}
+                              </div>
+                            </div>
+                          </section>
+                        </div>
+
+                        <div className="flex flex-col gap-2 border-t border-white/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                          <button
+                            type="button"
+                            onClick={() => setEventPageFinalPreview(false)}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                          >
+                            Edit draft
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void saveEventPage(true)}
+                            disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing || eventPagePhotoCount < 5}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {eventPageSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Globe2 className="h-4 w-4" />}
+                            Approve and publish
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <label className="text-sm text-white/75">
+                            Page title
+                            <input value={eventPageForm.title} onChange={(event) => updateEventPageField("title", event.target.value)} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75">
+                            URL slug
+                            <input value={eventPageForm.slug} onChange={(event) => updateEventPageField("slug", event.target.value)} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75">
+                            Event type
+                            <input value={eventPageForm.event_type} onChange={(event) => updateEventPageField("event_type", event.target.value)} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75">
+                            Venue
+                            <input value={eventPageForm.venue_name} onChange={(event) => updateEventPageField("venue_name", event.target.value)} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75">
+                            City
+                            <input value={eventPageForm.city} onChange={(event) => updateEventPageField("city", event.target.value)} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75">
+                            State
+                            <input value={eventPageForm.state} onChange={(event) => updateEventPageField("state", event.target.value)} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75 md:col-span-2">
+                            Services provided
+                            <input value={eventPageForm.services_provided} onChange={(event) => updateEventPageField("services_provided", event.target.value)} className={fieldClass()} placeholder="Sound, Lighting, Video" />
+                          </label>
+                          <label className="text-sm text-white/75 md:col-span-2">
+                            Equipment used
+                            <textarea value={eventPageForm.equipment_used} onChange={(event) => updateEventPageField("equipment_used", event.target.value)} rows={3} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75 md:col-span-2">
+                            Page summary
+                            <textarea value={eventPageForm.summary} onChange={(event) => updateEventPageField("summary", event.target.value)} rows={4} className={fieldClass()} />
+                          </label>
+                          <label className="text-sm text-white/75 md:col-span-2">
+                            Quote call-to-action
+                            <input value={eventPageForm.quote_cta} onChange={(event) => updateEventPageField("quote_cta", event.target.value)} className={fieldClass()} />
+                          </label>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <h3 className="text-sm font-semibold text-white">Photos</h3>
+                              <p className="mt-1 text-xs text-white/50">Select 5-10 images from show media for the public page.</p>
+                            </div>
+                            <div className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs text-white/75">
+                              {eventPagePhotoCount}/10 selected
+                            </div>
+                          </div>
+
+                          {imageMediaUploads.length === 0 ? (
+                            <div className="mt-3 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
+                              Upload images in Media before publishing this page.
+                            </div>
+                          ) : (
+                            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                              {imageMediaUploads.map((media) => {
+                                const selected = eventPageForm.media_upload_ids.includes(media.id);
+                                return (
+                                  <button
+                                    type="button"
+                                    key={media.id}
+                                    onClick={() => toggleEventPageMedia(media.id)}
+                                    className={`group overflow-hidden rounded-xl border text-left transition ${selected ? "border-white bg-white/15" : "border-white/15 bg-black/20 hover:border-white/35"}`}
+                                  >
+                                    <div className="relative aspect-video bg-black/35">
+                                      <img src={media.view_url} alt={media.original_filename} className="h-full w-full object-cover" loading="lazy" />
+                                      <div className={`absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full border ${selected ? "border-white bg-white text-black" : "border-white/40 bg-black/65 text-white"}`}>
+                                        {selected ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                                      </div>
+                                    </div>
+                                    <div className="truncate px-3 py-2 text-xs text-white/70">{media.original_filename}</div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col gap-2 border-t border-white/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                          <label className="inline-flex items-center gap-2 text-sm text-white/75">
+                            <input type="checkbox" checked={eventPageForm.is_published} onChange={(event) => updateEventPageField("is_published", event.target.checked)} className="h-4 w-4 rounded border-white/20 bg-black" />
+                            Published
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void saveEventPage(false)}
+                              disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing}
+                              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {eventPageSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                              Save draft
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void finalizeEventPage()}
+                              disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing || eventPagePhotoCount < 5}
+                              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {eventPageFinalizing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                              Finalize for approval
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </CollapsibleSection>
 
             <CollapsibleSection

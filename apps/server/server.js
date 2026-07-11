@@ -19,6 +19,7 @@ import { quoteRequestsRouter } from "./quotes/quotes.routes.js";
 import { showsRouter } from "./shows/shows.routes.js";
 import { maxMediaUploadFileSizeMb } from "./shows/media.controller.js";
 import { venuesRouter } from "./venues/venues.routes.js";
+import { eventPagesRouter } from "./event-pages/eventPages.routes.js";
 import { openApiSpec, renderOpenApiPage } from "./docs/openapi.js";
 import {
   logProcessError,
@@ -97,6 +98,7 @@ app.use("/api/contact", quickRouter);
 app.use("/api/email/",messagesRouter);
 app.use("/api/quotes", quoteRequestsRouter);
 app.use("/api/shows", showsRouter);
+app.use("/api/event-pages", eventPagesRouter);
 app.use("/api/labor-rates", laborRatesRouter);
 app.use("/api/inventory-items", inventoryRouter);
 app.use("/api/clients", clientsRouter);
