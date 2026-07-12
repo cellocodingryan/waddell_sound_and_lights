@@ -49,7 +49,7 @@ if (!SESSION_SECRET) {
 }
 
 const isProd = NODE_ENV === "production";
-const listenHost = HOST || (isProd ? "0.0.0.0" : "127.0.0.1");
+const listenHost = HOST || (isProd ? "0.0.0.0" : "0.0.0.0");
 
 process.on("uncaughtException", (error) => {
   logProcessError("Uncaught exception", error);
@@ -62,7 +62,13 @@ process.on("unhandledRejection", (reason) => {
 app.set("trust proxy", 1);
 
 // security + parsers
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      "upgrade-insecure-requests": isProd ? [] : null,
+    },
+  },
+}));
 app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));
 app.use(requestLoggingMiddleware);
 app.use(express.json()); // parses application/json
@@ -123,6 +129,10 @@ app.get('/{*splat}', (_req, res) => {
 app.use((err, req, res, next) => {
   if (res.headersSent) {
     return next(err);
+  }
+
+  if (req.aborted || err?.message === "Request aborted") {
+    return res.status(499).json({ error: "request_aborted" });
   }
 
   if (err?.code === "LIMIT_FILE_SIZE") {

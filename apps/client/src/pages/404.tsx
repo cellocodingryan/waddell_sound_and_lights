@@ -1,27 +1,28 @@
 import { Link } from "react-router-dom";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Home } from "lucide-react";
 
 export default function NotFound() {
   return (
-    <div className="min-h-screen bg-black text-white flex items-center justify-center px-4">
-      <div className="max-w-md w-full rounded-3xl border border-white/15 bg-white/10 backdrop-blur-xl p-8 text-center">
-        <div className="flex justify-center mb-4">
-          <div className="h-14 w-14 rounded-2xl border border-white/20 bg-white/10 backdrop-blur grid place-items-center">
-            <AlertTriangle className="h-8 w-8 text-yellow-300" />
-          </div>
+    <div className="flex min-h-screen items-center justify-center bg-black px-4 py-10 text-white">
+      <div className="w-full max-w-lg rounded-2xl border border-white/15 bg-white/[0.06] p-6 shadow-2xl shadow-black/30">
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-yellow-300/25 bg-yellow-300/10">
+          <AlertTriangle className="h-6 w-6 text-yellow-200" />
         </div>
 
-        <h1 className="text-2xl font-semibold mb-2">Page Not Found</h1>
-        <p className="text-white/70 text-sm mb-6">
-          The page you’re looking for doesn’t exist or has been moved.
+        <h1 className="mt-5 text-2xl font-semibold">Page not found</h1>
+        <p className="mt-2 text-sm leading-6 text-white/65">
+          The page you are looking for does not exist, moved, or is no longer available.
         </p>
 
-        <Link
-          to="/"
-          className="inline-flex items-center justify-center rounded-2xl border border-white/20 bg-white/20 px-4 py-2 text-sm font-medium text-white hover:bg-white/30"
-        >
-          Go Home
-        </Link>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <Link
+            to="/"
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+          >
+            <Home className="h-4 w-4" />
+            Home
+          </Link>
+        </div>
       </div>
     </div>
   );

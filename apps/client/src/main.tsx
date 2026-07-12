@@ -5,6 +5,7 @@ import './index.css';
 import App from './App.tsx';
 import Home from './pages/Home';
 import { AuthProvider } from './AuthContext.tsx';
+import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 
 const PastWork = lazy(() => import('./pages/Pastwork'));
 const EventPages = lazy(() => import('./pages/EventPages.tsx'));
@@ -29,7 +30,17 @@ const AddQuote = lazy(() => import('./pages/AddQuote.tsx'));
 const Settings = lazy(() => import('./pages/Settings.tsx'));
 
 function withSuspense(element: ReactNode) {
-  return <Suspense fallback={null}>{element}</Suspense>;
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[50vh] items-center justify-center px-4 text-sm text-white/60">
+          Loading...
+        </div>
+      }
+    >
+      {element}
+    </Suspense>
+  );
 }
 
 // Define routes
@@ -37,6 +48,7 @@ const router = createBrowserRouter([
   {
     path: '/',
     element: <App />, // layout that includes <Outlet />
+    errorElement: <RouteErrorBoundary />,
     children: [
       { index: true, element: <Home /> },        // /
       { path: 'pastwork', element: withSuspense(<PastWork />) }, // /pastwork
