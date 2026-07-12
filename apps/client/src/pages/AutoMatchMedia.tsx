@@ -10,21 +10,42 @@ type UploadResult = {
   metadata?: Record<string, unknown>;
 };
 
-type ManualReviewResult = UploadResult & {
-  taken_at: string | null;
+type ManualReviewCandidate = {
   show_id: string;
   show_title: string | null;
+  venue_id: string | null;
+  status: string | null;
+  event_date: string | null;
+  scheduled_starts_at: string | null;
+  scheduled_ends_at: string | null;
+  is_inside_work_window: boolean;
+};
+
+type ManualReviewResult = UploadResult & {
+  taken_at: string | null;
+  pending_upload_id?: string;
+  mime_type?: string;
+  byte_size?: number | null;
+  preview_url?: string;
+  show_id?: string;
+  show_title?: string | null;
   reason: string;
+  candidates?: ManualReviewCandidate[];
 };
 
 const maxFilesPerBatch = 25;
 const maxBytesPerBatch = 200 * 1024 * 1024;
-const maxChunkBytes = 64 * 1024 * 1024;
+const maxChunkBytes = 16 * 1024 * 1024;
 
 type AutoMatchResponse = {
   media: unknown[];
   unmatched: UploadResult[];
   manualReview: ManualReviewResult[];
+};
+
+type UploadFilePlan = {
+  file: File;
+  metadata: Record<string, unknown>;
 };
 
 function pad2(value: number) {
@@ -73,6 +94,48 @@ function parseExifDateTime(value: unknown) {
   );
 
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function parseFilenameDateTime(filename: string) {
+  const basename = filename.replace(/\.[^.]+$/, "");
+  const patterns = [
+    /(?:^|[^\d])(\d{4})[-_. ]?(\d{2})[-_. ]?(\d{2})[-_ .T]?(\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})(?:[^\d]|$)/,
+    /(?:^|[^\d])(\d{4})[-_. ](\d{2})[-_. ](\d{2})(?:[^\d]|$)/,
+    /(?:^|[^\d])(\d{2})[-_. ](\d{2})[-_. ](\d{4})[-_ .T]?(\d{1,2})?[-_. ]?(\d{2})?[-_. ]?(\d{2})?\s*(AM|PM)?(?:[^\d]|$)/i,
+  ];
+
+  for (const [index, pattern] of patterns.entries()) {
+    const match = pattern.exec(basename);
+    if (!match) continue;
+
+    let year = Number(match[1]);
+    let month = Number(match[2]);
+    let day = Number(match[3]);
+    let hour = Number(match[4] || 0);
+    const minute = Number(match[5] || 0);
+    const second = Number(match[6] || 0);
+
+    if (index === 2) {
+      month = Number(match[1]);
+      day = Number(match[2]);
+      year = Number(match[3]);
+      const ampm = String(match[7] || "").toUpperCase();
+      if (ampm === "PM" && hour < 12) hour += 12;
+      if (ampm === "AM" && hour === 12) hour = 0;
+    }
+
+    const date = new Date(year, month - 1, day, hour, minute, second);
+    if (
+      !Number.isNaN(date.getTime())
+      && date.getFullYear() === year
+      && date.getMonth() === month - 1
+      && date.getDate() === day
+    ) {
+      return date;
+    }
+  }
+
+  return null;
 }
 
 const exifTagNames: Record<number, string> = {
@@ -260,8 +323,10 @@ async function metadataFromFile(file: File) {
   const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || "";
   const exifMetadata = await exifMetadataFromFile(file);
   const exifOriginalDate = parseExifDateTime(exifMetadata?.date_time_original);
-  const matchDate = exifOriginalDate ? localDateFromDate(exifOriginalDate) : localDateFromFile(file);
-  const matchTimestamp = exifOriginalDate ? exifOriginalDate.toISOString() : modifiedAt;
+  const filenameDate = exifOriginalDate ? null : parseFilenameDateTime(file.name);
+  const matchDateTime = exifOriginalDate || filenameDate;
+  const matchDate = matchDateTime ? localDateFromDate(matchDateTime) : "";
+  const matchTimestamp = matchDateTime ? matchDateTime.toISOString() : "";
 
   return {
     file_name: file.name,
@@ -275,18 +340,24 @@ async function metadataFromFile(file: File) {
     file_relative_path: relativePath || null,
     exif_metadata: exifMetadata,
     exif_metadata_available: Boolean(exifMetadata),
+    filename_datetime: filenameDate ? filenameDate.toISOString() : null,
+    filename_datetime_available: Boolean(filenameDate),
     media_match_date: matchDate || null,
     media_match_timestamp: matchTimestamp || null,
-    media_match_datetime_source: exifOriginalDate ? "exif_date_time_original" : "file_last_modified",
+    media_match_datetime_source: exifOriginalDate ? "exif_date_time_original" : filenameDate ? "filename" : "manual_review_required_no_reliable_media_datetime",
   };
 }
 
-function matchDateFromMetadata(metadata: Record<string, unknown>, file: File) {
-  return typeof metadata.media_match_date === "string" ? metadata.media_match_date : localDateFromFile(file);
+function matchDateFromMetadata(metadata: Record<string, unknown>) {
+  return typeof metadata.media_match_date === "string" ? metadata.media_match_date : "";
 }
 
-function matchTimestampFromMetadata(metadata: Record<string, unknown>, file: File) {
-  return typeof metadata.media_match_timestamp === "string" ? metadata.media_match_timestamp : timestampFromFile(file);
+function matchTimestampFromMetadata(metadata: Record<string, unknown>) {
+  return typeof metadata.media_match_timestamp === "string" ? metadata.media_match_timestamp : "";
+}
+
+function uploadPartCountForFile(file: File) {
+  return file.size <= maxBytesPerBatch ? 1 : Math.ceil(file.size / maxChunkBytes);
 }
 
 function formatFileSize(value: number) {
@@ -296,22 +367,22 @@ function formatFileSize(value: number) {
   return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }
 
-function chunkFiles(files: File[]) {
-  const chunks: File[][] = [];
+function chunkUploadPlans(plans: UploadFilePlan[]) {
+  const chunks: UploadFilePlan[][] = [];
 
-  for (const file of files) {
+  for (const plan of plans) {
     const current = chunks[chunks.length - 1] ?? [];
-    const currentSize = current.reduce((sum, item) => sum + item.size, 0);
+    const currentSize = current.reduce((sum, item) => sum + item.file.size, 0);
 
     if (
       current.length > 0
-      && (current.length >= maxFilesPerBatch || currentSize + file.size > maxBytesPerBatch)
+      && (current.length >= maxFilesPerBatch || currentSize + plan.file.size > maxBytesPerBatch)
     ) {
-      chunks.push([file]);
+      chunks.push([plan]);
     } else if (current.length > 0) {
-      current.push(file);
+      current.push(plan);
     } else {
-      chunks.push([file]);
+      chunks.push([plan]);
     }
   }
 
@@ -367,9 +438,58 @@ function unmatchedMetadataEntries(item: UploadResult) {
   ];
 }
 
+function manualReviewKey(item: ManualReviewResult, index: number) {
+  return item.pending_upload_id || `${item.filename}-${index}`;
+}
+
+function formatCandidateLabel(candidate: ManualReviewCandidate) {
+  const start = formatDateTime(candidate.scheduled_starts_at);
+  const end = formatDateTime(candidate.scheduled_ends_at);
+  const time = start === "None" && end === "None" ? "No scheduled time" : `${start} - ${end}`;
+  return `${candidate.show_title || "Untitled show"} (${time})`;
+}
+
+function manualReviewMimeType(item: ManualReviewResult) {
+  return String(item.mime_type || item.metadata?.upload_mime_type || "");
+}
+
+function isManualReviewImage(item: ManualReviewResult) {
+  return manualReviewMimeType(item).startsWith("image/");
+}
+
+function isManualReviewVideo(item: ManualReviewResult) {
+  return manualReviewMimeType(item).startsWith("video/");
+}
+
 function uploadIdForFile() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+}
+
+async function checkDuplicateFiles(plans: UploadFilePlan[]) {
+  const res = await fetch("/api/shows/media/auto-match/check-duplicates", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      files: plans.map(({ file, metadata }) => ({
+        filename: file.name,
+        byte_size: file.size,
+        taken_at: matchTimestampFromMetadata(metadata),
+      })),
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+
+  if (!res.ok) {
+    throw new Error(data.error ? `Could not check for duplicate media: ${data.error}` : "Could not check for duplicate media.");
+  }
+
+  return new Set(
+    Array.isArray(data.duplicates)
+      ? data.duplicates.map((item: { index?: unknown }) => item.index).filter((index: unknown): index is number => Number.isInteger(index))
+      : []
+  );
 }
 
 export default function AutoMatchMediaPage() {
@@ -380,10 +500,13 @@ export default function AutoMatchMediaPage() {
   const [files, setFiles] = useState<File[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadedCount, setUploadedCount] = useState(0);
+  const [uploadedPartCount, setUploadedPartCount] = useState(0);
+  const [uploadCompletedForSelection, setUploadCompletedForSelection] = useState(false);
   const [matchedCount, setMatchedCount] = useState(0);
   const [unmatched, setUnmatched] = useState<UploadResult[]>([]);
   const [manualReview, setManualReview] = useState<ManualReviewResult[]>([]);
+  const [manualReviewSelections, setManualReviewSelections] = useState<Record<string, string>>({});
+  const [manualReviewResolving, setManualReviewResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -394,6 +517,18 @@ export default function AutoMatchMediaPage() {
   useEffect(() => {
     uploadingRef.current = uploading;
   }, [uploading]);
+
+  useEffect(() => {
+    setManualReviewSelections((current) => {
+      const next = { ...current };
+      manualReview.forEach((item, index) => {
+        const key = manualReviewKey(item, index);
+        const fallbackShowId = item.candidates?.[0]?.show_id || item.show_id || "";
+        if (fallbackShowId && !next[key]) next[key] = fallbackShowId;
+      });
+      return next;
+    });
+  }, [manualReview]);
 
   useEffect(() => {
     function hasDraggedFiles(event: globalThis.DragEvent) {
@@ -438,19 +573,19 @@ export default function AutoMatchMediaPage() {
   }, []);
 
   const totalSize = useMemo(() => files.reduce((sum, file) => sum + file.size, 0), [files]);
-  const directBatches = useMemo(() => chunkFiles(files.filter((file) => file.size <= maxBytesPerBatch)), [files]);
-  const chunkedFiles = useMemo(() => files.filter((file) => file.size > maxBytesPerBatch), [files]);
-  const uploadRequestCount = useMemo(() => {
-    return directBatches.length + chunkedFiles.reduce((sum, file) => sum + Math.ceil(file.size / maxChunkBytes), 0);
-  }, [chunkedFiles, directBatches]);
-  const progressPercent = files.length ? Math.round((uploadedCount / files.length) * 100) : 0;
+  const totalUploadParts = useMemo(() => {
+    return files.reduce((sum, file) => sum + uploadPartCountForFile(file), 0);
+  }, [files]);
+  const progressPercent = totalUploadParts ? Math.round((uploadedPartCount / totalUploadParts) * 100) : 0;
 
   function selectFiles(nextFiles: File[]) {
     setFiles(nextFiles);
-    setUploadedCount(0);
+    setUploadedPartCount(0);
+    setUploadCompletedForSelection(false);
     setMatchedCount(0);
     setUnmatched([]);
     setManualReview([]);
+    setManualReviewSelections({});
     setError(null);
     setSavedMessage(null);
   }
@@ -492,13 +627,12 @@ export default function AutoMatchMediaPage() {
     if (droppedFiles.length > 0) selectFiles(droppedFiles);
   }
 
-  async function uploadBatch(batch: File[]) {
-    const fileMetadata = await Promise.all(batch.map(metadataFromFile));
+  async function uploadBatch(batch: UploadFilePlan[]) {
     const body = new FormData();
-    batch.forEach((file) => body.append("media", file));
-    body.append("capture_dates", JSON.stringify(batch.map((file, index) => matchDateFromMetadata(fileMetadata[index], file))));
-    body.append("taken_at", JSON.stringify(batch.map((file, index) => matchTimestampFromMetadata(fileMetadata[index], file))));
-    body.append("file_metadata", JSON.stringify(fileMetadata));
+    batch.forEach(({ file }) => body.append("media", file));
+    body.append("capture_dates", JSON.stringify(batch.map(({ metadata }) => matchDateFromMetadata(metadata))));
+    body.append("taken_at", JSON.stringify(batch.map(({ metadata }) => matchTimestampFromMetadata(metadata))));
+    body.append("file_metadata", JSON.stringify(batch.map(({ metadata }) => metadata)));
 
     const res = await fetch("/api/shows/media/auto-match", {
       method: "POST",
@@ -519,13 +653,12 @@ export default function AutoMatchMediaPage() {
     return normalizeAutoMatchResponse(data);
   }
 
-  async function uploadChunkedFile(file: File) {
+  async function uploadChunkedFile({ file, metadata }: UploadFilePlan, onPartComplete: () => void) {
     const uploadId = uploadIdForFile();
     const totalChunks = Math.ceil(file.size / maxChunkBytes);
     const result = emptyAutoMatchResponse();
-    const fileMetadata = await metadataFromFile(file);
-    const captureDate = matchDateFromMetadata(fileMetadata, file);
-    const takenAt = matchTimestampFromMetadata(fileMetadata, file);
+    const captureDate = matchDateFromMetadata(metadata);
+    const takenAt = matchTimestampFromMetadata(metadata);
 
     for (let index = 0; index < totalChunks; index += 1) {
       const start = index * maxChunkBytes;
@@ -539,7 +672,7 @@ export default function AutoMatchMediaPage() {
       body.append("mime_type", file.type || "application/octet-stream");
       body.append("capture_date", captureDate);
       body.append("taken_at", takenAt);
-      body.append("file_metadata", JSON.stringify(fileMetadata));
+      body.append("file_metadata", JSON.stringify(metadata));
 
       const res = await fetch("/api/shows/media/auto-match/chunk", {
         method: "POST",
@@ -557,6 +690,8 @@ export default function AutoMatchMediaPage() {
         throw new Error(data.error ? `Could not auto-match media: ${data.error}` : "Could not auto-match media.");
       }
 
+      onPartComplete();
+
       if (data.complete) {
         return normalizeAutoMatchResponse(data);
       }
@@ -566,22 +701,37 @@ export default function AutoMatchMediaPage() {
   }
 
   async function uploadFiles() {
-    if (!files.length || uploading) return;
+    if (!files.length || uploading || uploadCompletedForSelection) return;
 
     setUploading(true);
-    setUploadedCount(0);
+    setUploadedPartCount(0);
+    setUploadCompletedForSelection(false);
     setMatchedCount(0);
     setUnmatched([]);
     setManualReview([]);
+    setManualReviewSelections({});
     setError(null);
     setSavedMessage(null);
 
     try {
+      const plans = await Promise.all(files.map(async (file) => ({ file, metadata: await metadataFromFile(file) })));
+      const duplicateIndexes = await checkDuplicateFiles(plans);
+      const duplicatePartCount = plans.reduce((sum, { file }, index) => {
+        return duplicateIndexes.has(index) ? sum + uploadPartCountForFile(file) : sum;
+      }, 0);
+      const uploadablePlans = plans.filter((_plan, index) => !duplicateIndexes.has(index));
+      const directPlanBatches = chunkUploadPlans(uploadablePlans.filter(({ file }) => file.size <= maxBytesPerBatch));
+      const chunkedPlans = uploadablePlans.filter(({ file }) => file.size > maxBytesPerBatch);
+
       let nextMatchedCount = 0;
       const nextUnmatched: UploadResult[] = [];
       const nextManualReview: ManualReviewResult[] = [];
 
-      for (const batch of directBatches) {
+      if (duplicatePartCount > 0) {
+        setUploadedPartCount(duplicatePartCount);
+      }
+
+      for (const batch of directPlanBatches) {
         const result = await uploadBatch(batch);
         nextMatchedCount += result.media.length;
         nextUnmatched.push(...result.unmatched);
@@ -589,25 +739,81 @@ export default function AutoMatchMediaPage() {
         setMatchedCount(nextMatchedCount);
         setUnmatched([...nextUnmatched]);
         setManualReview([...nextManualReview]);
-        setUploadedCount((current) => current + batch.length);
+        setUploadedPartCount((current) => current + batch.length);
       }
 
-      for (const file of chunkedFiles) {
-        const result = await uploadChunkedFile(file);
+      for (const plan of chunkedPlans) {
+        const result = await uploadChunkedFile(plan, () => setUploadedPartCount((current) => current + 1));
         nextMatchedCount += result.media.length;
         nextUnmatched.push(...result.unmatched);
         nextManualReview.push(...result.manualReview);
         setMatchedCount(nextMatchedCount);
         setUnmatched([...nextUnmatched]);
         setManualReview([...nextManualReview]);
-        setUploadedCount((current) => current + 1);
       }
 
-      setSavedMessage(`Auto-matched ${nextMatchedCount} file${nextMatchedCount === 1 ? "" : "s"}${nextUnmatched.length ? `; ${nextUnmatched.length} unmatched` : ""}${nextManualReview.length ? `; ${nextManualReview.length} need review` : ""}.`);
+      setUploadCompletedForSelection(true);
+      setSavedMessage(`Auto-matched ${nextMatchedCount} file${nextMatchedCount === 1 ? "" : "s"}${duplicateIndexes.size ? `; skipped ${duplicateIndexes.size} duplicate${duplicateIndexes.size === 1 ? "" : "s"}` : ""}${nextUnmatched.length ? `; ${nextUnmatched.length} unmatched` : ""}${nextManualReview.length ? `; ${nextManualReview.length} need review` : ""}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to reach the server.");
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function resolveManualReview() {
+    if (manualReviewResolving) return;
+
+    const reviewItems = manualReview
+      .map((item, index) => ({ item, index, key: manualReviewKey(item, index) }))
+      .filter(({ item }) => item.pending_upload_id);
+    const items = reviewItems
+      .map(({ item, key }) => ({
+        pending_upload_id: item.pending_upload_id,
+        show_id: manualReviewSelections[key],
+        filename: item.filename,
+        mime_type: item.mime_type,
+        taken_at: item.taken_at,
+      }))
+      .filter((item) => item.pending_upload_id && item.show_id);
+
+    if (items.length === 0) {
+      setError("Choose a show for at least one manual review file.");
+      return;
+    }
+
+    setManualReviewResolving(true);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/shows/media/manual-review/resolve", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        throw new Error(data.error ? `Could not import manual review media: ${data.error}` : "Could not import manual review media.");
+      }
+
+      const importedCount = Array.isArray(data.media) ? data.media.length : 0;
+      const resolvedIds = new Set(items.map((item) => item.pending_upload_id));
+      setMatchedCount((current) => current + importedCount);
+      setManualReview((current) => current.filter((item) => !item.pending_upload_id || !resolvedIds.has(item.pending_upload_id)));
+      setManualReviewSelections((current) => {
+        const next = { ...current };
+        reviewItems.forEach(({ item, key }) => {
+          if (item.pending_upload_id && resolvedIds.has(item.pending_upload_id)) delete next[key];
+        });
+        return next;
+      });
+      setSavedMessage(`Imported ${importedCount} manual review file${importedCount === 1 ? "" : "s"}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to resolve manual review media.");
+    } finally {
+      setManualReviewResolving(false);
     }
   }
 
@@ -635,11 +841,11 @@ export default function AutoMatchMediaPage() {
           <button
             type="button"
             onClick={uploadFiles}
-            disabled={!files.length || uploading}
+            disabled={!files.length || uploading || uploadCompletedForSelection}
             className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            Start upload
+            {uploadCompletedForSelection ? "Upload complete" : "Start upload"}
           </button>
         </div>
 
@@ -682,16 +888,15 @@ export default function AutoMatchMediaPage() {
               <div className="mt-1 text-xl font-semibold">{formatFileSize(totalSize)}</div>
             </div>
             <div className="rounded-xl border border-white/10 bg-black/25 px-4 py-3">
-              <div className="text-xs uppercase tracking-wide text-white/45">Requests</div>
-              <div className="mt-1 text-xl font-semibold">{uploadRequestCount}</div>
+              <div className="text-xs uppercase tracking-wide text-white/45">Upload parts</div>
+              <div className="mt-1 text-xl font-semibold">{totalUploadParts}</div>
             </div>
           </div>
 
           {files.length > 0 && (
             <div className="mt-5">
               <div className="flex items-center justify-between gap-3 text-sm text-white/65">
-                <span>{uploadedCount} of {files.length} files uploaded</span>
-                <span>{progressPercent}%</span>
+                <span>{progressPercent}% complete</span>
               </div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10">
                 <div className="h-full bg-white transition-all" style={{ width: `${progressPercent}%` }} />
@@ -741,22 +946,66 @@ export default function AutoMatchMediaPage() {
             <div className="rounded-xl border border-sky-300/25 bg-sky-500/10 px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-medium text-sky-100">
                 <XCircle className="h-4 w-4" />
-                Manual review
+                Requires action
               </div>
               <div className="mt-2 text-2xl font-semibold">{manualReview.length}</div>
-              <p className="mt-1 text-xs text-sky-100/70">Same-day files outside scheduled and actual work windows were not imported.</p>
+              <p className="mt-1 text-xs text-sky-100/70">Choose the show for files with multiple possible matches or review-needed timing.</p>
               {manualReview.length > 0 && (
-                <div className="mt-3 max-h-56 overflow-auto rounded-lg border border-white/10 bg-black/25">
-                  {manualReview.slice(0, 100).map((item, index) => (
-                    <div key={`${item.filename}-${index}`} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
-                      <div className="flex justify-between gap-3">
-                        <span className="truncate">{item.filename}</span>
-                        <span className="shrink-0">{item.capture_date || "No date"}</span>
-                      </div>
-                      <div className="mt-1 truncate text-white/45">{item.show_title || "Untitled show"}</div>
-                    </div>
-                  ))}
-                </div>
+                <>
+                  <div className="mt-3 max-h-80 overflow-auto rounded-lg border border-white/10 bg-black/25">
+                    {manualReview.slice(0, 100).map((item, index) => {
+                      const key = manualReviewKey(item, index);
+                      const candidates = item.candidates ?? [];
+                      return (
+                        <div key={key} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
+                          <div className="flex justify-between gap-3">
+                            <span className="truncate">{item.filename}</span>
+                            <span className="shrink-0">{item.capture_date || "No date"}</span>
+                          </div>
+                          <div className="mt-1 text-white/45">{item.reason}</div>
+                          {item.preview_url && (
+                            <div className="mt-2 overflow-hidden rounded-lg border border-white/10 bg-black/35">
+                              {isManualReviewImage(item) ? (
+                                <img src={item.preview_url} alt={item.filename} className="max-h-48 w-full object-contain" loading="lazy" />
+                              ) : isManualReviewVideo(item) ? (
+                                <video src={item.preview_url} className="max-h-48 w-full bg-black" controls preload="metadata" />
+                              ) : (
+                                <a href={item.preview_url} target="_blank" rel="noreferrer" className="block px-3 py-2 text-sky-100 transition hover:text-white">
+                                  Open preview
+                                </a>
+                              )}
+                            </div>
+                          )}
+                          {candidates.length > 0 ? (
+                            <select
+                              value={manualReviewSelections[key] || ""}
+                              onChange={(event) => setManualReviewSelections((current) => ({ ...current, [key]: event.target.value }))}
+                              className="mt-2 w-full rounded-lg border border-white/10 bg-black/60 px-2 py-2 text-xs text-white outline-none transition focus:border-sky-200/60"
+                            >
+                              {candidates.map((candidate) => (
+                                <option key={candidate.show_id} value={candidate.show_id}>
+                                  {formatCandidateLabel(candidate)}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <div className="mt-2 rounded-lg border border-white/10 bg-black/30 px-2 py-2 text-white/50">No candidate shows returned.</div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={resolveManualReview}
+                    disabled={manualReviewResolving || manualReview.every((item) => !item.pending_upload_id)}
+                    className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-sky-200/30 bg-sky-300/15 px-3 text-sm font-medium text-sky-50 transition hover:bg-sky-300/20 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {manualReviewResolving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                    Import selected media
+                  </button>
+                </>
               )}
             </div>
           </section>

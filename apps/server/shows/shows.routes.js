@@ -17,9 +17,12 @@ import {
 import {
   autoMatchShowMediaChunk,
   autoMatchShowMedia,
+  checkAutoMatchMediaDuplicates,
   deleteShowMedia,
   listShowMedia,
   mediaUpload,
+  resolveManualReviewShowMedia,
+  serveManualReviewShowMedia,
   serveShowMedia,
   uploadShowMedia,
 } from "./media.controller.js";
@@ -37,8 +40,11 @@ showsRouter.get("/", requireAuth, listShows);
 showsRouter.post("/parse-quote", requireAuth, parseQuoteDescription);
 showsRouter.post("/parse-update", requireAuth, parseShowUpdateDescription);
 showsRouter.post("/", requireAuth, createShow);
+showsRouter.post("/media/auto-match/check-duplicates", requireAuth, checkAutoMatchMediaDuplicates);
 showsRouter.post("/media/auto-match", requireAuth, mediaUpload.array("media"), autoMatchShowMedia);
 showsRouter.post("/media/auto-match/chunk", requireAuth, mediaUpload.single("chunk"), autoMatchShowMediaChunk);
+showsRouter.post("/media/manual-review/resolve", requireAuth, resolveManualReviewShowMedia);
+showsRouter.get("/media/manual-review/:pendingUploadId/content", requireAuth, serveManualReviewShowMedia);
 showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
 showsRouter.post("/:id/document/send", requireAuth, sendShowDocument);

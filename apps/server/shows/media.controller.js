@@ -28,9 +28,29 @@ function safeOriginalName(value) {
   return basename || fallback;
 }
 
+function mimeTypeFromFilename(filename) {
+  const ext = path.extname(String(filename || "")).toLowerCase();
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".png") return "image/png";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".mp4" || ext === ".m4v") return "video/mp4";
+  if (ext === ".mov") return "video/quicktime";
+  if (ext === ".webm") return "video/webm";
+  if (ext === ".pdf") return "application/pdf";
+  return "application/octet-stream";
+}
+
 function cleanDateOnly(value) {
   const text = String(value || "").trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null;
+}
+
+function localDateOnly(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function cleanTimestamp(value) {
@@ -43,6 +63,11 @@ function cleanTimestamp(value) {
 function cleanUploadId(value) {
   const text = String(value || "").trim();
   return /^[\w-]{8,80}$/.test(text) ? text : null;
+}
+
+function cleanPendingFilename(value) {
+  const text = String(value || "").trim();
+  return /^[\w.\-]{8,120}$/.test(text) ? text : null;
 }
 
 function cleanPositiveInteger(value, max = 10000) {
@@ -247,6 +272,165 @@ async function selectShowByScheduledEvent(date, takenAt) {
   return result.rows[0] ?? null;
 }
 
+async function selectShowsByScheduledEventDate(date, takenAt) {
+  const result = await pool.query(
+    `
+      with candidates as (
+      select
+        s.id,
+        s.venue_id,
+        s.title,
+        s.status,
+        coalesce(ssi.starts_at, ssi.ends_at)::date as event_date,
+        ssi.starts_at as scheduled_starts_at,
+        ssi.ends_at as scheduled_ends_at,
+        (
+          $2::timestamptz is null
+          or (
+            ssi.starts_at is not null
+            and ssi.ends_at is not null
+            and $2::timestamptz between ssi.starts_at and ssi.ends_at
+          )
+          or exists (
+            select 1
+            from show_labor_entries sle
+            where sle.show_id = s.id
+              and sle.clock_in_at is not null
+              and $2::timestamptz >= sle.clock_in_at
+              and $2::timestamptz <= coalesce(sle.clock_out_at, now())
+          )
+        ) as is_inside_work_window,
+        case
+          when $2::timestamptz is not null
+            and ssi.starts_at is not null
+            and ssi.ends_at is not null
+            and $2::timestamptz between ssi.starts_at and ssi.ends_at
+            then 0
+          else 1
+        end as scheduled_match_rank,
+        case s.status when 'CONFIRMED' then 0 when 'QUOTE' then 1 else 2 end as status_rank,
+        ssi.sort_order,
+        coalesce(ssi.starts_at, ssi.ends_at) as schedule_time,
+        s.updated_at,
+        row_number() over (
+          partition by s.id
+          order by
+            case
+              when $2::timestamptz is not null
+                and ssi.starts_at is not null
+                and ssi.ends_at is not null
+                and $2::timestamptz between ssi.starts_at and ssi.ends_at
+                then 0
+              else 1
+            end,
+            ssi.sort_order,
+            coalesce(ssi.starts_at, ssi.ends_at),
+            s.updated_at desc
+        ) as show_schedule_rank
+      from shows s
+      join show_schedule_items ssi on ssi.show_id = s.id
+      where s.deleted_at is null
+        and coalesce(ssi.starts_at, ssi.ends_at)::date = $1::date
+      )
+      select
+        id,
+        venue_id,
+        title,
+        status,
+        event_date,
+        scheduled_starts_at,
+        scheduled_ends_at,
+        is_inside_work_window
+      from candidates
+      where show_schedule_rank = 1
+      order by
+        scheduled_match_rank,
+        status_rank,
+        sort_order,
+        schedule_time,
+        updated_at desc,
+        id
+    `,
+    [date, takenAt]
+  );
+  return result.rows;
+}
+
+async function selectManualReviewCandidateShows() {
+  const result = await pool.query(
+    `
+      with candidates as (
+        select
+          s.id,
+          s.venue_id,
+          s.title,
+          s.status,
+          coalesce(ssi.starts_at, ssi.ends_at)::date as event_date,
+          ssi.starts_at as scheduled_starts_at,
+          ssi.ends_at as scheduled_ends_at,
+          true as is_inside_work_window,
+          row_number() over (
+            partition by s.id
+            order by
+              abs(extract(epoch from (coalesce(ssi.starts_at, ssi.ends_at) - now()))),
+              s.updated_at desc
+          ) as show_schedule_rank
+        from shows s
+        join show_schedule_items ssi on ssi.show_id = s.id
+        where s.deleted_at is null
+          and coalesce(ssi.starts_at, ssi.ends_at) >= now() - interval '90 days'
+      )
+      select
+        id,
+        venue_id,
+        title,
+        status,
+        event_date,
+        scheduled_starts_at,
+        scheduled_ends_at,
+        is_inside_work_window
+      from candidates
+      where show_schedule_rank = 1
+      order by
+        abs(extract(epoch from (coalesce(scheduled_starts_at, scheduled_ends_at) - now()))),
+        title,
+        id
+      limit 100
+    `
+  );
+  return result.rows;
+}
+
+function manualReviewShape({ file, captureDate, takenAt, clientMetadata, reason, candidates = [] }) {
+  return {
+    filename: safeOriginalName(file.originalname),
+    capture_date: captureDate,
+    taken_at: takenAt,
+    pending_upload_id: file.filename,
+    mime_type: file.mimetype || "application/octet-stream",
+    byte_size: file.size == null ? null : Number(file.size),
+    preview_url: `/api/shows/media/manual-review/${file.filename}/content`,
+    metadata: unmatchedMediaMetadata({
+      file,
+      captureDate,
+      takenAt,
+      clientMetadata,
+      reason,
+    }),
+    reason,
+    candidates: candidates.map((show) => ({
+      show_id: show.id,
+      show_title: show.title || null,
+      venue_id: show.venue_id || null,
+      status: show.status || null,
+      event_date: show.event_date,
+      scheduled_starts_at: show.scheduled_starts_at,
+      scheduled_ends_at: show.scheduled_ends_at,
+      is_inside_work_window: Boolean(show.is_inside_work_window),
+    })),
+  };
+}
+
 async function listMediaRows(showId) {
   const result = await pool.query(
     `
@@ -270,13 +454,101 @@ async function listMediaRows(showId) {
   return result.rows.map(mediaShape);
 }
 
+export async function checkAutoMatchMediaDuplicates(req, res) {
+  const files = Array.isArray(req.body?.files) ? req.body.files.slice(0, 250) : [];
+  if (files.length === 0) return res.json({ duplicates: [] });
+
+  try {
+    const duplicates = [];
+
+    for (const [index, file] of files.entries()) {
+      const originalFilename = safeOriginalName(file?.filename);
+      const byteSize = Number(file?.byte_size);
+      if (!originalFilename || !Number.isFinite(byteSize) || byteSize < 0) continue;
+
+      const result = await pool.query(
+        `
+          select id, show_id, original_filename, byte_size, taken_at, uploaded_at
+          from media_uploads
+          where original_filename = $1
+            and byte_size = $2
+          order by uploaded_at desc
+          limit 1
+        `,
+        [originalFilename, byteSize]
+      );
+
+      const media = result.rows[0] ?? null;
+      if (media) {
+        duplicates.push({
+          index,
+          filename: originalFilename,
+          byte_size: byteSize,
+          existing_media: {
+            id: media.id,
+            show_id: media.show_id,
+            original_filename: media.original_filename,
+            byte_size: media.byte_size == null ? null : Number(media.byte_size),
+            taken_at: media.taken_at,
+            uploaded_at: media.uploaded_at,
+          },
+        });
+      }
+    }
+
+    return res.json({ duplicates });
+  } catch (err) {
+    logRequestError(req, err, "Checking auto-match media duplicates failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
 async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUserId, clientMetadata = {} }) {
   const media = [];
   const unmatched = [];
   const manualReview = [];
-  const show = captureDate ? await selectShowByScheduledEvent(captureDate, takenAt) : null;
 
-  if (!show) {
+  if (!captureDate) {
+    manualReview.push(manualReviewShape({
+      file,
+      captureDate,
+      takenAt,
+      clientMetadata,
+      reason: "manual_review_required_no_reliable_media_datetime",
+      candidates: await selectManualReviewCandidateShows(),
+    }));
+    return { media, unmatched, manual_review: manualReview };
+  }
+
+  if (captureDate === localDateOnly()) {
+    const candidates = await selectShowsByScheduledEventDate(captureDate, takenAt);
+    manualReview.push(manualReviewShape({
+      file,
+      captureDate,
+      takenAt,
+      clientMetadata,
+      reason: "manual_review_required_today_media_date",
+      candidates: candidates.length > 0 ? candidates : await selectManualReviewCandidateShows(),
+    }));
+    return { media, unmatched, manual_review: manualReview };
+  }
+
+  const shows = captureDate ? await selectShowsByScheduledEventDate(captureDate, takenAt) : [];
+  const show = shows.length === 1 ? shows[0] : null;
+
+  if (shows.length > 1) {
+    manualReview.push(manualReviewShape({
+      file,
+      captureDate,
+      takenAt,
+      clientMetadata,
+      reason: "multiple_scheduled_events_for_capture_date",
+      candidates: shows,
+    }));
+    return { media, unmatched, manual_review: manualReview };
+  }
+
+  if (shows.length === 0) {
     unmatched.push({
       filename: safeOriginalName(file.originalname),
       capture_date: captureDate,
@@ -293,15 +565,14 @@ async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUs
   }
 
   if (!show.is_inside_work_window) {
-    manualReview.push({
-      filename: safeOriginalName(file.originalname),
-      capture_date: captureDate,
-      taken_at: takenAt,
-      show_id: show.id,
-      show_title: show.title || null,
+    manualReview.push(manualReviewShape({
+      file,
+      captureDate,
+      takenAt,
+      clientMetadata,
       reason: "outside_scheduled_and_actual_work_windows",
-    });
-    await fsp.unlink(file.path).catch(() => {});
+      candidates: [show],
+    }));
     return { media, unmatched, manual_review: manualReview };
   }
 
@@ -471,6 +742,83 @@ export async function autoMatchShowMediaChunk(req, res) {
     await fsp.unlink(req.file?.path || "").catch(() => {});
     await fsp.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
     logRequestError(req, err, "Chunked auto-match media upload failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function resolveManualReviewShowMedia(req, res) {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (items.length === 0 || items.length > 100) {
+    return res.status(400).json({ error: "invalid_manual_review_items" });
+  }
+
+  const media = [];
+
+  try {
+    for (const item of items) {
+      const showId = String(item?.show_id || "");
+      const pendingUploadId = cleanPendingFilename(item?.pending_upload_id);
+      if (!uuidPattern.test(showId) || !pendingUploadId) {
+        return res.status(400).json({ error: "invalid_manual_review_item" });
+      }
+
+      const show = await selectShowShell(showId);
+      if (!show) return res.status(404).json({ error: "show_not_found" });
+
+      const filePath = path.join(uploadRoot, pendingUploadId);
+      const resolvedPath = path.resolve(filePath);
+      const resolvedUploadRoot = path.resolve(uploadRoot);
+      if (!resolvedPath.startsWith(`${resolvedUploadRoot}${path.sep}`)) {
+        return res.status(400).json({ error: "invalid_pending_upload" });
+      }
+
+      const stat = await fsp.stat(resolvedPath).catch(() => null);
+      if (!stat?.isFile()) return res.status(404).json({ error: "pending_upload_not_found" });
+
+      media.push(await insertMediaRow({
+        file: {
+          filename: pendingUploadId,
+          originalname: item?.filename || pendingUploadId,
+          path: resolvedPath,
+          mimetype: item?.mime_type || "application/octet-stream",
+          size: stat.size,
+        },
+        show,
+        uploadedByUserId: req.session?.user?.id,
+        takenAt: cleanTimestamp(item?.taken_at),
+      }));
+    }
+
+    for (const showId of new Set(media.filter((item) => item.mime_type.startsWith("image/")).map((item) => item.show_id))) {
+      await ensureEventPageDraftForShow(showId);
+    }
+
+    return res.status(201).json({ media });
+  } catch (err) {
+    logRequestError(req, err, "Resolving manual review show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function serveManualReviewShowMedia(req, res) {
+  const pendingUploadId = cleanPendingFilename(req.params.pendingUploadId);
+  if (!pendingUploadId) return res.status(400).json({ error: "invalid_pending_upload" });
+
+  try {
+    const filePath = path.resolve(path.join(uploadRoot, pendingUploadId));
+    const resolvedUploadRoot = path.resolve(uploadRoot);
+    if (!filePath.startsWith(`${resolvedUploadRoot}${path.sep}`)) {
+      return res.status(400).json({ error: "invalid_pending_upload" });
+    }
+
+    const stat = await fsp.stat(filePath).catch(() => null);
+    if (!stat?.isFile()) return res.status(404).json({ error: "not_found" });
+
+    res.setHeader("Content-Type", mimeTypeFromFilename(pendingUploadId));
+    res.setHeader("Content-Disposition", `inline; filename="${pendingUploadId.replace(/"/g, "")}"`);
+    return res.sendFile(filePath);
+  } catch (err) {
+    logRequestError(req, err, "Serving manual review show media failed");
     return res.status(500).json({ error: "server_error" });
   }
 }
