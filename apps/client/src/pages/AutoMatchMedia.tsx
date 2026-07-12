@@ -7,6 +7,7 @@ import { SavedToast } from "../components/SavedToast";
 type UploadResult = {
   filename: string;
   capture_date: string | null;
+  metadata?: Record<string, unknown>;
 };
 
 type ManualReviewResult = UploadResult & {
@@ -21,7 +22,7 @@ const maxBytesPerBatch = 200 * 1024 * 1024;
 const maxChunkBytes = 64 * 1024 * 1024;
 
 type AutoMatchResponse = {
-  matched: number;
+  media: unknown[];
   unmatched: UploadResult[];
   manualReview: ManualReviewResult[];
 };
@@ -44,6 +45,248 @@ function localDateFromFile(file: File) {
 function timestampFromFile(file: File) {
   const date = new Date(file.lastModified);
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+function localDateFromDate(date: Date) {
+  if (Number.isNaN(date.getTime())) return "";
+
+  return [
+    date.getFullYear(),
+    pad2(date.getMonth() + 1),
+    pad2(date.getDate()),
+  ].join("-");
+}
+
+function parseExifDateTime(value: unknown) {
+  const text = String(value || "").trim();
+  const match = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(text);
+  if (!match) return null;
+
+  const [, year, month, day, hour, minute, second] = match;
+  const date = new Date(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second)
+  );
+
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+const exifTagNames: Record<number, string> = {
+  0x010f: "camera_make",
+  0x0110: "camera_model",
+  0x0112: "orientation",
+  0x0131: "software",
+  0x0132: "image_modified_at",
+  0x8298: "copyright",
+  0x829a: "exposure_time",
+  0x829d: "f_number",
+  0x8827: "iso_speed",
+  0x9000: "exif_version",
+  0x9003: "date_time_original",
+  0x9004: "date_time_digitized",
+  0x920a: "focal_length",
+  0xa002: "pixel_x_dimension",
+  0xa003: "pixel_y_dimension",
+};
+
+const gpsTagNames: Record<number, string> = {
+  0x0001: "gps_latitude_ref",
+  0x0002: "gps_latitude",
+  0x0003: "gps_longitude_ref",
+  0x0004: "gps_longitude",
+  0x0005: "gps_altitude_ref",
+  0x0006: "gps_altitude",
+  0x001d: "gps_date_stamp",
+};
+
+const exifFormatBytes: Record<number, number> = {
+  1: 1,
+  2: 1,
+  3: 2,
+  4: 4,
+  5: 8,
+  7: 1,
+  9: 4,
+  10: 8,
+};
+
+function rationalToNumber(numerator: number, denominator: number) {
+  return denominator === 0 ? null : numerator / denominator;
+}
+
+function gpsCoordinateToDecimal(value: unknown, ref: unknown) {
+  if (!Array.isArray(value) || value.length < 3) return null;
+  const [degrees, minutes, seconds] = value.map(Number);
+  if ([degrees, minutes, seconds].some((item) => Number.isNaN(item))) return null;
+  const direction = String(ref || "").toUpperCase();
+  const sign = direction === "S" || direction === "W" ? -1 : 1;
+  return sign * (degrees + minutes / 60 + seconds / 3600);
+}
+
+function readExifValue(view: DataView, tiffStart: number, littleEndian: boolean, format: number, count: number, valueOffset: number) {
+  const bytesPerValue = exifFormatBytes[format];
+  if (!bytesPerValue) return null;
+
+  const totalBytes = bytesPerValue * count;
+  const inlineOffset = valueOffset;
+  const offset = totalBytes <= 4 ? inlineOffset : tiffStart + view.getUint32(valueOffset, littleEndian);
+  if (offset < 0 || offset + totalBytes > view.byteLength) return null;
+
+  if (format === 2) {
+    let text = "";
+    for (let index = 0; index < count; index += 1) {
+      const charCode = view.getUint8(offset + index);
+      if (charCode === 0) break;
+      text += String.fromCharCode(charCode);
+    }
+    return text;
+  }
+
+  const values: unknown[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const cursor = offset + index * bytesPerValue;
+    if (format === 1 || format === 7) values.push(view.getUint8(cursor));
+    if (format === 3) values.push(view.getUint16(cursor, littleEndian));
+    if (format === 4) values.push(view.getUint32(cursor, littleEndian));
+    if (format === 5) values.push(rationalToNumber(view.getUint32(cursor, littleEndian), view.getUint32(cursor + 4, littleEndian)));
+    if (format === 9) values.push(view.getInt32(cursor, littleEndian));
+    if (format === 10) values.push(rationalToNumber(view.getInt32(cursor, littleEndian), view.getInt32(cursor + 4, littleEndian)));
+  }
+
+  return count === 1 ? values[0] : values;
+}
+
+function readExifIfd(view: DataView, tiffStart: number, ifdOffset: number, littleEndian: boolean, tagNames: Record<number, string>) {
+  const entries: Record<string, unknown> = {};
+  const absoluteOffset = tiffStart + ifdOffset;
+  if (absoluteOffset < 0 || absoluteOffset + 2 > view.byteLength) return entries;
+
+  const entryCount = view.getUint16(absoluteOffset, littleEndian);
+  for (let index = 0; index < entryCount; index += 1) {
+    const entryOffset = absoluteOffset + 2 + index * 12;
+    if (entryOffset + 12 > view.byteLength) break;
+
+    const tag = view.getUint16(entryOffset, littleEndian);
+    const name = tagNames[tag];
+    if (!name) continue;
+
+    const format = view.getUint16(entryOffset + 2, littleEndian);
+    const count = view.getUint32(entryOffset + 4, littleEndian);
+    entries[name] = readExifValue(view, tiffStart, littleEndian, format, count, entryOffset + 8);
+  }
+
+  return entries;
+}
+
+function readExifPointer(view: DataView, tiffStart: number, ifdOffset: number, littleEndian: boolean, pointerTag: number) {
+  const absoluteOffset = tiffStart + ifdOffset;
+  if (absoluteOffset < 0 || absoluteOffset + 2 > view.byteLength) return null;
+
+  const entryCount = view.getUint16(absoluteOffset, littleEndian);
+  for (let index = 0; index < entryCount; index += 1) {
+    const entryOffset = absoluteOffset + 2 + index * 12;
+    if (entryOffset + 12 > view.byteLength) break;
+    if (view.getUint16(entryOffset, littleEndian) === pointerTag) {
+      return view.getUint32(entryOffset + 8, littleEndian);
+    }
+  }
+
+  return null;
+}
+
+function parseExifFromArrayBuffer(buffer: ArrayBuffer) {
+  const view = new DataView(buffer);
+  if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return null;
+
+  let offset = 2;
+  while (offset + 4 <= view.byteLength) {
+    if (view.getUint8(offset) !== 0xff) break;
+    const marker = view.getUint8(offset + 1);
+    const segmentLength = view.getUint16(offset + 2);
+    const segmentStart = offset + 4;
+
+    if (marker === 0xe1 && segmentStart + 6 <= view.byteLength) {
+      const header = Array.from({ length: 6 }, (_, index) => view.getUint8(segmentStart + index));
+      const isExif = header[0] === 0x45 && header[1] === 0x78 && header[2] === 0x69 && header[3] === 0x66 && header[4] === 0 && header[5] === 0;
+      if (isExif) {
+        const tiffStart = segmentStart + 6;
+        const endian = view.getUint16(tiffStart);
+        const littleEndian = endian === 0x4949;
+        if (!littleEndian && endian !== 0x4d4d) return null;
+        if (view.getUint16(tiffStart + 2, littleEndian) !== 42) return null;
+
+        const firstIfdOffset = view.getUint32(tiffStart + 4, littleEndian);
+        const metadata = readExifIfd(view, tiffStart, firstIfdOffset, littleEndian, exifTagNames);
+        const exifIfdOffset = readExifPointer(view, tiffStart, firstIfdOffset, littleEndian, 0x8769);
+        const gpsIfdOffset = readExifPointer(view, tiffStart, firstIfdOffset, littleEndian, 0x8825);
+        if (exifIfdOffset) Object.assign(metadata, readExifIfd(view, tiffStart, exifIfdOffset, littleEndian, exifTagNames));
+        if (gpsIfdOffset) {
+          const gpsMetadata = readExifIfd(view, tiffStart, gpsIfdOffset, littleEndian, gpsTagNames);
+          Object.assign(metadata, gpsMetadata);
+          const latitude = gpsCoordinateToDecimal(gpsMetadata.gps_latitude, gpsMetadata.gps_latitude_ref);
+          const longitude = gpsCoordinateToDecimal(gpsMetadata.gps_longitude, gpsMetadata.gps_longitude_ref);
+          if (latitude != null) metadata.gps_latitude_decimal = latitude;
+          if (longitude != null) metadata.gps_longitude_decimal = longitude;
+        }
+
+        return Object.keys(metadata).length ? metadata : null;
+      }
+    }
+
+    offset += 2 + segmentLength;
+  }
+
+  return null;
+}
+
+async function exifMetadataFromFile(file: File) {
+  const name = file.name.toLowerCase();
+  const isJpeg = file.type === "image/jpeg" || file.type === "image/jpg" || name.endsWith(".jpg") || name.endsWith(".jpeg");
+  if (!isJpeg) return null;
+
+  try {
+    return parseExifFromArrayBuffer(await file.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+async function metadataFromFile(file: File) {
+  const modifiedAt = timestampFromFile(file);
+  const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || "";
+  const exifMetadata = await exifMetadataFromFile(file);
+  const exifOriginalDate = parseExifDateTime(exifMetadata?.date_time_original);
+  const matchDate = exifOriginalDate ? localDateFromDate(exifOriginalDate) : localDateFromFile(file);
+  const matchTimestamp = exifOriginalDate ? exifOriginalDate.toISOString() : modifiedAt;
+
+  return {
+    file_name: file.name,
+    file_size_bytes: file.size,
+    file_type: file.type || "application/octet-stream",
+    file_last_modified_ms: file.lastModified,
+    file_last_modified_at: modifiedAt || null,
+    file_last_modified_date: localDateFromFile(file) || null,
+    file_created_at: null,
+    file_creation_time_available: false,
+    file_relative_path: relativePath || null,
+    exif_metadata: exifMetadata,
+    exif_metadata_available: Boolean(exifMetadata),
+    media_match_date: matchDate || null,
+    media_match_timestamp: matchTimestamp || null,
+    media_match_datetime_source: exifOriginalDate ? "exif_date_time_original" : "file_last_modified",
+  };
+}
+
+function matchDateFromMetadata(metadata: Record<string, unknown>, file: File) {
+  return typeof metadata.media_match_date === "string" ? metadata.media_match_date : localDateFromFile(file);
+}
+
+function matchTimestampFromMetadata(metadata: Record<string, unknown>, file: File) {
+  return typeof metadata.media_match_timestamp === "string" ? metadata.media_match_timestamp : timestampFromFile(file);
 }
 
 function formatFileSize(value: number) {
@@ -76,15 +319,52 @@ function chunkFiles(files: File[]) {
 }
 
 function emptyAutoMatchResponse(): AutoMatchResponse {
-  return { matched: 0, unmatched: [], manualReview: [] };
+  return { media: [], unmatched: [], manualReview: [] };
 }
 
 function normalizeAutoMatchResponse(data: Record<string, unknown>): AutoMatchResponse {
   return {
-    matched: Array.isArray(data.media) ? data.media.length : 0,
+    media: Array.isArray(data.media) ? data.media : [],
     unmatched: Array.isArray(data.unmatched) ? data.unmatched as UploadResult[] : [],
     manualReview: Array.isArray(data.manual_review) ? data.manual_review as ManualReviewResult[] : [],
   };
+}
+
+function formatDateTime(value: string | null | undefined) {
+  if (!value) return "None";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+}
+
+function formatMetadataLabel(key: string) {
+  return key
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function formatMetadataValue(key: string, value: unknown) {
+  if (value == null || value === "") return "None";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    return key.toLowerCase().includes("byte") ? `${value} (${formatFileSize(value)})` : String(value);
+  }
+  if (typeof value === "string") {
+    return key.endsWith("_at") ? formatDateTime(value) : value;
+  }
+  return JSON.stringify(value);
+}
+
+function unmatchedMetadataEntries(item: UploadResult) {
+  const metadataEntries = Object.entries(item.metadata ?? {}).map(([key, value]) => [
+    formatMetadataLabel(key),
+    formatMetadataValue(key, value),
+  ]);
+
+  return metadataEntries.length > 0 ? metadataEntries : [
+    ["Filename", item.filename],
+    ["Match date", item.capture_date || "None"],
+  ];
 }
 
 function uploadIdForFile() {
@@ -213,10 +493,12 @@ export default function AutoMatchMediaPage() {
   }
 
   async function uploadBatch(batch: File[]) {
+    const fileMetadata = await Promise.all(batch.map(metadataFromFile));
     const body = new FormData();
     batch.forEach((file) => body.append("media", file));
-    body.append("capture_dates", JSON.stringify(batch.map(localDateFromFile)));
-    body.append("taken_at", JSON.stringify(batch.map(timestampFromFile)));
+    body.append("capture_dates", JSON.stringify(batch.map((file, index) => matchDateFromMetadata(fileMetadata[index], file))));
+    body.append("taken_at", JSON.stringify(batch.map((file, index) => matchTimestampFromMetadata(fileMetadata[index], file))));
+    body.append("file_metadata", JSON.stringify(fileMetadata));
 
     const res = await fetch("/api/shows/media/auto-match", {
       method: "POST",
@@ -241,6 +523,9 @@ export default function AutoMatchMediaPage() {
     const uploadId = uploadIdForFile();
     const totalChunks = Math.ceil(file.size / maxChunkBytes);
     const result = emptyAutoMatchResponse();
+    const fileMetadata = await metadataFromFile(file);
+    const captureDate = matchDateFromMetadata(fileMetadata, file);
+    const takenAt = matchTimestampFromMetadata(fileMetadata, file);
 
     for (let index = 0; index < totalChunks; index += 1) {
       const start = index * maxChunkBytes;
@@ -252,8 +537,9 @@ export default function AutoMatchMediaPage() {
       body.append("total_chunks", String(totalChunks));
       body.append("original_filename", file.name);
       body.append("mime_type", file.type || "application/octet-stream");
-      body.append("capture_date", localDateFromFile(file));
-      body.append("taken_at", timestampFromFile(file));
+      body.append("capture_date", captureDate);
+      body.append("taken_at", takenAt);
+      body.append("file_metadata", JSON.stringify(fileMetadata));
 
       const res = await fetch("/api/shows/media/auto-match/chunk", {
         method: "POST",
@@ -297,7 +583,7 @@ export default function AutoMatchMediaPage() {
 
       for (const batch of directBatches) {
         const result = await uploadBatch(batch);
-        nextMatchedCount += result.matched;
+        nextMatchedCount += result.media.length;
         nextUnmatched.push(...result.unmatched);
         nextManualReview.push(...result.manualReview);
         setMatchedCount(nextMatchedCount);
@@ -308,7 +594,7 @@ export default function AutoMatchMediaPage() {
 
       for (const file of chunkedFiles) {
         const result = await uploadChunkedFile(file);
-        nextMatchedCount += result.matched;
+        nextMatchedCount += result.media.length;
         nextUnmatched.push(...result.unmatched);
         nextManualReview.push(...result.manualReview);
         setMatchedCount(nextMatchedCount);
@@ -343,7 +629,7 @@ export default function AutoMatchMediaPage() {
               <FileUp className="h-5 w-5" />
             </div>
             <h1 className="mt-3 text-3xl font-semibold md:text-4xl">Auto-match media</h1>
-            <p className="mt-2 max-w-2xl text-sm text-white/60">Upload large batches and match each file to scheduled events by capture date and time.</p>
+            <p className="mt-2 max-w-2xl text-sm text-white/60">Upload large batches and match each file to scheduled events by file date and time.</p>
           </div>
 
           <button
@@ -372,8 +658,8 @@ export default function AutoMatchMediaPage() {
             onDrop={handleDrop}
           >
             <Upload className="h-8 w-8 text-white/60" />
-            <span className="mt-3 text-base font-medium">{dragActive ? "Drop photos and videos here" : "Choose photos and videos"}</span>
-            <span className="mt-1 text-sm text-white/50">Large videos are split into {formatFileSize(maxChunkBytes)} chunks before upload.</span>
+            <span className="mt-3 text-base font-medium">{dragActive ? "Drop media files here" : "Choose media files"}</span>
+            <span className="mt-1 text-sm text-white/50">Large files are split into {formatFileSize(maxChunkBytes)} chunks before upload.</span>
             <input
               type="file"
               multiple
@@ -433,9 +719,19 @@ export default function AutoMatchMediaPage() {
               {unmatched.length > 0 && (
                 <div className="mt-3 max-h-56 overflow-auto rounded-lg border border-white/10 bg-black/25">
                   {unmatched.slice(0, 100).map((item, index) => (
-                    <div key={`${item.filename}-${index}`} className="flex justify-between gap-3 border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
-                      <span className="truncate">{item.filename}</span>
-                      <span className="shrink-0">{item.capture_date || "No date"}</span>
+                    <div key={`${item.filename}-${index}`} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
+                      <div className="flex justify-between gap-3">
+                        <span className="truncate">{item.filename}</span>
+                        <span className="shrink-0">{item.capture_date || "No date"}</span>
+                      </div>
+                      <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                        {unmatchedMetadataEntries(item).map(([label, value]) => (
+                          <div key={label} className="min-w-0">
+                            <dt className="text-white/40">{label}</dt>
+                            <dd className="mt-0.5 break-words font-mono text-white/75">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
                     </div>
                   ))}
                 </div>
