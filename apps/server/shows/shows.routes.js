@@ -18,6 +18,7 @@ import {
   autoMatchShowMediaChunk,
   autoMatchShowMedia,
   checkAutoMatchMediaDuplicates,
+  cleanupShowMedia,
   deleteShowMedia,
   listShowMedia,
   mediaUpload,
@@ -41,6 +42,7 @@ showsRouter.post("/parse-quote", requireAuth, parseQuoteDescription);
 showsRouter.post("/parse-update", requireAuth, parseShowUpdateDescription);
 showsRouter.post("/", requireAuth, createShow);
 showsRouter.post("/media/auto-match/check-duplicates", requireAuth, checkAutoMatchMediaDuplicates);
+showsRouter.post("/media/cleanup", requireAuth, cleanupShowMedia);
 showsRouter.post("/media/auto-match", requireAuth, mediaUpload.array("media"), autoMatchShowMedia);
 showsRouter.post("/media/auto-match/chunk", requireAuth, mediaUpload.single("chunk"), autoMatchShowMediaChunk);
 showsRouter.post("/media/manual-review/resolve", requireAuth, resolveManualReviewShowMedia);

@@ -34,8 +34,8 @@ type ManualReviewResult = UploadResult & {
 };
 
 const maxFilesPerBatch = 25;
-const maxBytesPerBatch = 200 * 1024 * 1024;
 const maxChunkBytes = 8 * 1024 * 1024;
+const maxBytesPerBatch = maxChunkBytes;
 const maxChunkUploadAttempts = 3;
 
 type AutoMatchResponse = {
@@ -47,6 +47,26 @@ type AutoMatchResponse = {
 type UploadFilePlan = {
   file: File;
   metadata: Record<string, unknown>;
+};
+
+type ExistingDuplicateMedia = {
+  id: string;
+  show_id: string;
+  original_filename: string;
+  byte_size: number | null;
+  taken_at: string | null;
+  uploaded_at: string | null;
+};
+
+type DuplicateCheckResult = {
+  index: number;
+  filename: string;
+  byte_size: number | null;
+  existing_media: ExistingDuplicateMedia[];
+};
+
+type PossibleDuplicate = DuplicateCheckResult & UploadFilePlan & {
+  key: string;
 };
 
 type ApiErrorData = {
@@ -480,7 +500,41 @@ function apiErrorMessage(data: ApiErrorData, fallback: string) {
     return "The selected show could not be found. Refresh the page and choose a current show.";
   }
 
+  if (data.error === "auto_match_failed") {
+    return data.detail ? `Could not auto-match media: ${data.detail}` : "Could not auto-match media. Check the server logs for the failed upload.";
+  }
+
   return data.error ? `${fallback}: ${data.error}` : fallback;
+}
+
+async function readApiResponse(res: Response) {
+  const text = await res.text().catch(() => "");
+
+  if (!text) return {};
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: text.slice(0, 500) };
+  }
+}
+
+function apiStatusErrorMessage(res: Response, data: ApiErrorData, fallback: string) {
+  const message = apiErrorMessage(data, fallback);
+  return `${message} (HTTP ${res.status})`;
+}
+
+function fetchErrorMessage(err: unknown, fallback: string) {
+  if (err instanceof TypeError) {
+    return `${fallback}. The browser could not reach the API server. Make sure the server is running, then retry.`;
+  }
+
+  const message = err instanceof Error ? err.message : "";
+  if (/failed to fetch|networkerror|load failed/i.test(message)) {
+    return `${fallback}. The browser lost contact with the API server. Make sure the server is running, then retry.`;
+  }
+
+  return message || fallback;
 }
 
 async function checkDuplicateFiles(plans: UploadFilePlan[]) {
@@ -495,18 +549,18 @@ async function checkDuplicateFiles(plans: UploadFilePlan[]) {
         taken_at: matchTimestampFromMetadata(metadata),
       })),
     }),
+  }).catch((err) => {
+    throw new Error(fetchErrorMessage(err, "Could not check for duplicate media"));
   });
-  const data = await res.json().catch(() => ({}));
+  const data = await readApiResponse(res);
 
   if (!res.ok) {
-    throw new Error(apiErrorMessage(data, "Could not check for duplicate media"));
+    throw new Error(apiStatusErrorMessage(res, data, "Could not check for duplicate media"));
   }
 
-  return new Set(
-    Array.isArray(data.duplicates)
-      ? data.duplicates.map((item: { index?: unknown }) => item.index).filter((index: unknown): index is number => Number.isInteger(index))
-      : []
-  );
+  return Array.isArray(data.duplicates)
+    ? data.duplicates.filter((item: DuplicateCheckResult) => Number.isInteger(item.index)) as DuplicateCheckResult[]
+    : [];
 }
 
 async function postAutoMatchChunk(body: FormData) {
@@ -519,7 +573,7 @@ async function postAutoMatchChunk(body: FormData) {
         credentials: "include",
         body,
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await readApiResponse(res);
 
       if (res.status === 499 && attempt < maxChunkUploadAttempts) {
         lastError = new Error(apiErrorMessage(data, "Chunk upload was interrupted"));
@@ -536,7 +590,7 @@ async function postAutoMatchChunk(body: FormData) {
   }
 
   throw lastError instanceof Error
-    ? lastError
+    ? new Error(fetchErrorMessage(lastError, "The upload connection was interrupted"))
     : new Error("The upload connection was interrupted. Try again on a stronger connection.");
 }
 
@@ -553,8 +607,10 @@ export default function AutoMatchMediaPage() {
   const [matchedCount, setMatchedCount] = useState(0);
   const [unmatched, setUnmatched] = useState<UploadResult[]>([]);
   const [manualReview, setManualReview] = useState<ManualReviewResult[]>([]);
+  const [possibleDuplicates, setPossibleDuplicates] = useState<PossibleDuplicate[]>([]);
   const [manualReviewSelections, setManualReviewSelections] = useState<Record<string, string>>({});
   const [manualReviewResolving, setManualReviewResolving] = useState(false);
+  const [duplicateUploading, setDuplicateUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -624,7 +680,7 @@ export default function AutoMatchMediaPage() {
   const totalUploadParts = useMemo(() => {
     return files.reduce((sum, file) => sum + uploadPartCountForFile(file), 0);
   }, [files]);
-  const progressPercent = totalUploadParts ? Math.round((uploadedPartCount / totalUploadParts) * 100) : 0;
+  const progressPercent = totalUploadParts ? Math.min(100, Math.round((uploadedPartCount / totalUploadParts) * 100)) : 0;
 
   function selectFiles(nextFiles: File[]) {
     setFiles(nextFiles);
@@ -633,6 +689,7 @@ export default function AutoMatchMediaPage() {
     setMatchedCount(0);
     setUnmatched([]);
     setManualReview([]);
+    setPossibleDuplicates([]);
     setManualReviewSelections({});
     setError(null);
     setSavedMessage(null);
@@ -684,11 +741,13 @@ export default function AutoMatchMediaPage() {
       method: "POST",
       credentials: "include",
       body,
+    }).catch((err) => {
+      throw new Error(fetchErrorMessage(err, "Could not auto-match media"));
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await readApiResponse(res);
 
     if (!res.ok) {
-      throw new Error(apiErrorMessage(data, "Could not auto-match media"));
+      throw new Error(apiStatusErrorMessage(res, data, "Could not auto-match media"));
     }
 
     return normalizeAutoMatchResponse(data);
@@ -727,6 +786,41 @@ export default function AutoMatchMediaPage() {
     return result;
   }
 
+  async function uploadPreparedPlans(plans: UploadFilePlan[]) {
+    const directPlanBatches = chunkUploadPlans(plans.filter(({ file }) => file.size <= maxBytesPerBatch));
+    const chunkedPlans = plans.filter(({ file }) => file.size > maxBytesPerBatch);
+    let nextMatchedCount = 0;
+    const nextUnmatched: UploadResult[] = [];
+    const nextManualReview: ManualReviewResult[] = [];
+
+    for (const batch of directPlanBatches) {
+      const result = await uploadBatch(batch);
+      nextMatchedCount += result.media.length;
+      nextUnmatched.push(...result.unmatched);
+      nextManualReview.push(...result.manualReview);
+      setMatchedCount((current) => current + result.media.length);
+      setUnmatched((current) => [...current, ...result.unmatched]);
+      setManualReview((current) => [...current, ...result.manualReview]);
+      setUploadedPartCount((current) => current + batch.length);
+    }
+
+    for (const plan of chunkedPlans) {
+      const result = await uploadChunkedFile(plan, () => setUploadedPartCount((current) => current + 1));
+      nextMatchedCount += result.media.length;
+      nextUnmatched.push(...result.unmatched);
+      nextManualReview.push(...result.manualReview);
+      setMatchedCount((current) => current + result.media.length);
+      setUnmatched((current) => [...current, ...result.unmatched]);
+      setManualReview((current) => [...current, ...result.manualReview]);
+    }
+
+    return {
+      matchedCount: nextMatchedCount,
+      unmatched: nextUnmatched,
+      manualReview: nextManualReview,
+    };
+  }
+
   async function uploadFiles() {
     if (!files.length || uploading || uploadCompletedForSelection) return;
 
@@ -736,51 +830,29 @@ export default function AutoMatchMediaPage() {
     setMatchedCount(0);
     setUnmatched([]);
     setManualReview([]);
+    setPossibleDuplicates([]);
     setManualReviewSelections({});
     setError(null);
     setSavedMessage(null);
 
     try {
       const plans = await Promise.all(files.map(async (file) => ({ file, metadata: await metadataFromFile(file) })));
-      const duplicateIndexes = await checkDuplicateFiles(plans);
-      const duplicatePartCount = plans.reduce((sum, { file }, index) => {
-        return duplicateIndexes.has(index) ? sum + uploadPartCountForFile(file) : sum;
-      }, 0);
+      const duplicateResults = await checkDuplicateFiles(plans);
+      const duplicateIndexes = new Set(duplicateResults.map((item) => item.index));
+      const duplicateItems = duplicateResults.map((item) => ({
+        ...item,
+        ...plans[item.index],
+        key: `${item.index}-${plans[item.index]?.file.name || item.filename}`,
+      })).filter((item) => item.file);
+      const duplicatePartCount = duplicateItems.reduce((sum, item) => sum + uploadPartCountForFile(item.file), 0);
       const uploadablePlans = plans.filter((_plan, index) => !duplicateIndexes.has(index));
-      const directPlanBatches = chunkUploadPlans(uploadablePlans.filter(({ file }) => file.size <= maxBytesPerBatch));
-      const chunkedPlans = uploadablePlans.filter(({ file }) => file.size > maxBytesPerBatch);
+      setPossibleDuplicates(duplicateItems);
+      if (duplicatePartCount > 0) setUploadedPartCount(duplicatePartCount);
 
-      let nextMatchedCount = 0;
-      const nextUnmatched: UploadResult[] = [];
-      const nextManualReview: ManualReviewResult[] = [];
-
-      if (duplicatePartCount > 0) {
-        setUploadedPartCount(duplicatePartCount);
-      }
-
-      for (const batch of directPlanBatches) {
-        const result = await uploadBatch(batch);
-        nextMatchedCount += result.media.length;
-        nextUnmatched.push(...result.unmatched);
-        nextManualReview.push(...result.manualReview);
-        setMatchedCount(nextMatchedCount);
-        setUnmatched([...nextUnmatched]);
-        setManualReview([...nextManualReview]);
-        setUploadedPartCount((current) => current + batch.length);
-      }
-
-      for (const plan of chunkedPlans) {
-        const result = await uploadChunkedFile(plan, () => setUploadedPartCount((current) => current + 1));
-        nextMatchedCount += result.media.length;
-        nextUnmatched.push(...result.unmatched);
-        nextManualReview.push(...result.manualReview);
-        setMatchedCount(nextMatchedCount);
-        setUnmatched([...nextUnmatched]);
-        setManualReview([...nextManualReview]);
-      }
+      const result = await uploadPreparedPlans(uploadablePlans);
 
       setUploadCompletedForSelection(true);
-      setSavedMessage(`Auto-matched ${nextMatchedCount} file${nextMatchedCount === 1 ? "" : "s"}${duplicateIndexes.size ? `; skipped ${duplicateIndexes.size} duplicate${duplicateIndexes.size === 1 ? "" : "s"}` : ""}${nextUnmatched.length ? `; ${nextUnmatched.length} unmatched` : ""}${nextManualReview.length ? `; ${nextManualReview.length} need review` : ""}.`);
+      setSavedMessage(`Auto-matched ${result.matchedCount} file${result.matchedCount === 1 ? "" : "s"}${duplicateItems.length ? `; ${duplicateItems.length} possible duplicate${duplicateItems.length === 1 ? "" : "s"}` : ""}${result.unmatched.length ? `; ${result.unmatched.length} unmatched` : ""}${result.manualReview.length ? `; ${result.manualReview.length} need review` : ""}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed because the browser lost contact with the server. Try again on a stronger connection.");
     } finally {
@@ -818,11 +890,13 @@ export default function AutoMatchMediaPage() {
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ items }),
+      }).catch((err) => {
+        throw new Error(fetchErrorMessage(err, "Could not import manual review media"));
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await readApiResponse(res);
 
       if (!res.ok) {
-        throw new Error(apiErrorMessage(data, "Could not import manual review media"));
+        throw new Error(apiStatusErrorMessage(res, data, "Could not import manual review media"));
       }
 
       const importedCount = Array.isArray(data.media) ? data.media.length : 0;
@@ -841,6 +915,23 @@ export default function AutoMatchMediaPage() {
       setError(err instanceof Error ? err.message : "Unable to resolve manual review media.");
     } finally {
       setManualReviewResolving(false);
+    }
+  }
+
+  async function uploadPossibleDuplicate(item: PossibleDuplicate) {
+    if (duplicateUploading) return;
+
+    setDuplicateUploading(true);
+    setError(null);
+
+    try {
+      const result = await uploadPreparedPlans([{ file: item.file, metadata: item.metadata }]);
+      setPossibleDuplicates((current) => current.filter((duplicate) => duplicate.key !== item.key));
+      setSavedMessage(`Uploaded duplicate ${item.file.name}${result.manualReview.length ? "; needs review" : ""}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload duplicate media.");
+    } finally {
+      setDuplicateUploading(false);
     }
   }
 
@@ -932,14 +1023,49 @@ export default function AutoMatchMediaPage() {
           )}
         </section>
 
-        {(matchedCount > 0 || unmatched.length > 0 || manualReview.length > 0) && (
-          <section className="mt-5 grid gap-4 lg:grid-cols-3">
+        {(matchedCount > 0 || possibleDuplicates.length > 0 || unmatched.length > 0 || manualReview.length > 0) && (
+          <section className="mt-5 grid gap-4 lg:grid-cols-4">
             <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-medium text-emerald-100">
                 <CheckCircle2 className="h-4 w-4" />
                 Matched
               </div>
               <div className="mt-2 text-2xl font-semibold">{matchedCount}</div>
+            </div>
+
+            <div className="rounded-xl border border-fuchsia-300/25 bg-fuchsia-500/10 px-4 py-3">
+              <div className="flex items-center gap-2 text-sm font-medium text-fuchsia-100">
+                <XCircle className="h-4 w-4" />
+                Possible duplicate
+              </div>
+              <div className="mt-2 text-2xl font-semibold">{possibleDuplicates.length}</div>
+              {possibleDuplicates.length > 0 && (
+                <div className="mt-3 max-h-80 overflow-auto rounded-lg border border-white/10 bg-black/25">
+                  {possibleDuplicates.map((item) => (
+                    <div key={item.key} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
+                      <div className="font-medium text-white/85">{item.file.name}</div>
+                      <div className="mt-1 text-white/45">{formatFileSize(item.file.size)}</div>
+                      <div className="mt-2 space-y-1">
+                        {item.existing_media.slice(0, 3).map((media) => (
+                          <div key={media.id} className="rounded-md border border-white/10 bg-black/30 px-2 py-1">
+                            <div>Already uploaded {formatDateTime(media.uploaded_at)}</div>
+                            <div className="truncate text-white/40">Show {media.show_id}</div>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void uploadPossibleDuplicate(item)}
+                        disabled={duplicateUploading}
+                        className="mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-fuchsia-200/30 bg-fuchsia-300/15 px-3 text-xs font-medium text-fuchsia-50 transition hover:bg-fuchsia-300/20 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {duplicateUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                        Upload anyway
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="rounded-xl border border-amber-300/25 bg-amber-500/10 px-4 py-3">

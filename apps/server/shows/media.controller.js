@@ -8,7 +8,7 @@ import { fileURLToPath } from "url";
 import multer from "multer";
 import { pool } from "../db/pool.js";
 import { ensureEventPageDraftForShow } from "../event-pages/eventPages.controller.js";
-import { logRequestError } from "../utils/logging.js";
+import { logProcessError, logRequestError } from "../utils/logging.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,6 +22,20 @@ export const maxMediaUploadFileSizeMb = Number(process.env.MEDIA_UPLOAD_FILE_SIZ
 const maxMediaUploadFileSizeBytes = maxMediaUploadFileSizeMb * 1024 * 1024;
 const execFileAsync = promisify(execFile);
 const exiftoolPath = process.env.EXIFTOOL_PATH || "exiftool";
+const configuredMediaCleanupHour = Number(process.env.MEDIA_UPLOAD_CLEANUP_HOUR);
+const configuredChunkCleanupHours = Number(process.env.MEDIA_UPLOAD_CHUNK_CLEANUP_HOURS);
+const configuredOrphanFileCleanupHours = Number(process.env.MEDIA_UPLOAD_ORPHAN_FILE_CLEANUP_HOURS);
+const mediaCleanupHour = Number.isFinite(configuredMediaCleanupHour)
+  ? Math.min(23, Math.max(0, configuredMediaCleanupHour))
+  : 3;
+const mediaCleanupChunkMaxAgeMs = (Number.isFinite(configuredChunkCleanupHours)
+  ? Math.max(0, configuredChunkCleanupHours)
+  : 24) * 60 * 60 * 1000;
+const mediaCleanupOrphanFileMinAgeMs = (Number.isFinite(configuredOrphanFileCleanupHours)
+  ? Math.max(0, configuredOrphanFileCleanupHours)
+  : 1) * 60 * 60 * 1000;
+let mediaCleanupPromise = null;
+let mediaCleanupTimer = null;
 
 fs.mkdirSync(uploadRoot, { recursive: true });
 fs.mkdirSync(chunkRoot, { recursive: true });
@@ -123,6 +137,71 @@ function parseExiftoolDate(value) {
   return { dateOnly, takenAt: parsed.toISOString(), raw: text };
 }
 
+function parsedTimingFromParts({ year, month, day, hour = "00", minute = "00", second = "00", raw, source }) {
+  const date = new Date(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+    Number(second)
+  );
+  if (
+    Number.isNaN(date.getTime())
+    || date.getFullYear() !== Number(year)
+    || date.getMonth() !== Number(month) - 1
+    || date.getDate() !== Number(day)
+    || date.getHours() !== Number(hour)
+    || date.getMinutes() !== Number(minute)
+    || date.getSeconds() !== Number(second)
+  ) {
+    return null;
+  }
+
+  return {
+    captureDate: `${year}-${month}-${day}`,
+    takenAt: date.toISOString(),
+    source,
+    rawValue: raw,
+  };
+}
+
+function parseFilenameMediaDate(filename) {
+  const text = safeOriginalName(filename);
+  const match = /(?:^|[^\d])(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?:[^\d]|$)/.exec(text);
+  if (!match) return null;
+
+  const [, year, month, day, hour, minute, second] = match;
+  return parsedTimingFromParts({
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second,
+    raw: match[0],
+    source: "filename:yyyymmdd_hhmmss",
+  });
+}
+
+function parseClientMediaTiming(metadata = {}) {
+  const timestamp = cleanTimestamp(metadata.media_match_timestamp);
+  if (!timestamp) return null;
+
+  const parsed = new Date(timestamp);
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  const captureDate = cleanDateOnly(metadata.media_match_date) || localDateOnly(parsed);
+  return {
+    captureDate,
+    takenAt: parsed.toISOString(),
+    source: metadata.media_match_datetime_source
+      ? `client:${String(metadata.media_match_datetime_source).slice(0, 80)}`
+      : "client:media_match_timestamp",
+    rawValue: timestamp,
+  };
+}
+
 async function readExiftoolMetadata(file, tags = []) {
   const args = [
     "-j",
@@ -136,7 +215,10 @@ async function readExiftoolMetadata(file, tags = []) {
   return metadata && typeof metadata === "object" ? metadata : {};
 }
 
-async function resolveMediaCreationTiming(file) {
+async function resolveMediaCreationTiming(file, clientMetadata = {}) {
+  const filenameTiming = parseFilenameMediaDate(file.originalname || file.filename);
+  const clientTiming = parseClientMediaTiming(clientMetadata);
+
   try {
     const metadata = await readExiftoolMetadata(file, [
       "CreateDate",
@@ -145,26 +227,50 @@ async function resolveMediaCreationTiming(file) {
       "TrackCreateDate",
       "DateTimeOriginal",
       "SubSecDateTimeOriginal",
+      "ModifyDate",
     ]);
-    const creationKeys = ["CreateDate", "CreationDate", "MediaCreateDate", "TrackCreateDate"];
-    const originalKeys = ["DateTimeOriginal", "SubSecDateTimeOriginal"];
+    const dateKeys = [
+      "DateTimeOriginal",
+      "SubSecDateTimeOriginal",
+      "CreateDate",
+      "CreationDate",
+      "MediaCreateDate",
+      "TrackCreateDate",
+      "ModifyDate",
+    ];
+    const parsedExifDates = [];
 
-    for (const key of [...creationKeys, ...originalKeys]) {
+    for (const key of dateKeys) {
       const parsed = parseExiftoolDate(metadata[key]);
       if (parsed) {
-        return {
+        parsedExifDates.push({
           captureDate: parsed.dateOnly,
           takenAt: parsed.takenAt,
           source: `exiftool:${key}`,
           rawValue: parsed.raw,
           metadata,
-        };
+        });
       }
     }
 
-    return { captureDate: null, takenAt: null, source: null, rawValue: null, metadata };
+    const nonCurrentExifDate = parsedExifDates.find((item) => item.captureDate !== localDateOnly());
+    if (nonCurrentExifDate) return nonCurrentExifDate;
+
+    if (clientTiming && clientTiming.captureDate !== localDateOnly()) {
+      return { ...clientTiming, metadata };
+    }
+
+    if (filenameTiming && filenameTiming.captureDate !== localDateOnly()) {
+      return { ...filenameTiming, metadata };
+    }
+
+    return parsedExifDates[0] ?? (clientTiming ? { ...clientTiming, metadata } : filenameTiming ? { ...filenameTiming, metadata } : { captureDate: null, takenAt: null, source: null, rawValue: null, metadata });
   } catch {
-    return { captureDate: null, takenAt: null, source: null, rawValue: null, metadata: null };
+    return clientTiming
+      ? { ...clientTiming, metadata: null }
+      : filenameTiming
+        ? { ...filenameTiming, metadata: null }
+      : { captureDate: null, takenAt: null, source: null, rawValue: null, metadata: null };
   }
 }
 
@@ -220,6 +326,158 @@ export const mediaUpload = multer({
 
 async function removeUploadedFiles(files = []) {
   await Promise.allSettled(files.map((file) => fsp.unlink(file.path)));
+}
+
+function isPathInsideUploadRoot(filePath) {
+  const relativePath = path.relative(path.resolve(uploadRoot), path.resolve(filePath));
+  return relativePath && !relativePath.startsWith("..") && !path.isAbsolute(relativePath);
+}
+
+function mediaFilePath(row) {
+  return path.resolve(row.storage_path || path.join(uploadRoot, row.filename));
+}
+
+async function removeFileIfPresent(filePath) {
+  await fsp.unlink(filePath).catch((err) => {
+    if (err?.code !== "ENOENT") throw err;
+  });
+}
+
+async function cleanupStaleChunkUploads(now = Date.now()) {
+  const deletedChunks = [];
+  const entries = await fsp.readdir(chunkRoot, { withFileTypes: true }).catch((err) => {
+    if (err?.code === "ENOENT") return [];
+    throw err;
+  });
+
+  for (const entry of entries) {
+    const chunkPath = path.join(chunkRoot, entry.name);
+    const stat = await fsp.stat(chunkPath).catch(() => null);
+    if (!stat || now - stat.mtimeMs < mediaCleanupChunkMaxAgeMs) continue;
+
+    await fsp.rm(chunkPath, { recursive: true, force: true });
+    deletedChunks.push({
+      name: entry.name,
+      type: entry.isDirectory() ? "directory" : "file",
+    });
+  }
+
+  return deletedChunks;
+}
+
+export async function cleanupMediaUploads() {
+  if (mediaCleanupPromise) return mediaCleanupPromise;
+
+  mediaCleanupPromise = (async () => {
+    const mediaResult = await pool.query(
+      `
+        select id, filename, original_filename, storage_path
+        from media_uploads
+        order by uploaded_at asc
+      `
+    );
+
+    const referencedPaths = new Set();
+    const deletedDbEntries = [];
+
+    for (const media of mediaResult.rows) {
+      const filePath = mediaFilePath(media);
+      if (isPathInsideUploadRoot(filePath)) {
+        referencedPaths.add(filePath);
+      }
+
+      const stat = await fsp.stat(filePath).catch((err) => {
+        if (err?.code === "ENOENT") return null;
+        throw err;
+      });
+
+      if (stat?.isFile()) continue;
+
+      const deleteResult = await pool.query(
+        `
+          delete from media_uploads
+          where id = $1
+          returning id, filename, original_filename
+        `,
+        [media.id]
+      );
+      const deleted = deleteResult.rows[0];
+      if (deleted) {
+        deletedDbEntries.push({
+          id: deleted.id,
+          filename: deleted.filename,
+          original_filename: deleted.original_filename || deleted.filename,
+        });
+      }
+    }
+
+    const rootEntries = await fsp.readdir(uploadRoot, { withFileTypes: true }).catch((err) => {
+      if (err?.code === "ENOENT") return [];
+      throw err;
+    });
+    const deletedFiles = [];
+
+    const now = Date.now();
+    for (const entry of rootEntries) {
+      if (!entry.isFile()) continue;
+
+      const filePath = path.resolve(path.join(uploadRoot, entry.name));
+      if (!isPathInsideUploadRoot(filePath) || referencedPaths.has(filePath)) continue;
+      const stat = await fsp.stat(filePath).catch(() => null);
+      if (!stat || now - stat.mtimeMs < mediaCleanupOrphanFileMinAgeMs) continue;
+
+      await removeFileIfPresent(filePath);
+      deletedFiles.push({ filename: entry.name });
+    }
+
+    const deletedChunkUploads = await cleanupStaleChunkUploads();
+
+    return {
+      deleted_files: deletedFiles,
+      deleted_db_entries: deletedDbEntries,
+      deleted_chunk_uploads: deletedChunkUploads,
+      counts: {
+        deleted_files: deletedFiles.length,
+        deleted_db_entries: deletedDbEntries.length,
+        deleted_chunk_uploads: deletedChunkUploads.length,
+      },
+    };
+  })();
+
+  try {
+    return await mediaCleanupPromise;
+  } finally {
+    mediaCleanupPromise = null;
+  }
+}
+
+function msUntilNextCleanupRun(from = new Date()) {
+  const next = new Date(from);
+  next.setHours(mediaCleanupHour, 0, 0, 0);
+  if (next <= from) next.setDate(next.getDate() + 1);
+  return next.getTime() - from.getTime();
+}
+
+export function startMediaUploadCleanupSchedule() {
+  if (process.env.MEDIA_UPLOAD_CLEANUP_ENABLED === "false" || mediaCleanupTimer) {
+    return mediaCleanupTimer;
+  }
+
+  const runCleanup = async () => {
+    try {
+      const result = await cleanupMediaUploads();
+      console.log("Media upload cleanup completed", result.counts);
+    } catch (error) {
+      logProcessError("Media upload cleanup failed", error);
+    } finally {
+      mediaCleanupTimer = setTimeout(runCleanup, msUntilNextCleanupRun());
+      mediaCleanupTimer.unref?.();
+    }
+  };
+
+  mediaCleanupTimer = setTimeout(runCleanup, msUntilNextCleanupRun());
+  mediaCleanupTimer.unref?.();
+  return mediaCleanupTimer;
 }
 
 async function insertMediaRow({ file, show, uploadedByUserId, takenAt }) {
@@ -531,35 +789,32 @@ export async function checkAutoMatchMediaDuplicates(req, res) {
 
     for (const [index, file] of files.entries()) {
       const originalFilename = safeOriginalName(file?.filename);
-      const byteSize = Number(file?.byte_size);
-      if (!originalFilename || !Number.isFinite(byteSize) || byteSize < 0) continue;
+      if (!originalFilename) continue;
 
       const result = await pool.query(
         `
           select id, show_id, original_filename, byte_size, taken_at, uploaded_at
           from media_uploads
           where original_filename = $1
-            and byte_size = $2
           order by uploaded_at desc
-          limit 1
+          limit 5
         `,
-        [originalFilename, byteSize]
+        [originalFilename]
       );
 
-      const media = result.rows[0] ?? null;
-      if (media) {
+      if (result.rows.length > 0) {
         duplicates.push({
           index,
           filename: originalFilename,
-          byte_size: byteSize,
-          existing_media: {
+          byte_size: Number.isFinite(Number(file?.byte_size)) ? Number(file.byte_size) : null,
+          existing_media: result.rows.map((media) => ({
             id: media.id,
             show_id: media.show_id,
             original_filename: media.original_filename,
             byte_size: media.byte_size == null ? null : Number(media.byte_size),
             taken_at: media.taken_at,
             uploaded_at: media.uploaded_at,
-          },
+          })),
         });
       }
     }
@@ -571,11 +826,20 @@ export async function checkAutoMatchMediaDuplicates(req, res) {
   }
 }
 
+export async function cleanupShowMedia(req, res) {
+  try {
+    return res.json(await cleanupMediaUploads());
+  } catch (err) {
+    logRequestError(req, err, "Cleaning up show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
 async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUserId, clientMetadata = {} }) {
   const media = [];
   const unmatched = [];
   const manualReview = [];
-  const mediaTiming = await resolveMediaCreationTiming(file);
+  const mediaTiming = await resolveMediaCreationTiming(file, clientMetadata);
   const resolvedCaptureDate = mediaTiming.captureDate || null;
   const resolvedTakenAt = mediaTiming.takenAt || null;
   const resolvedMetadata = {
@@ -726,6 +990,11 @@ export async function autoMatchShowMedia(req, res) {
   try {
     const fileMetadataValues = parseJsonArray(req.body?.file_metadata);
     const result = { media: [], unmatched: [], manual_review: [] };
+    console.info(`[${new Date().toISOString()}] Auto-match media request received`, {
+      fileCount: req.files?.length ?? 0,
+      totalBytes: (req.files ?? []).reduce((sum, file) => sum + (Number(file.size) || 0), 0),
+      userId: req.session?.user?.id ?? null,
+    });
 
     for (const [index, file] of (req.files ?? []).entries()) {
       const clientMetadata = parseJsonObject(fileMetadataValues[index]);
@@ -742,11 +1011,22 @@ export async function autoMatchShowMedia(req, res) {
       await ensureEventPageDraftForShow(showId);
     }
 
+    console.info(`[${new Date().toISOString()}] Auto-match media request completed`, {
+      fileCount: req.files?.length ?? 0,
+      matchedCount: result.media.length,
+      unmatchedCount: result.unmatched.length,
+      manualReviewCount: result.manual_review.length,
+    });
+
     return res.status(201).json(result);
   } catch (err) {
     await removeUploadedFiles(req.files);
     logRequestError(req, err, "Auto-matching show media failed");
-    return res.status(500).json({ error: "server_error" });
+    return res.status(500).json({
+      error: "auto_match_failed",
+      message: "Could not auto-match media.",
+      detail: process.env.NODE_ENV === "production" ? undefined : err?.message,
+    });
   }
 }
 
@@ -790,6 +1070,13 @@ export async function autoMatchShowMediaChunk(req, res) {
 
     await fsp.rm(chunkDir, { recursive: true, force: true });
     const stat = await fsp.stat(assembledPath);
+    console.info(`[${new Date().toISOString()}] Chunked auto-match media file assembled`, {
+      uploadId,
+      originalFilename,
+      totalChunks,
+      byteSize: stat.size,
+      userId: req.session?.user?.id ?? null,
+    });
     const result = await processAutoMatchedFile({
       file: {
         filename: assembledName,
@@ -808,12 +1095,24 @@ export async function autoMatchShowMediaChunk(req, res) {
       await ensureEventPageDraftForShow(showId);
     }
 
+    console.info(`[${new Date().toISOString()}] Chunked auto-match media file completed`, {
+      uploadId,
+      originalFilename,
+      matchedCount: result.media.length,
+      unmatchedCount: result.unmatched.length,
+      manualReviewCount: result.manual_review.length,
+    });
+
     return res.status(201).json({ complete: true, ...result });
   } catch (err) {
     await fsp.unlink(req.file?.path || "").catch(() => {});
     await fsp.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
     logRequestError(req, err, "Chunked auto-match media upload failed");
-    return res.status(500).json({ error: "server_error" });
+    return res.status(500).json({
+      error: "auto_match_failed",
+      message: "Could not auto-match media.",
+      detail: process.env.NODE_ENV === "production" ? undefined : err?.message,
+    });
   }
 }
 

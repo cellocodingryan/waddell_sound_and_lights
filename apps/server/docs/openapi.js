@@ -493,6 +493,51 @@ export const openApiSpec = {
         },
       },
     },
+    "/api/shows/media/cleanup": {
+      post: {
+        tags: ["Shows"],
+        summary: "Delete orphaned media files and media database rows whose files are missing",
+        security: [{ cookieAuth: [] }],
+        responses: {
+          200: json({
+            type: "object",
+            properties: {
+              deleted_files: { type: "array", items: { type: "object", properties: { filename: { type: "string" } } } },
+              deleted_db_entries: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string", format: "uuid" },
+                    filename: { type: "string" },
+                    original_filename: { type: "string" },
+                  },
+                },
+              },
+              deleted_chunk_uploads: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    name: { type: "string" },
+                    type: { type: "string" },
+                  },
+                },
+              },
+              counts: {
+                type: "object",
+                properties: {
+                  deleted_files: { type: "integer" },
+                  deleted_db_entries: { type: "integer" },
+                  deleted_chunk_uploads: { type: "integer" },
+                },
+              },
+            },
+          }),
+          ...errorResponses,
+        },
+      },
+    },
     "/api/shows/{id}": {
       get: {
         tags: ["Shows"],

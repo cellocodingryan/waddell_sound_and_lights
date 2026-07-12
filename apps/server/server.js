@@ -17,7 +17,7 @@ import { laborRatesRouter } from "./labor-rates/laborRates.routes.js";
 import { packagesRouter } from "./packages/packages.routes.js";
 import { quoteRequestsRouter } from "./quotes/quotes.routes.js";
 import { showsRouter } from "./shows/shows.routes.js";
-import { maxMediaUploadFileSizeMb } from "./shows/media.controller.js";
+import { maxMediaUploadFileSizeMb, startMediaUploadCleanupSchedule } from "./shows/media.controller.js";
 import { venuesRouter } from "./venues/venues.routes.js";
 import { eventPagesRouter } from "./event-pages/eventPages.routes.js";
 import { openApiSpec, renderOpenApiPage } from "./docs/openapi.js";
@@ -191,6 +191,7 @@ async function startServer() {
   server = app.listen(PORT, listenHost, () => {
     console.log(`Listening on ${listenHost}:${PORT}`);
   });
+  startMediaUploadCleanupSchedule();
 }
 
 await startServer();
