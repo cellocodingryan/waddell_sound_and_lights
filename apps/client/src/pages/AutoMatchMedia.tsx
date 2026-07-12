@@ -35,7 +35,8 @@ type ManualReviewResult = UploadResult & {
 
 const maxFilesPerBatch = 25;
 const maxBytesPerBatch = 200 * 1024 * 1024;
-const maxChunkBytes = 16 * 1024 * 1024;
+const maxChunkBytes = 8 * 1024 * 1024;
+const maxChunkUploadAttempts = 3;
 
 type AutoMatchResponse = {
   media: unknown[];
@@ -48,24 +49,15 @@ type UploadFilePlan = {
   metadata: Record<string, unknown>;
 };
 
+type ApiErrorData = {
+  error?: string;
+  message?: string;
+  detail?: string;
+  max_file_size_mb?: number;
+};
+
 function pad2(value: number) {
   return String(value).padStart(2, "0");
-}
-
-function localDateFromFile(file: File) {
-  const date = new Date(file.lastModified);
-  if (Number.isNaN(date.getTime())) return "";
-
-  return [
-    date.getFullYear(),
-    pad2(date.getMonth() + 1),
-    pad2(date.getDate()),
-  ].join("-");
-}
-
-function timestampFromFile(file: File) {
-  const date = new Date(file.lastModified);
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
 }
 
 function localDateFromDate(date: Date) {
@@ -319,7 +311,6 @@ async function exifMetadataFromFile(file: File) {
 }
 
 async function metadataFromFile(file: File) {
-  const modifiedAt = timestampFromFile(file);
   const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || "";
   const exifMetadata = await exifMetadataFromFile(file);
   const exifOriginalDate = parseExifDateTime(exifMetadata?.date_time_original);
@@ -332,9 +323,6 @@ async function metadataFromFile(file: File) {
     file_name: file.name,
     file_size_bytes: file.size,
     file_type: file.type || "application/octet-stream",
-    file_last_modified_ms: file.lastModified,
-    file_last_modified_at: modifiedAt || null,
-    file_last_modified_date: localDateFromFile(file) || null,
     file_created_at: null,
     file_creation_time_available: false,
     file_relative_path: relativePath || null,
@@ -346,10 +334,6 @@ async function metadataFromFile(file: File) {
     media_match_timestamp: matchTimestamp || null,
     media_match_datetime_source: exifOriginalDate ? "exif_date_time_original" : filenameDate ? "filename" : "manual_review_required_no_reliable_media_datetime",
   };
-}
-
-function matchDateFromMetadata(metadata: Record<string, unknown>) {
-  return typeof metadata.media_match_date === "string" ? metadata.media_match_date : "";
 }
 
 function matchTimestampFromMetadata(metadata: Record<string, unknown>) {
@@ -466,6 +450,39 @@ function uploadIdForFile() {
   return `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
 }
 
+function wait(ms: number) {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+function apiErrorMessage(data: ApiErrorData, fallback: string) {
+  if (data.message) return data.detail ? `${data.message} ${data.detail}` : data.message;
+
+  if (data.error === "request_aborted") {
+    return "The upload connection was interrupted before that chunk finished. This is common on mobile networks; the app will retry chunks automatically, but try again on a stronger connection if it keeps happening.";
+  }
+
+  if (data.error === "file_too_large") {
+    const maxSize = typeof data.max_file_size_mb === "number" ? ` ${data.max_file_size_mb} MB` : "";
+    return `One upload part is larger than the server limit${maxSize}. Try a smaller file or smaller upload chunks.`;
+  }
+
+  if (data.error === "too_many_files") {
+    return "Too many files were sent in one request. Try selecting fewer files at once.";
+  }
+
+  if (data.error === "pending_upload_not_found") {
+    return "That pending upload is no longer available. Upload the file again, then choose the show.";
+  }
+
+  if (data.error === "show_not_found") {
+    return "The selected show could not be found. Refresh the page and choose a current show.";
+  }
+
+  return data.error ? `${fallback}: ${data.error}` : fallback;
+}
+
 async function checkDuplicateFiles(plans: UploadFilePlan[]) {
   const res = await fetch("/api/shows/media/auto-match/check-duplicates", {
     method: "POST",
@@ -482,7 +499,7 @@ async function checkDuplicateFiles(plans: UploadFilePlan[]) {
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    throw new Error(data.error ? `Could not check for duplicate media: ${data.error}` : "Could not check for duplicate media.");
+    throw new Error(apiErrorMessage(data, "Could not check for duplicate media"));
   }
 
   return new Set(
@@ -490,6 +507,37 @@ async function checkDuplicateFiles(plans: UploadFilePlan[]) {
       ? data.duplicates.map((item: { index?: unknown }) => item.index).filter((index: unknown): index is number => Number.isInteger(index))
       : []
   );
+}
+
+async function postAutoMatchChunk(body: FormData) {
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= maxChunkUploadAttempts; attempt += 1) {
+    try {
+      const res = await fetch("/api/shows/media/auto-match/chunk", {
+        method: "POST",
+        credentials: "include",
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.status === 499 && attempt < maxChunkUploadAttempts) {
+        lastError = new Error(apiErrorMessage(data, "Chunk upload was interrupted"));
+        await wait(750 * attempt);
+        continue;
+      }
+
+      return { res, data };
+    } catch (err) {
+      lastError = err;
+      if (attempt >= maxChunkUploadAttempts) break;
+      await wait(750 * attempt);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("The upload connection was interrupted. Try again on a stronger connection.");
 }
 
 export default function AutoMatchMediaPage() {
@@ -630,8 +678,6 @@ export default function AutoMatchMediaPage() {
   async function uploadBatch(batch: UploadFilePlan[]) {
     const body = new FormData();
     batch.forEach(({ file }) => body.append("media", file));
-    body.append("capture_dates", JSON.stringify(batch.map(({ metadata }) => matchDateFromMetadata(metadata))));
-    body.append("taken_at", JSON.stringify(batch.map(({ metadata }) => matchTimestampFromMetadata(metadata))));
     body.append("file_metadata", JSON.stringify(batch.map(({ metadata }) => metadata)));
 
     const res = await fetch("/api/shows/media/auto-match", {
@@ -642,12 +688,7 @@ export default function AutoMatchMediaPage() {
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
-      if (data.error === "file_too_large") {
-        const maxSize = typeof data.max_file_size_mb === "number" ? ` ${data.max_file_size_mb} MB` : "";
-        throw new Error(`One of those files is larger than the upload limit${maxSize}.`);
-      }
-
-      throw new Error(data.error ? `Could not auto-match media: ${data.error}` : "Could not auto-match media.");
+      throw new Error(apiErrorMessage(data, "Could not auto-match media"));
     }
 
     return normalizeAutoMatchResponse(data);
@@ -657,8 +698,6 @@ export default function AutoMatchMediaPage() {
     const uploadId = uploadIdForFile();
     const totalChunks = Math.ceil(file.size / maxChunkBytes);
     const result = emptyAutoMatchResponse();
-    const captureDate = matchDateFromMetadata(metadata);
-    const takenAt = matchTimestampFromMetadata(metadata);
 
     for (let index = 0; index < totalChunks; index += 1) {
       const start = index * maxChunkBytes;
@@ -670,24 +709,12 @@ export default function AutoMatchMediaPage() {
       body.append("total_chunks", String(totalChunks));
       body.append("original_filename", file.name);
       body.append("mime_type", file.type || "application/octet-stream");
-      body.append("capture_date", captureDate);
-      body.append("taken_at", takenAt);
       body.append("file_metadata", JSON.stringify(metadata));
 
-      const res = await fetch("/api/shows/media/auto-match/chunk", {
-        method: "POST",
-        credentials: "include",
-        body,
-      });
-      const data = await res.json().catch(() => ({}));
+      const { res, data } = await postAutoMatchChunk(body);
 
       if (!res.ok) {
-        if (data.error === "file_too_large") {
-          const maxSize = typeof data.max_file_size_mb === "number" ? ` ${data.max_file_size_mb} MB` : "";
-          throw new Error(`One upload chunk was larger than the upload limit${maxSize}.`);
-        }
-
-        throw new Error(data.error ? `Could not auto-match media: ${data.error}` : "Could not auto-match media.");
+        throw new Error(apiErrorMessage(data, `Could not upload chunk ${index + 1} of ${totalChunks}`));
       }
 
       onPartComplete();
@@ -755,7 +782,7 @@ export default function AutoMatchMediaPage() {
       setUploadCompletedForSelection(true);
       setSavedMessage(`Auto-matched ${nextMatchedCount} file${nextMatchedCount === 1 ? "" : "s"}${duplicateIndexes.size ? `; skipped ${duplicateIndexes.size} duplicate${duplicateIndexes.size === 1 ? "" : "s"}` : ""}${nextUnmatched.length ? `; ${nextUnmatched.length} unmatched` : ""}${nextManualReview.length ? `; ${nextManualReview.length} need review` : ""}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to reach the server.");
+      setError(err instanceof Error ? err.message : "Upload failed because the browser lost contact with the server. Try again on a stronger connection.");
     } finally {
       setUploading(false);
     }
@@ -795,7 +822,7 @@ export default function AutoMatchMediaPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        throw new Error(data.error ? `Could not import manual review media: ${data.error}` : "Could not import manual review media.");
+        throw new Error(apiErrorMessage(data, "Could not import manual review media"));
       }
 
       const importedCount = Array.isArray(data.media) ? data.media.length : 0;

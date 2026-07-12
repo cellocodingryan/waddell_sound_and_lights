@@ -126,24 +126,46 @@ app.get('/{*splat}', (_req, res) => {
   res.sendFile(path.join(__dirname, 'client/dist', 'index.html'));
 });
 
+function isRequestAbortError(req, err) {
+  const message = String(err?.message || "").toLowerCase();
+  return Boolean(
+    req.aborted
+    || req.destroyed
+    || err?.code === "ECONNRESET"
+    || message.includes("request aborted")
+    || message.includes("aborted")
+    || message.includes("socket hang up")
+  );
+}
+
 app.use((err, req, res, next) => {
   if (res.headersSent) {
     return next(err);
   }
 
-  if (req.aborted || err?.message === "Request aborted") {
-    return res.status(499).json({ error: "request_aborted" });
+  if (isRequestAbortError(req, err)) {
+    return res.status(499).json({
+      error: "request_aborted",
+      message: "The upload connection was interrupted before the server received the full request.",
+      detail: "This usually happens on mobile or unstable networks. The client can safely retry the failed chunk.",
+    });
   }
 
   if (err?.code === "LIMIT_FILE_SIZE") {
     return res.status(413).json({
       error: "file_too_large",
+      message: `One upload part was larger than the configured ${maxMediaUploadFileSizeMb} MB limit.`,
+      detail: "Try selecting a smaller file or reducing the client chunk size.",
       max_file_size_mb: maxMediaUploadFileSizeMb,
     });
   }
 
   if (err?.code === "LIMIT_FILE_COUNT") {
-    return res.status(413).json({ error: "too_many_files" });
+    return res.status(413).json({
+      error: "too_many_files",
+      message: "Too many files were sent in one upload request.",
+      detail: "Try selecting fewer files at once.",
+    });
   }
 
   logRequestError(req, err, "Unhandled Express error");

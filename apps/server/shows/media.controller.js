@@ -1,7 +1,9 @@
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
+import { execFile } from "child_process";
 import { pipeline } from "stream/promises";
+import { promisify } from "util";
 import { fileURLToPath } from "url";
 import multer from "multer";
 import { pool } from "../db/pool.js";
@@ -18,6 +20,8 @@ const chunkRoot = path.join(uploadRoot, "chunks");
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const maxMediaUploadFileSizeMb = Number(process.env.MEDIA_UPLOAD_FILE_SIZE_MB || 250);
 const maxMediaUploadFileSizeBytes = maxMediaUploadFileSizeMb * 1024 * 1024;
+const execFileAsync = promisify(execFile);
+const exiftoolPath = process.env.EXIFTOOL_PATH || "exiftool";
 
 fs.mkdirSync(uploadRoot, { recursive: true });
 fs.mkdirSync(chunkRoot, { recursive: true });
@@ -97,6 +101,70 @@ function parseJsonObject(value) {
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
+  }
+}
+
+function parseExiftoolDate(value) {
+  const text = String(value || "").trim();
+  const match = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:([+-]\d{2}:?\d{2}|Z))?/.exec(text);
+  if (!match) return null;
+
+  const [, year, month, day, hour, minute, second, timezone] = match;
+  const dateOnly = `${year}-${month}-${day}`;
+  const offset = timezone && timezone !== "Z"
+    ? `${timezone.slice(0, 3)}:${timezone.slice(-2)}`
+    : timezone || "";
+  const isoText = `${dateOnly}T${hour}:${minute}:${second}${offset}`;
+  const parsed = offset
+    ? new Date(isoText)
+    : new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second));
+
+  if (Number.isNaN(parsed.getTime())) return null;
+  return { dateOnly, takenAt: parsed.toISOString(), raw: text };
+}
+
+async function readExiftoolMetadata(file, tags = []) {
+  const args = [
+    "-j",
+    "-api",
+    "QuickTimeUTC=1",
+    ...tags.flatMap((tag) => [`-${tag}`]),
+    file.path,
+  ];
+  const { stdout } = await execFileAsync(exiftoolPath, args, { timeout: 15000, maxBuffer: 8 * 1024 * 1024 });
+  const [metadata] = JSON.parse(stdout || "[]");
+  return metadata && typeof metadata === "object" ? metadata : {};
+}
+
+async function resolveMediaCreationTiming(file) {
+  try {
+    const metadata = await readExiftoolMetadata(file, [
+      "CreateDate",
+      "CreationDate",
+      "MediaCreateDate",
+      "TrackCreateDate",
+      "DateTimeOriginal",
+      "SubSecDateTimeOriginal",
+    ]);
+    const creationKeys = ["CreateDate", "CreationDate", "MediaCreateDate", "TrackCreateDate"];
+    const originalKeys = ["DateTimeOriginal", "SubSecDateTimeOriginal"];
+
+    for (const key of [...creationKeys, ...originalKeys]) {
+      const parsed = parseExiftoolDate(metadata[key]);
+      if (parsed) {
+        return {
+          captureDate: parsed.dateOnly,
+          takenAt: parsed.takenAt,
+          source: `exiftool:${key}`,
+          rawValue: parsed.raw,
+          metadata,
+        };
+      }
+    }
+
+    return { captureDate: null, takenAt: null, source: null, rawValue: null, metadata };
+  } catch {
+    return { captureDate: null, takenAt: null, source: null, rawValue: null, metadata: null };
   }
 }
 
@@ -507,41 +575,50 @@ async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUs
   const media = [];
   const unmatched = [];
   const manualReview = [];
+  const mediaTiming = await resolveMediaCreationTiming(file);
+  const resolvedCaptureDate = mediaTiming.captureDate || null;
+  const resolvedTakenAt = mediaTiming.takenAt || null;
+  const resolvedMetadata = {
+    ...clientMetadata,
+    server_media_datetime_source: mediaTiming.source,
+    server_media_datetime_raw_value: mediaTiming.rawValue,
+    server_media_metadata: mediaTiming.metadata,
+  };
 
-  if (!captureDate) {
+  if (!resolvedCaptureDate) {
     manualReview.push(manualReviewShape({
       file,
-      captureDate,
-      takenAt,
-      clientMetadata,
+      captureDate: resolvedCaptureDate,
+      takenAt: resolvedTakenAt,
+      clientMetadata: resolvedMetadata,
       reason: "manual_review_required_no_reliable_media_datetime",
       candidates: await selectManualReviewCandidateShows(),
     }));
     return { media, unmatched, manual_review: manualReview };
   }
 
-  if (captureDate === localDateOnly()) {
-    const candidates = await selectShowsByScheduledEventDate(captureDate, takenAt);
+  if (resolvedCaptureDate === localDateOnly()) {
+    const candidates = await selectShowsByScheduledEventDate(resolvedCaptureDate, resolvedTakenAt);
     manualReview.push(manualReviewShape({
       file,
-      captureDate,
-      takenAt,
-      clientMetadata,
+      captureDate: resolvedCaptureDate,
+      takenAt: resolvedTakenAt,
+      clientMetadata: resolvedMetadata,
       reason: "manual_review_required_today_media_date",
       candidates: candidates.length > 0 ? candidates : await selectManualReviewCandidateShows(),
     }));
     return { media, unmatched, manual_review: manualReview };
   }
 
-  const shows = captureDate ? await selectShowsByScheduledEventDate(captureDate, takenAt) : [];
+  const shows = resolvedCaptureDate ? await selectShowsByScheduledEventDate(resolvedCaptureDate, resolvedTakenAt) : [];
   const show = shows.length === 1 ? shows[0] : null;
 
   if (shows.length > 1) {
     manualReview.push(manualReviewShape({
       file,
-      captureDate,
-      takenAt,
-      clientMetadata,
+      captureDate: resolvedCaptureDate,
+      takenAt: resolvedTakenAt,
+      clientMetadata: resolvedMetadata,
       reason: "multiple_scheduled_events_for_capture_date",
       candidates: shows,
     }));
@@ -551,12 +628,12 @@ async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUs
   if (shows.length === 0) {
     unmatched.push({
       filename: safeOriginalName(file.originalname),
-      capture_date: captureDate,
+      capture_date: resolvedCaptureDate,
       metadata: unmatchedMediaMetadata({
         file,
-        captureDate,
-        takenAt,
-        clientMetadata,
+        captureDate: resolvedCaptureDate,
+        takenAt: resolvedTakenAt,
+        clientMetadata: resolvedMetadata,
         reason: "no_scheduled_event_for_capture_date",
       }),
     });
@@ -567,9 +644,9 @@ async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUs
   if (!show.is_inside_work_window) {
     manualReview.push(manualReviewShape({
       file,
-      captureDate,
-      takenAt,
-      clientMetadata,
+      captureDate: resolvedCaptureDate,
+      takenAt: resolvedTakenAt,
+      clientMetadata: resolvedMetadata,
       reason: "outside_scheduled_and_actual_work_windows",
       candidates: [show],
     }));
@@ -580,7 +657,7 @@ async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUs
     file,
     show,
     uploadedByUserId,
-    takenAt,
+    takenAt: resolvedTakenAt,
   }));
 
   return { media, unmatched, manual_review: manualReview };
@@ -647,20 +724,16 @@ export async function uploadShowMedia(req, res) {
 
 export async function autoMatchShowMedia(req, res) {
   try {
-    const dateValues = parseJsonArray(req.body?.capture_dates).map(cleanDateOnly);
-    const takenAtValues = parseJsonArray(req.body?.taken_at);
     const fileMetadataValues = parseJsonArray(req.body?.file_metadata);
     const result = { media: [], unmatched: [], manual_review: [] };
 
     for (const [index, file] of (req.files ?? []).entries()) {
-      const captureDate = dateValues[index];
-      const takenAt = cleanTimestamp(takenAtValues[index]);
       const clientMetadata = parseJsonObject(fileMetadataValues[index]);
       appendAutoMatchResult(result, await processAutoMatchedFile({
         file,
         uploadedByUserId: req.session?.user?.id,
-        captureDate,
-        takenAt,
+        captureDate: null,
+        takenAt: null,
         clientMetadata,
       }));
     }
@@ -682,8 +755,6 @@ export async function autoMatchShowMediaChunk(req, res) {
   const chunkIndex = cleanPositiveInteger(req.body?.chunk_index);
   const totalChunks = cleanPositiveInteger(req.body?.total_chunks, 10000);
   const originalFilename = safeOriginalName(req.body?.original_filename);
-  const captureDate = cleanDateOnly(req.body?.capture_date);
-  const takenAt = cleanTimestamp(req.body?.taken_at);
   const clientMetadata = parseJsonObject(req.body?.file_metadata);
   const mimeType = String(req.body?.mime_type || req.file?.mimetype || "application/octet-stream").slice(0, 255);
 
@@ -728,8 +799,8 @@ export async function autoMatchShowMediaChunk(req, res) {
         size: stat.size,
       },
       uploadedByUserId: req.session?.user?.id,
-      captureDate,
-      takenAt,
+      captureDate: null,
+      takenAt: null,
       clientMetadata,
     });
 
