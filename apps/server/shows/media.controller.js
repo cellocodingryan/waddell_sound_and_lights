@@ -120,7 +120,7 @@ function parseJsonObject(value) {
 
 function parseExiftoolDate(value) {
   const text = String(value || "").trim();
-  const match = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:([+-]\d{2}:?\d{2}|Z))?/.exec(text);
+  const match = /^(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:([+-]\d{2}:?\d{2}|Z))?/.exec(text);
   if (!match) return null;
 
   const [, year, month, day, hour, minute, second, timezone] = match;
@@ -135,6 +135,52 @@ function parseExiftoolDate(value) {
 
   if (Number.isNaN(parsed.getTime())) return null;
   return { dateOnly, takenAt: parsed.toISOString(), raw: text };
+}
+
+const preferredExiftoolDateKeys = [
+  "DateTimeOriginal",
+  "SubSecDateTimeOriginal",
+  "DateTimeCreated",
+  "CreateDate",
+  "CreationDate",
+  "ContentCreateDate",
+  "MediaCreateDate",
+  "TrackCreateDate",
+  "EncodedDate",
+  "TaggedDate",
+  "ModifyDate",
+  "FileModifyDate",
+  "FileCreateDate",
+  "FileInodeChangeDate",
+];
+
+function exiftoolDateCandidates(metadata = {}) {
+  const candidates = [];
+  const seenKeys = new Set();
+
+  function addCandidate(key) {
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+
+    const parsed = parseExiftoolDate(metadata[key]);
+    if (parsed) {
+      candidates.push({
+        captureDate: parsed.dateOnly,
+        takenAt: parsed.takenAt,
+        source: `exiftool:${key}`,
+        rawValue: parsed.raw,
+        metadata,
+      });
+    }
+  }
+
+  preferredExiftoolDateKeys.forEach(addCandidate);
+
+  Object.keys(metadata)
+    .filter((key) => /(date|time|created|modified)/i.test(key))
+    .forEach(addCandidate);
+
+  return candidates;
 }
 
 function parsedTimingFromParts({ year, month, day, hour = "00", minute = "00", second = "00", raw, source }) {
@@ -168,20 +214,49 @@ function parsedTimingFromParts({ year, month, day, hour = "00", minute = "00", s
 
 function parseFilenameMediaDate(filename) {
   const text = safeOriginalName(filename);
-  const match = /(?:^|[^\d])(\d{4})(\d{2})(\d{2})[_-]?(\d{2})(\d{2})(\d{2})(?:[^\d]|$)/.exec(text);
-  if (!match) return null;
+  const basename = text.replace(/\.[^.]+$/, "");
+  const patterns = [
+    /(?:^|[^\d])(\d{4})[-_. ]?(\d{2})[-_. ]?(\d{2})[-_ .T]?(\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})(?:[^\d]|$)/,
+    /(?:^|[^\d])(\d{4})[-_. ](\d{2})[-_. ](\d{2})(?:[^\d]|$)/,
+    /(?:^|[^\d])(\d{2})[-_. ](\d{2})[-_. ](\d{4})[-_ .T]?(\d{1,2})?[-_. ]?(\d{2})?[-_. ]?(\d{2})?\s*(AM|PM)?(?:[^\d]|$)/i,
+  ];
 
-  const [, year, month, day, hour, minute, second] = match;
-  return parsedTimingFromParts({
-    year,
-    month,
-    day,
-    hour,
-    minute,
-    second,
-    raw: match[0],
-    source: "filename:yyyymmdd_hhmmss",
-  });
+  for (const [index, pattern] of patterns.entries()) {
+    const match = pattern.exec(basename);
+    if (!match) continue;
+
+    let year = match[1];
+    let month = match[2];
+    let day = match[3];
+    let hour = match[4] || "00";
+    const minute = match[5] || "00";
+    const second = match[6] || "00";
+
+    if (index === 2) {
+      month = match[1];
+      day = match[2];
+      year = match[3];
+      const ampm = String(match[7] || "").toUpperCase();
+      let hourNumber = Number(hour);
+      if (ampm === "PM" && hourNumber < 12) hourNumber += 12;
+      if (ampm === "AM" && hourNumber === 12) hourNumber = 0;
+      hour = String(hourNumber).padStart(2, "0");
+    }
+
+    const parsed = parsedTimingFromParts({
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      raw: match[0],
+      source: "filename",
+    });
+    if (parsed) return parsed;
+  }
+
+  return null;
 }
 
 function parseClientMediaTiming(metadata = {}) {
@@ -210,7 +285,7 @@ async function readExiftoolMetadata(file, tags = []) {
     ...tags.flatMap((tag) => [`-${tag}`]),
     file.path,
   ];
-  const { stdout } = await execFileAsync(exiftoolPath, args, { timeout: 15000, maxBuffer: 8 * 1024 * 1024 });
+  const { stdout } = await execFileAsync(exiftoolPath, args, { timeout: 15000, maxBuffer: 32 * 1024 * 1024 });
   const [metadata] = JSON.parse(stdout || "[]");
   return metadata && typeof metadata === "object" ? metadata : {};
 }
@@ -220,38 +295,8 @@ async function resolveMediaCreationTiming(file, clientMetadata = {}) {
   const clientTiming = parseClientMediaTiming(clientMetadata);
 
   try {
-    const metadata = await readExiftoolMetadata(file, [
-      "CreateDate",
-      "CreationDate",
-      "MediaCreateDate",
-      "TrackCreateDate",
-      "DateTimeOriginal",
-      "SubSecDateTimeOriginal",
-      "ModifyDate",
-    ]);
-    const dateKeys = [
-      "DateTimeOriginal",
-      "SubSecDateTimeOriginal",
-      "CreateDate",
-      "CreationDate",
-      "MediaCreateDate",
-      "TrackCreateDate",
-      "ModifyDate",
-    ];
-    const parsedExifDates = [];
-
-    for (const key of dateKeys) {
-      const parsed = parseExiftoolDate(metadata[key]);
-      if (parsed) {
-        parsedExifDates.push({
-          captureDate: parsed.dateOnly,
-          takenAt: parsed.takenAt,
-          source: `exiftool:${key}`,
-          rawValue: parsed.raw,
-          metadata,
-        });
-      }
-    }
+    const metadata = await readExiftoolMetadata(file);
+    const parsedExifDates = exiftoolDateCandidates(metadata);
 
     const nonCurrentExifDate = parsedExifDates.find((item) => item.captureDate !== localDateOnly());
     if (nonCurrentExifDate) return nonCurrentExifDate;
@@ -1189,6 +1234,28 @@ export async function serveManualReviewShowMedia(req, res) {
     return res.sendFile(filePath);
   } catch (err) {
     logRequestError(req, err, "Serving manual review show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function discardManualReviewShowMedia(req, res) {
+  const pendingUploadId = cleanPendingFilename(req.params.pendingUploadId);
+  if (!pendingUploadId) return res.status(400).json({ error: "invalid_pending_upload" });
+
+  try {
+    const filePath = path.resolve(path.join(uploadRoot, pendingUploadId));
+    const resolvedUploadRoot = path.resolve(uploadRoot);
+    if (!filePath.startsWith(`${resolvedUploadRoot}${path.sep}`)) {
+      return res.status(400).json({ error: "invalid_pending_upload" });
+    }
+
+    await fsp.unlink(filePath).catch((err) => {
+      if (err?.code !== "ENOENT") throw err;
+    });
+
+    return res.json({ discarded: { pending_upload_id: pendingUploadId } });
+  } catch (err) {
+    logRequestError(req, err, "Discarding manual review show media failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

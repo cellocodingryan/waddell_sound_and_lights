@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, FileUp, Loader2, Upload, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileUp, Loader2, Trash2, Upload, XCircle } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
@@ -92,20 +92,57 @@ function localDateFromDate(date: Date) {
 
 function parseExifDateTime(value: unknown) {
   const text = String(value || "").trim();
-  const match = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(text);
+  const match = /^(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:([+-]\d{2}:?\d{2}|Z))?/.exec(text);
   if (!match) return null;
 
-  const [, year, month, day, hour, minute, second] = match;
-  const date = new Date(
-    Number(year),
-    Number(month) - 1,
-    Number(day),
-    Number(hour),
-    Number(minute),
-    Number(second)
-  );
+  const [, year, month, day, hour, minute, second, timezone] = match;
+  const offset = timezone && timezone !== "Z" ? `${timezone.slice(0, 3)}:${timezone.slice(-2)}` : timezone || "";
+  const date = offset
+    ? new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}${offset}`)
+    : new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second));
 
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (
+    Number.isNaN(date.getTime())
+    || (!offset && (
+      date.getFullYear() !== Number(year)
+      || date.getMonth() !== Number(month) - 1
+      || date.getDate() !== Number(day)
+    ))
+  ) {
+    return null;
+  }
+
+  return date;
+}
+
+const preferredExifDateFields = [
+  "date_time_original",
+  "subsec_date_time_original",
+  "date_time_digitized",
+  "create_date",
+  "creation_date",
+  "media_create_date",
+  "track_create_date",
+  "image_created_at",
+  "image_modified_at",
+  "modify_date",
+];
+
+function exifDateTimeFromMetadata(metadata: Record<string, unknown> | null) {
+  if (!metadata) return null;
+
+  for (const field of preferredExifDateFields) {
+    const parsed = parseExifDateTime(metadata[field]);
+    if (parsed) return { date: parsed, source: field };
+  }
+
+  for (const [field, value] of Object.entries(metadata)) {
+    if (!/(date|time|created|modified)/i.test(field)) continue;
+    const parsed = parseExifDateTime(value);
+    if (parsed) return { date: parsed, source: field };
+  }
+
+  return null;
 }
 
 function parseFilenameDateTime(filename: string) {
@@ -163,6 +200,8 @@ const exifTagNames: Record<number, string> = {
   0x9000: "exif_version",
   0x9003: "date_time_original",
   0x9004: "date_time_digitized",
+  0x9011: "offset_time_original",
+  0x9012: "offset_time_digitized",
   0x920a: "focal_length",
   0xa002: "pixel_x_dimension",
   0xa003: "pixel_y_dimension",
@@ -333,9 +372,9 @@ async function exifMetadataFromFile(file: File) {
 async function metadataFromFile(file: File) {
   const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || "";
   const exifMetadata = await exifMetadataFromFile(file);
-  const exifOriginalDate = parseExifDateTime(exifMetadata?.date_time_original);
-  const filenameDate = exifOriginalDate ? null : parseFilenameDateTime(file.name);
-  const matchDateTime = exifOriginalDate || filenameDate;
+  const exifDate = exifDateTimeFromMetadata(exifMetadata);
+  const filenameDate = exifDate ? null : parseFilenameDateTime(file.name);
+  const matchDateTime = exifDate?.date || filenameDate;
   const matchDate = matchDateTime ? localDateFromDate(matchDateTime) : "";
   const matchTimestamp = matchDateTime ? matchDateTime.toISOString() : "";
 
@@ -352,7 +391,7 @@ async function metadataFromFile(file: File) {
     filename_datetime_available: Boolean(filenameDate),
     media_match_date: matchDate || null,
     media_match_timestamp: matchTimestamp || null,
-    media_match_datetime_source: exifOriginalDate ? "exif_date_time_original" : filenameDate ? "filename" : "manual_review_required_no_reliable_media_datetime",
+    media_match_datetime_source: exifDate ? `exif_${exifDate.source}` : filenameDate ? "filename" : "manual_review_required_no_reliable_media_datetime",
   };
 }
 
@@ -610,6 +649,7 @@ export default function AutoMatchMediaPage() {
   const [possibleDuplicates, setPossibleDuplicates] = useState<PossibleDuplicate[]>([]);
   const [manualReviewSelections, setManualReviewSelections] = useState<Record<string, string>>({});
   const [manualReviewResolving, setManualReviewResolving] = useState(false);
+  const [manualReviewDiscarding, setManualReviewDiscarding] = useState<Record<string, boolean>>({});
   const [duplicateUploading, setDuplicateUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -691,6 +731,7 @@ export default function AutoMatchMediaPage() {
     setManualReview([]);
     setPossibleDuplicates([]);
     setManualReviewSelections({});
+    setManualReviewDiscarding({});
     setError(null);
     setSavedMessage(null);
   }
@@ -832,6 +873,7 @@ export default function AutoMatchMediaPage() {
     setManualReview([]);
     setPossibleDuplicates([]);
     setManualReviewSelections({});
+    setManualReviewDiscarding({});
     setError(null);
     setSavedMessage(null);
 
@@ -915,6 +957,46 @@ export default function AutoMatchMediaPage() {
       setError(err instanceof Error ? err.message : "Unable to resolve manual review media.");
     } finally {
       setManualReviewResolving(false);
+    }
+  }
+
+  async function discardManualReviewItem(item: ManualReviewResult, index: number) {
+    const key = manualReviewKey(item, index);
+    if (manualReviewDiscarding[key]) return;
+
+    setManualReviewDiscarding((current) => ({ ...current, [key]: true }));
+    setError(null);
+
+    try {
+      if (item.pending_upload_id) {
+        const res = await fetch(`/api/shows/media/manual-review/${encodeURIComponent(item.pending_upload_id)}`, {
+          method: "DELETE",
+          credentials: "include",
+        }).catch((err) => {
+          throw new Error(fetchErrorMessage(err, "Could not remove pending media"));
+        });
+        const data = await readApiResponse(res);
+
+        if (!res.ok) {
+          throw new Error(apiStatusErrorMessage(res, data, "Could not remove pending media"));
+        }
+      }
+
+      setManualReview((current) => current.filter((candidate, candidateIndex) => manualReviewKey(candidate, candidateIndex) !== key));
+      setManualReviewSelections((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      setSavedMessage(`Removed ${item.filename} from upload review.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove pending media.");
+    } finally {
+      setManualReviewDiscarding((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
     }
   }
 
@@ -1109,6 +1191,7 @@ export default function AutoMatchMediaPage() {
                     {manualReview.slice(0, 100).map((item, index) => {
                       const key = manualReviewKey(item, index);
                       const candidates = item.candidates ?? [];
+                      const isDiscarding = Boolean(manualReviewDiscarding[key]);
                       return (
                         <div key={key} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
                           <div className="flex justify-between gap-3">
@@ -1144,6 +1227,15 @@ export default function AutoMatchMediaPage() {
                           ) : (
                             <div className="mt-2 rounded-lg border border-white/10 bg-black/30 px-2 py-2 text-white/50">No candidate shows returned.</div>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => void discardManualReviewItem(item, index)}
+                            disabled={isDiscarding || manualReviewResolving}
+                            className="mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-red-300/25 bg-red-400/10 px-3 text-xs font-medium text-red-100 transition hover:bg-red-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {isDiscarding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                            Remove from upload
+                          </button>
                         </div>
                       );
                     })}

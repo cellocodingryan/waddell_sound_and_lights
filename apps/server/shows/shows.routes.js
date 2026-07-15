@@ -20,6 +20,7 @@ import {
   checkAutoMatchMediaDuplicates,
   cleanupShowMedia,
   deleteShowMedia,
+  discardManualReviewShowMedia,
   listShowMedia,
   mediaUpload,
   resolveManualReviewShowMedia,
@@ -47,6 +48,7 @@ showsRouter.post("/media/auto-match", requireAuth, mediaUpload.array("media"), a
 showsRouter.post("/media/auto-match/chunk", requireAuth, mediaUpload.single("chunk"), autoMatchShowMediaChunk);
 showsRouter.post("/media/manual-review/resolve", requireAuth, resolveManualReviewShowMedia);
 showsRouter.get("/media/manual-review/:pendingUploadId/content", requireAuth, serveManualReviewShowMedia);
+showsRouter.delete("/media/manual-review/:pendingUploadId", requireAuth, discardManualReviewShowMedia);
 showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
 showsRouter.post("/:id/document/send", requireAuth, sendShowDocument);
