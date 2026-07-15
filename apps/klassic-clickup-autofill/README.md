@@ -68,14 +68,14 @@ npx playwright install chromium
 If you run the app through Docker, rebuild the service after dependency changes:
 
 ```bash
-docker compose build klassic-clickup-autofill
-docker compose up -d klassic-clickup-autofill
+docker compose -f docker-compose.dev.yaml build klassic-clickup-autofill
+docker compose -f docker-compose.dev.yaml up -d klassic-clickup-autofill
 ```
 
 For a visible browser window, run the app directly on your desktop instead of Docker:
 
 ```bash
-docker compose stop klassic-clickup-autofill
+docker compose -f docker-compose.dev.yaml stop klassic-clickup-autofill
 cd apps/klassic-clickup-autofill
 npm start
 ```

@@ -21,7 +21,8 @@ apps/
   web/              # React + TS (Vite)
   server/           # Express + Zod + pg
 ops/
-  docker-compose.yml
+  docker-compose.dev.yaml
+  docker-compose.prod.yaml
   postgres/         # local data volume (if using Docker)
   .env              # env vars for server & DB
 ```
@@ -35,7 +36,7 @@ ops/
 PORT=8080
 NODE_ENV=development
 DATABASE_URL=XXXXX
-# For Docker compose, the host will be `db` instead of localhost:
+# For production Docker compose, the host will be `db` instead of localhost:
 # DATABASE_URL=XXXXX
 ```
 

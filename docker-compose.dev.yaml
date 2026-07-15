@@ -1,0 +1,45 @@
+services:
+  db_dev:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: wsl
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./ops/postgres_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  pgadmin:
+    image: dpage/pgadmin4:8
+    depends_on:
+      db_dev:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@waddellsoundandlights.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-XXXXX}
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "True"
+      PGADMIN_CONFIG_LOGIN_BANNER: "'Authorized use only.'"
+    volumes:
+      - ./ops/pgadmin_data:/var/lib/pgadmin
+    ports:
+      - "127.0.0.1:5050:80"
+
+  klassic-clickup-autofill:
+    build:
+      context: ./apps/klassic-clickup-autofill
+    ports:
+      - "127.0.0.1:4320:4320"
+    environment:
+      PORT: 4320
+      WADDELL_API_BASE: ${KLASSIC_WADDELL_API_BASE:-https://waddellsoundandlights.com}
+      CLICKUP_FORM_URL: ${KLASSIC_CLICKUP_FORM_URL:-XXXXX
+      TZ: America/New_York
+    volumes:
+      - ./ops/klassic-clickup-autofill:/app/data
+    restart: unless-stopped
