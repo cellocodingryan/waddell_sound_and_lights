@@ -44,9 +44,15 @@ type AutoMatchResponse = {
   manualReview: ManualReviewResult[];
 };
 
+type UploadPlanStatus = "pending" | "complete" | "duplicate";
+
 type UploadFilePlan = {
+  key: string;
   file: File;
   metadata: Record<string, unknown>;
+  uploadId: string;
+  uploadedChunks: number;
+  status: UploadPlanStatus;
 };
 
 type ExistingDuplicateMedia = {
@@ -75,6 +81,138 @@ type ApiErrorData = {
   detail?: string;
   max_file_size_mb?: number;
 };
+
+type StoredUploadFile = {
+  key: string;
+  file: File;
+  metadata: Record<string, unknown>;
+};
+
+type StoredUploadFileState = {
+  key: string;
+  uploadId: string;
+  uploadedChunks: number;
+  status: UploadPlanStatus;
+  duplicate?: DuplicateCheckResult;
+};
+
+type ResumeSnapshot = {
+  version: 1;
+  savedAt: string;
+  duplicatesChecked: boolean;
+  uploadCompletedForSelection: boolean;
+  matchedCount: number;
+  unmatched: UploadResult[];
+  manualReview: ManualReviewResult[];
+  manualReviewSelections: Record<string, string>;
+  fileStates: StoredUploadFileState[];
+};
+
+const resumeStorageKey = "wsl:auto-match-media:resume:v1";
+const resumeDbName = "wsl-auto-match-media";
+const resumeFileStoreName = "files";
+
+function uploadPlanKey(file: File, index: number) {
+  return `${index}:${file.name}:${file.size}:${file.lastModified}:${file.type || "application/octet-stream"}`;
+}
+
+function planPartCount(plan: UploadFilePlan) {
+  return uploadPartCountForFile(plan.file);
+}
+
+function completedPartCount(plan: UploadFilePlan) {
+  if (plan.status === "complete" || plan.status === "duplicate") return planPartCount(plan);
+  return Math.min(plan.uploadedChunks, planPartCount(plan));
+}
+
+function openResumeDb() {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("IndexedDB is not available in this browser."));
+      return;
+    }
+
+    const request = indexedDB.open(resumeDbName, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(resumeFileStoreName)) {
+        db.createObjectStore(resumeFileStoreName, { keyPath: "key" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Could not open upload resume storage."));
+  });
+}
+
+async function withResumeFileStore<T>(mode: IDBTransactionMode, callback: (store: IDBObjectStore) => IDBRequest<T> | void) {
+  const db = await openResumeDb();
+
+  return new Promise<T>((resolve, reject) => {
+    const transaction = db.transaction(resumeFileStoreName, mode);
+    const store = transaction.objectStore(resumeFileStoreName);
+    const request = callback(store);
+    let result: T;
+
+    if (request) {
+      request.onsuccess = () => {
+        result = request.result;
+      };
+      request.onerror = () => reject(request.error ?? new Error("Upload resume storage failed."));
+    }
+
+    transaction.oncomplete = () => {
+      db.close();
+      resolve(result);
+    };
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error ?? new Error("Upload resume storage failed."));
+    };
+  });
+}
+
+async function replaceResumeFiles(plans: UploadFilePlan[]) {
+  await withResumeFileStore("readwrite", (store) => {
+    store.clear();
+    plans.forEach((plan) => {
+      const record: StoredUploadFile = {
+        key: plan.key,
+        file: plan.file,
+        metadata: plan.metadata,
+      };
+      store.put(record);
+    });
+  });
+}
+
+async function loadResumeFiles() {
+  return await withResumeFileStore<StoredUploadFile[]>("readonly", (store) => store.getAll());
+}
+
+async function clearResumeFiles() {
+  await withResumeFileStore("readwrite", (store) => {
+    store.clear();
+  });
+}
+
+function loadResumeSnapshot() {
+  try {
+    const raw = localStorage.getItem(resumeStorageKey);
+    if (!raw) return null;
+    const snapshot = JSON.parse(raw) as ResumeSnapshot;
+    return snapshot?.version === 1 && Array.isArray(snapshot.fileStates) ? snapshot : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveResumeSnapshot(snapshot: ResumeSnapshot) {
+  localStorage.setItem(resumeStorageKey, JSON.stringify(snapshot));
+}
+
+function clearResumeSnapshot() {
+  localStorage.removeItem(resumeStorageKey);
+}
 
 function pad2(value: number) {
   return String(value).padStart(2, "0");
@@ -636,12 +774,14 @@ async function postAutoMatchChunk(body: FormData) {
 export default function AutoMatchMediaPage() {
   const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragActiveRef = useRef(false);
   const uploadingRef = useRef(false);
-  const [files, setFiles] = useState<File[]>([]);
+  const [plans, setPlans] = useState<UploadFilePlan[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [uploadedPartCount, setUploadedPartCount] = useState(0);
+  const [resumeLoaded, setResumeLoaded] = useState(false);
+  const [duplicatesChecked, setDuplicatesChecked] = useState(false);
   const [uploadCompletedForSelection, setUploadCompletedForSelection] = useState(false);
   const [matchedCount, setMatchedCount] = useState(0);
   const [unmatched, setUnmatched] = useState<UploadResult[]>([]);
@@ -661,6 +801,116 @@ export default function AutoMatchMediaPage() {
   useEffect(() => {
     uploadingRef.current = uploading;
   }, [uploading]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function restoreResumeSession() {
+      const snapshot = loadResumeSnapshot();
+      if (!snapshot) {
+        setResumeLoaded(true);
+        return;
+      }
+
+      try {
+        const storedFiles = await loadResumeFiles();
+        if (cancelled) return;
+
+        const filesByKey = new Map(storedFiles.map((record) => [record.key, record]));
+        const restoredPlans = snapshot.fileStates
+          .map((state) => {
+            const record = filesByKey.get(state.key);
+            if (!record) return null;
+
+            return {
+              key: state.key,
+              file: record.file,
+              metadata: record.metadata,
+              uploadId: state.uploadId || uploadIdForFile(),
+              uploadedChunks: Number.isFinite(state.uploadedChunks) ? state.uploadedChunks : 0,
+              status: state.status || "pending",
+            } satisfies UploadFilePlan;
+          })
+          .filter((plan): plan is UploadFilePlan => Boolean(plan));
+
+        if (restoredPlans.length === 0) {
+          clearResumeSnapshot();
+          await clearResumeFiles().catch(() => {});
+          setResumeLoaded(true);
+          return;
+        }
+
+        const plansByKey = new Map(restoredPlans.map((plan) => [plan.key, plan]));
+        const restoredDuplicates = snapshot.fileStates
+          .filter((state) => state.status === "duplicate" && state.duplicate)
+          .map((state) => {
+            const plan = plansByKey.get(state.key);
+            return plan && state.duplicate
+              ? { ...state.duplicate, ...plan, key: state.key }
+              : null;
+          })
+          .filter((item): item is PossibleDuplicate => Boolean(item));
+
+        setPlans(restoredPlans);
+        setDuplicatesChecked(Boolean(snapshot.duplicatesChecked));
+        setUploadCompletedForSelection(Boolean(snapshot.uploadCompletedForSelection));
+        setMatchedCount(Number.isFinite(snapshot.matchedCount) ? snapshot.matchedCount : 0);
+        setUnmatched(Array.isArray(snapshot.unmatched) ? snapshot.unmatched : []);
+        setManualReview(Array.isArray(snapshot.manualReview) ? snapshot.manualReview : []);
+        setPossibleDuplicates(restoredDuplicates);
+        setManualReviewSelections(snapshot.manualReviewSelections ?? {});
+      } catch {
+        setError("Could not restore the previous upload session. Choose the files again to start fresh.");
+      } finally {
+        if (!cancelled) setResumeLoaded(true);
+      }
+    }
+
+    void restoreResumeSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!resumeLoaded) return;
+
+    if (plans.length === 0) {
+      clearResumeSnapshot();
+      void clearResumeFiles().catch(() => {});
+      return;
+    }
+
+    const duplicateByKey = new Map(possibleDuplicates.map((item) => [item.key, item]));
+    saveResumeSnapshot({
+      version: 1,
+      savedAt: new Date().toISOString(),
+      duplicatesChecked,
+      uploadCompletedForSelection,
+      matchedCount,
+      unmatched,
+      manualReview,
+      manualReviewSelections,
+      fileStates: plans.map((plan) => {
+        const duplicate = duplicateByKey.get(plan.key);
+        return {
+          key: plan.key,
+          uploadId: plan.uploadId,
+          uploadedChunks: plan.uploadedChunks,
+          status: plan.status,
+          duplicate: duplicate
+            ? {
+              index: duplicate.index,
+              filename: duplicate.filename,
+              byte_size: duplicate.byte_size,
+              existing_media: duplicate.existing_media,
+            }
+            : undefined,
+        };
+      }),
+    });
+  }, [duplicatesChecked, manualReview, manualReviewSelections, matchedCount, plans, possibleDuplicates, resumeLoaded, unmatched, uploadCompletedForSelection]);
 
   useEffect(() => {
     setManualReviewSelections((current) => {
@@ -716,15 +966,29 @@ export default function AutoMatchMediaPage() {
     };
   }, []);
 
-  const totalSize = useMemo(() => files.reduce((sum, file) => sum + file.size, 0), [files]);
+  const files = useMemo(() => plans.map((plan) => plan.file), [plans]);
+  const totalSize = useMemo(() => plans.reduce((sum, plan) => sum + plan.file.size, 0), [plans]);
   const totalUploadParts = useMemo(() => {
-    return files.reduce((sum, file) => sum + uploadPartCountForFile(file), 0);
-  }, [files]);
+    return plans.reduce((sum, plan) => sum + planPartCount(plan), 0);
+  }, [plans]);
+  const uploadedPartCount = useMemo(() => {
+    return plans.reduce((sum, plan) => sum + completedPartCount(plan), 0);
+  }, [plans]);
   const progressPercent = totalUploadParts ? Math.min(100, Math.round((uploadedPartCount / totalUploadParts) * 100)) : 0;
+  const hasResumeProgress = uploadedPartCount > 0 || matchedCount > 0 || unmatched.length > 0 || manualReview.length > 0 || possibleDuplicates.length > 0;
 
-  function selectFiles(nextFiles: File[]) {
-    setFiles(nextFiles);
-    setUploadedPartCount(0);
+  async function selectFiles(nextFiles: File[]) {
+    const nextPlans = await Promise.all(nextFiles.map(async (file, index) => ({
+      key: uploadPlanKey(file, index),
+      file,
+      metadata: await metadataFromFile(file),
+      uploadId: uploadIdForFile(),
+      uploadedChunks: 0,
+      status: "pending" as const,
+    })));
+
+    setPlans(nextPlans);
+    setDuplicatesChecked(false);
     setUploadCompletedForSelection(false);
     setMatchedCount(0);
     setUnmatched([]);
@@ -734,9 +998,12 @@ export default function AutoMatchMediaPage() {
     setManualReviewDiscarding({});
     setError(null);
     setSavedMessage(null);
+    await replaceResumeFiles(nextPlans).catch(() => {
+      setError("Could not save these files for refresh recovery. Uploading can continue, but refresh resume may not work.");
+    });
   }
 
-  function handleDragEnter(event: DragEvent<HTMLLabelElement>) {
+  function handleDragEnter(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     event.stopPropagation();
     if (uploading) return;
@@ -747,7 +1014,7 @@ export default function AutoMatchMediaPage() {
     }
   }
 
-  function handleDragLeave(event: DragEvent<HTMLLabelElement>) {
+  function handleDragLeave(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     event.stopPropagation();
     if (uploading) return;
@@ -756,13 +1023,13 @@ export default function AutoMatchMediaPage() {
     if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
   }
 
-  function handleDragOver(event: DragEvent<HTMLLabelElement>) {
+  function handleDragOver(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     event.stopPropagation();
     if (!uploading) event.dataTransfer.dropEffect = "copy";
   }
 
-  function handleDrop(event: DragEvent<HTMLLabelElement>) {
+  function handleDrop(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     event.stopPropagation();
     dragActiveRef.current = false;
@@ -770,7 +1037,12 @@ export default function AutoMatchMediaPage() {
     if (uploading) return;
 
     const droppedFiles = Array.from(event.dataTransfer.files ?? []);
-    if (droppedFiles.length > 0) selectFiles(droppedFiles);
+    if (droppedFiles.length > 0) void selectFiles(droppedFiles);
+  }
+
+  function openFilePicker() {
+    if (uploading) return;
+    fileInputRef.current?.click();
   }
 
   async function uploadBatch(batch: UploadFilePlan[]) {
@@ -794,12 +1066,13 @@ export default function AutoMatchMediaPage() {
     return normalizeAutoMatchResponse(data);
   }
 
-  async function uploadChunkedFile({ file, metadata }: UploadFilePlan, onPartComplete: () => void) {
-    const uploadId = uploadIdForFile();
+  async function uploadChunkedFile(plan: UploadFilePlan, onPartComplete: (uploadedChunks: number) => void) {
+    const { file, metadata } = plan;
+    const uploadId = plan.uploadId || uploadIdForFile();
     const totalChunks = Math.ceil(file.size / maxChunkBytes);
     const result = emptyAutoMatchResponse();
 
-    for (let index = 0; index < totalChunks; index += 1) {
+    for (let index = Math.min(plan.uploadedChunks, totalChunks); index < totalChunks; index += 1) {
       const start = index * maxChunkBytes;
       const end = Math.min(file.size, start + maxChunkBytes);
       const body = new FormData();
@@ -817,7 +1090,7 @@ export default function AutoMatchMediaPage() {
         throw new Error(apiErrorMessage(data, `Could not upload chunk ${index + 1} of ${totalChunks}`));
       }
 
-      onPartComplete();
+      onPartComplete(index + 1);
 
       if (data.complete) {
         return normalizeAutoMatchResponse(data);
@@ -828,25 +1101,39 @@ export default function AutoMatchMediaPage() {
   }
 
   async function uploadPreparedPlans(plans: UploadFilePlan[]) {
-    const directPlanBatches = chunkUploadPlans(plans.filter(({ file }) => file.size <= maxBytesPerBatch));
-    const chunkedPlans = plans.filter(({ file }) => file.size > maxBytesPerBatch);
+    const pendingPlans = plans.filter((plan) => plan.status === "pending");
+    const directPlanBatches = chunkUploadPlans(pendingPlans.filter(({ file }) => file.size <= maxBytesPerBatch));
+    const chunkedPlans = pendingPlans.filter(({ file }) => file.size > maxBytesPerBatch);
     let nextMatchedCount = 0;
     const nextUnmatched: UploadResult[] = [];
     const nextManualReview: ManualReviewResult[] = [];
 
     for (const batch of directPlanBatches) {
       const result = await uploadBatch(batch);
+      const completedKeys = new Set(batch.map((plan) => plan.key));
+      setPlans((current) => current.map((plan) => completedKeys.has(plan.key)
+        ? { ...plan, status: "complete", uploadedChunks: planPartCount(plan) }
+        : plan));
       nextMatchedCount += result.media.length;
       nextUnmatched.push(...result.unmatched);
       nextManualReview.push(...result.manualReview);
       setMatchedCount((current) => current + result.media.length);
       setUnmatched((current) => [...current, ...result.unmatched]);
       setManualReview((current) => [...current, ...result.manualReview]);
-      setUploadedPartCount((current) => current + batch.length);
     }
 
     for (const plan of chunkedPlans) {
-      const result = await uploadChunkedFile(plan, () => setUploadedPartCount((current) => current + 1));
+      setPlans((current) => current.map((item) => item.key === plan.key && item.uploadId !== plan.uploadId
+        ? { ...item, uploadId: plan.uploadId }
+        : item));
+      const result = await uploadChunkedFile(plan, (uploadedChunks) => {
+        setPlans((current) => current.map((item) => item.key === plan.key
+          ? { ...item, uploadedChunks }
+          : item));
+      });
+      setPlans((current) => current.map((item) => item.key === plan.key
+        ? { ...item, status: "complete", uploadedChunks: planPartCount(item) }
+        : item));
       nextMatchedCount += result.media.length;
       nextUnmatched.push(...result.unmatched);
       nextManualReview.push(...result.manualReview);
@@ -863,38 +1150,49 @@ export default function AutoMatchMediaPage() {
   }
 
   async function uploadFiles() {
-    if (!files.length || uploading || uploadCompletedForSelection) return;
+    if (!plans.length || uploading || uploadCompletedForSelection) return;
 
     setUploading(true);
-    setUploadedPartCount(0);
-    setUploadCompletedForSelection(false);
-    setMatchedCount(0);
-    setUnmatched([]);
-    setManualReview([]);
-    setPossibleDuplicates([]);
-    setManualReviewSelections({});
-    setManualReviewDiscarding({});
     setError(null);
     setSavedMessage(null);
 
     try {
-      const plans = await Promise.all(files.map(async (file) => ({ file, metadata: await metadataFromFile(file) })));
-      const duplicateResults = await checkDuplicateFiles(plans);
-      const duplicateIndexes = new Set(duplicateResults.map((item) => item.index));
-      const duplicateItems = duplicateResults.map((item) => ({
-        ...item,
-        ...plans[item.index],
-        key: `${item.index}-${plans[item.index]?.file.name || item.filename}`,
-      })).filter((item) => item.file);
-      const duplicatePartCount = duplicateItems.reduce((sum, item) => sum + uploadPartCountForFile(item.file), 0);
-      const uploadablePlans = plans.filter((_plan, index) => !duplicateIndexes.has(index));
-      setPossibleDuplicates(duplicateItems);
-      if (duplicatePartCount > 0) setUploadedPartCount(duplicatePartCount);
+      if (!hasResumeProgress) {
+        setUploadCompletedForSelection(false);
+        setMatchedCount(0);
+        setUnmatched([]);
+        setManualReview([]);
+        setPossibleDuplicates([]);
+        setManualReviewSelections({});
+        setManualReviewDiscarding({});
+        setPlans((current) => current.map((plan) => ({ ...plan, status: "pending", uploadedChunks: 0 })));
+      }
+
+      let uploadablePlans = plans.filter((plan) => plan.status === "pending");
+      let duplicateCount = possibleDuplicates.length;
+
+      if (!duplicatesChecked) {
+        const duplicateResults = await checkDuplicateFiles(uploadablePlans);
+        const duplicateIndexes = new Set(duplicateResults.map((item) => item.index));
+        const duplicateItems = duplicateResults.map((item) => ({
+          ...item,
+          ...uploadablePlans[item.index],
+          key: uploadablePlans[item.index]?.key || `${item.index}-${item.filename}`,
+        })).filter((item) => item.file);
+        const duplicateKeys = new Set(duplicateItems.map((item) => item.key));
+        duplicateCount = duplicateItems.length;
+        setPlans((current) => current.map((plan) => duplicateKeys.has(plan.key)
+          ? { ...plan, status: "duplicate", uploadedChunks: planPartCount(plan) }
+          : plan));
+        setPossibleDuplicates(duplicateItems);
+        setDuplicatesChecked(true);
+        uploadablePlans = uploadablePlans.filter((_plan, index) => !duplicateIndexes.has(index));
+      }
 
       const result = await uploadPreparedPlans(uploadablePlans);
 
       setUploadCompletedForSelection(true);
-      setSavedMessage(`Auto-matched ${result.matchedCount} file${result.matchedCount === 1 ? "" : "s"}${duplicateItems.length ? `; ${duplicateItems.length} possible duplicate${duplicateItems.length === 1 ? "" : "s"}` : ""}${result.unmatched.length ? `; ${result.unmatched.length} unmatched` : ""}${result.manualReview.length ? `; ${result.manualReview.length} need review` : ""}.`);
+      setSavedMessage(`Auto-matched ${result.matchedCount} file${result.matchedCount === 1 ? "" : "s"}${duplicateCount ? `; ${duplicateCount} possible duplicate${duplicateCount === 1 ? "" : "s"}` : ""}${result.unmatched.length ? `; ${result.unmatched.length} unmatched` : ""}${result.manualReview.length ? `; ${result.manualReview.length} need review` : ""}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed because the browser lost contact with the server. Try again on a stronger connection.");
     } finally {
@@ -1007,7 +1305,9 @@ export default function AutoMatchMediaPage() {
     setError(null);
 
     try {
-      const result = await uploadPreparedPlans([{ file: item.file, metadata: item.metadata }]);
+      const planToUpload = { ...item, status: "pending" as const, uploadedChunks: 0 };
+      setPlans((current) => current.map((plan) => plan.key === item.key ? planToUpload : plan));
+      const result = await uploadPreparedPlans([planToUpload]);
       setPossibleDuplicates((current) => current.filter((duplicate) => duplicate.key !== item.key));
       setSavedMessage(`Uploaded duplicate ${item.file.name}${result.manualReview.length ? "; needs review" : ""}.`);
     } catch (err) {
@@ -1041,11 +1341,11 @@ export default function AutoMatchMediaPage() {
           <button
             type="button"
             onClick={uploadFiles}
-            disabled={!files.length || uploading || uploadCompletedForSelection}
+            disabled={!resumeLoaded || !plans.length || uploading || uploadCompletedForSelection}
             className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            {uploadCompletedForSelection ? "Upload complete" : "Start upload"}
+            {!resumeLoaded ? "Restoring..." : uploadCompletedForSelection ? "Upload complete" : hasResumeProgress ? "Resume upload" : "Start upload"}
           </button>
         </div>
 
@@ -1056,8 +1356,22 @@ export default function AutoMatchMediaPage() {
         )}
 
         <section className="rounded-xl border border-white/15 bg-white/[0.04] p-4 md:p-5">
-          <label
-            className={`flex min-h-44 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center transition ${dragActive ? "border-white bg-white/15" : "border-white/25 bg-black/25 hover:border-white/45"} ${uploading ? "cursor-not-allowed opacity-60" : ""}`}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="sr-only"
+            disabled={uploading}
+            onChange={(event) => {
+              void selectFiles(Array.from(event.target.files ?? []));
+              event.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className={`flex min-h-44 w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center transition ${dragActive ? "border-white bg-white/15" : "border-white/25 bg-black/25 hover:border-white/45"} ${uploading ? "cursor-not-allowed opacity-60" : ""}`}
+            disabled={uploading}
+            onClick={openFilePicker}
             onDragEnter={handleDragEnter}
             onDragLeave={handleDragLeave}
             onDragOver={handleDragOver}
@@ -1066,17 +1380,7 @@ export default function AutoMatchMediaPage() {
             <Upload className="h-8 w-8 text-white/60" />
             <span className="mt-3 text-base font-medium">{dragActive ? "Drop media files here" : "Choose media files"}</span>
             <span className="mt-1 text-sm text-white/50">Large files are split into {formatFileSize(maxChunkBytes)} chunks before upload.</span>
-            <input
-              type="file"
-              multiple
-              className="sr-only"
-              disabled={uploading}
-              onChange={(event) => {
-                selectFiles(Array.from(event.target.files ?? []));
-                event.target.value = "";
-              }}
-            />
-          </label>
+          </button>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-white/10 bg-black/25 px-4 py-3">
