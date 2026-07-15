@@ -24,5 +24,5 @@ RUN apt-get update \
 ENV CHROME_PATH=/usr/bin/chromium
 COPY --from=srv /app/apps/server/ apps/server/
 COPY --from=web /app/apps/client/dist apps/client/dist
-EXPOSE 3001
+EXPOSE 3000
 CMD ["node","apps/server/server.js"]

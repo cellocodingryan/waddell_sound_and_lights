@@ -35,6 +35,9 @@ const dist = path.join(__dirname, "client/dist");
 const {
   NODE_ENV = "development",
   CLIENT_ORIGIN = "http://localhost:3000",
+  CLIENT_ORIGINS,
+  DIRECT_LAN_ALLOWED_IPS = "",
+  DIRECT_LAN_HOSTS = "",
   HOST,
   PORT = 3000,
   SESSION_SECRET,
@@ -50,6 +53,30 @@ if (!SESSION_SECRET) {
 
 const isProd = NODE_ENV === "production";
 const listenHost = HOST || (isProd ? "0.0.0.0" : "0.0.0.0");
+const allowedOrigins = new Set(
+  (CLIENT_ORIGINS || CLIENT_ORIGIN)
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
+const directLanHosts = new Set(
+  DIRECT_LAN_HOSTS
+    .split(",")
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean)
+);
+const directLanAllowedIps = new Set(
+  DIRECT_LAN_ALLOWED_IPS
+    .split(",")
+    .map((ip) => ip.trim())
+    .filter(Boolean)
+);
+
+function normalizeIp(ip) {
+  if (!ip) return "";
+  if (ip.startsWith("::ffff:")) return ip.slice(7);
+  return ip;
+}
 
 process.on("uncaughtException", (error) => {
   logProcessError("Uncaught exception", error);
@@ -63,13 +90,32 @@ app.set("trust proxy", 1);
 
 // security + parsers
 app.use(helmet({
-  contentSecurityPolicy: {
-    directives: {
-      "upgrade-insecure-requests": isProd ? [] : null,
-    },
-  },
+  contentSecurityPolicy: false,
 }));
-app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));
+app.use((req, res, next) => {
+  const host = String(req.headers.host || "").toLowerCase();
+  const remoteIp = normalizeIp(req.socket.remoteAddress);
+
+  if (
+    directLanHosts.has(host)
+    && directLanAllowedIps.size > 0
+    && !directLanAllowedIps.has(remoteIp)
+  ) {
+    return res.status(403).send("Forbidden");
+  }
+
+  return next();
+});
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin)) {
+      return callback(null, true);
+    }
+
+    return callback(new Error(`Origin ${origin} is not allowed by CORS`));
+  },
+  credentials: true,
+}));
 app.use(requestLoggingMiddleware);
 app.use(express.json()); // parses application/json
 app.use(express.urlencoded({ extended: true })); // parses x-www-form-urlencoded
@@ -88,7 +134,7 @@ app.use(
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
-      secure: isProd,
+      secure: isProd ? "auto" : false,
       sameSite: "lax",
       maxAge: 1000 * 60 * 60 * 24 * 7
     }

@@ -20,6 +20,9 @@ services:
     env_file: ./ops/.env
     environment:
       APP_TIME_ZONE: America/New_York
+      CLIENT_ORIGINS: https://waddellsoundandlights.com,http://XXXXX:3001
+      DIRECT_LAN_ALLOWED_IPS: XXXXX
+      DIRECT_LAN_HOSTS: XXXXX:3001
       TZ: America/New_York
       PGTZ: America/New_York
     volumes:
