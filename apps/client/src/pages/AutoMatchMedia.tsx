@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, FileUp, Loader2, Trash2, Upload, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileUp, FolderInput, Loader2, Maximize2, Trash2, Upload, X, XCircle } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { SavedToast } from "../components/SavedToast";
 
@@ -34,14 +34,26 @@ type ManualReviewResult = UploadResult & {
 };
 
 const maxFilesPerBatch = 25;
-const maxChunkBytes = 8 * 1024 * 1024;
+const configuredChunkMb = Number(import.meta.env.VITE_AUTO_MATCH_UPLOAD_CHUNK_MB);
+const maxChunkMb = Number.isFinite(configuredChunkMb)
+  ? Math.min(128, Math.max(1, configuredChunkMb))
+  : 32;
+const maxChunkBytes = maxChunkMb * 1024 * 1024;
 const maxBytesPerBatch = maxChunkBytes;
 const maxChunkUploadAttempts = 3;
+const maxExifReadBytes = 2 * 1024 * 1024;
+const maxResumeStorageBytes = 250 * 1024 * 1024;
 
 type AutoMatchResponse = {
   media: unknown[];
   unmatched: UploadResult[];
   manualReview: ManualReviewResult[];
+  processedCount?: number;
+  deletedCount?: number;
+  skippedCount?: number;
+  remainingCount?: number;
+  hasMore?: boolean;
+  folder?: string;
 };
 
 type UploadPlanStatus = "pending" | "complete" | "duplicate";
@@ -75,17 +87,13 @@ type PossibleDuplicate = DuplicateCheckResult & UploadFilePlan & {
   key: string;
 };
 
+type ResultCategory = "matched" | "duplicates" | "unmatched" | "manualReview";
+
 type ApiErrorData = {
   error?: string;
   message?: string;
   detail?: string;
   max_file_size_mb?: number;
-};
-
-type StoredUploadFile = {
-  key: string;
-  file: File;
-  metadata: Record<string, unknown>;
 };
 
 type StoredUploadFileState = {
@@ -106,6 +114,12 @@ type ResumeSnapshot = {
   manualReview: ManualReviewResult[];
   manualReviewSelections: Record<string, string>;
   fileStates: StoredUploadFileState[];
+};
+
+type StoredResumeFileRecord = {
+  key: string;
+  file: File;
+  metadata: Record<string, unknown>;
 };
 
 const resumeStorageKey = "wsl:auto-match-media:resume:v1";
@@ -171,27 +185,26 @@ async function withResumeFileStore<T>(mode: IDBTransactionMode, callback: (store
   });
 }
 
-async function replaceResumeFiles(plans: UploadFilePlan[]) {
+async function clearResumeFiles() {
   await withResumeFileStore("readwrite", (store) => {
     store.clear();
-    plans.forEach((plan) => {
-      const record: StoredUploadFile = {
-        key: plan.key,
-        file: plan.file,
-        metadata: plan.metadata,
-      };
-      store.put(record);
-    });
   });
 }
 
 async function loadResumeFiles() {
-  return await withResumeFileStore<StoredUploadFile[]>("readonly", (store) => store.getAll());
+  return await withResumeFileStore<StoredResumeFileRecord[]>("readonly", (store) => store.getAll());
 }
 
-async function clearResumeFiles() {
+async function replaceResumeFiles(plans: UploadFilePlan[]) {
   await withResumeFileStore("readwrite", (store) => {
     store.clear();
+    plans.forEach((plan) => {
+      store.put({
+        key: plan.key,
+        file: plan.file,
+        metadata: plan.metadata,
+      } satisfies StoredResumeFileRecord);
+    });
   });
 }
 
@@ -501,7 +514,7 @@ async function exifMetadataFromFile(file: File) {
   if (!isJpeg) return null;
 
   try {
-    return parseExifFromArrayBuffer(await file.arrayBuffer());
+    return parseExifFromArrayBuffer(await file.slice(0, maxExifReadBytes).arrayBuffer());
   } catch {
     return null;
   }
@@ -579,6 +592,12 @@ function normalizeAutoMatchResponse(data: Record<string, unknown>): AutoMatchRes
     media: Array.isArray(data.media) ? data.media : [],
     unmatched: Array.isArray(data.unmatched) ? data.unmatched as UploadResult[] : [],
     manualReview: Array.isArray(data.manual_review) ? data.manual_review as ManualReviewResult[] : [],
+    processedCount: Number.isFinite(Number(data.processed_count)) ? Number(data.processed_count) : undefined,
+    deletedCount: Array.isArray(data.deleted) ? data.deleted.length : undefined,
+    skippedCount: Array.isArray(data.skipped) ? data.skipped.length : undefined,
+    remainingCount: Number.isFinite(Number(data.remaining_count)) ? Number(data.remaining_count) : undefined,
+    hasMore: Boolean(data.has_more),
+    folder: typeof data.folder === "string" ? data.folder : undefined,
   };
 }
 
@@ -642,6 +661,13 @@ function isManualReviewVideo(item: ManualReviewResult) {
   return manualReviewMimeType(item).startsWith("video/");
 }
 
+function resultCategoryTitle(category: ResultCategory) {
+  if (category === "matched") return "Matched";
+  if (category === "duplicates") return "Possible duplicate";
+  if (category === "unmatched") return "Unmatched";
+  return "Requires action";
+}
+
 function uploadIdForFile() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
@@ -679,6 +705,10 @@ function apiErrorMessage(data: ApiErrorData, fallback: string) {
 
   if (data.error === "auto_match_failed") {
     return data.detail ? `Could not auto-match media: ${data.detail}` : "Could not auto-match media. Check the server logs for the failed upload.";
+  }
+
+  if (data.error === "auto_match_folder_failed") {
+    return data.detail ? `Could not auto-match folder: ${data.detail}` : "Could not auto-match folder. Check the server logs for the folder path.";
   }
 
   return data.error ? `${fallback}: ${data.error}` : fallback;
@@ -779,7 +809,10 @@ export default function AutoMatchMediaPage() {
   const uploadingRef = useRef(false);
   const [plans, setPlans] = useState<UploadFilePlan[]>([]);
   const [dragActive, setDragActive] = useState(false);
+  const [preparingFiles, setPreparingFiles] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [folderMatching, setFolderMatching] = useState(false);
+  const [duplicateAuditing, setDuplicateAuditing] = useState(false);
   const [resumeLoaded, setResumeLoaded] = useState(false);
   const [duplicatesChecked, setDuplicatesChecked] = useState(false);
   const [uploadCompletedForSelection, setUploadCompletedForSelection] = useState(false);
@@ -789,8 +822,12 @@ export default function AutoMatchMediaPage() {
   const [possibleDuplicates, setPossibleDuplicates] = useState<PossibleDuplicate[]>([]);
   const [manualReviewSelections, setManualReviewSelections] = useState<Record<string, string>>({});
   const [manualReviewResolving, setManualReviewResolving] = useState(false);
+  const [manualReviewUploading, setManualReviewUploading] = useState<Record<string, boolean>>({});
+  const [manualReviewClearing, setManualReviewClearing] = useState(false);
   const [manualReviewDiscarding, setManualReviewDiscarding] = useState<Record<string, boolean>>({});
   const [duplicateUploading, setDuplicateUploading] = useState(false);
+  const [expandedCategory, setExpandedCategory] = useState<ResultCategory | null>(null);
+  const [clearingUploadArea, setClearingUploadArea] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -978,29 +1015,51 @@ export default function AutoMatchMediaPage() {
   const hasResumeProgress = uploadedPartCount > 0 || matchedCount > 0 || unmatched.length > 0 || manualReview.length > 0 || possibleDuplicates.length > 0;
 
   async function selectFiles(nextFiles: File[]) {
-    const nextPlans = await Promise.all(nextFiles.map(async (file, index) => ({
-      key: uploadPlanKey(file, index),
-      file,
-      metadata: await metadataFromFile(file),
-      uploadId: uploadIdForFile(),
-      uploadedChunks: 0,
-      status: "pending" as const,
-    })));
+    if (preparingFiles || uploading || nextFiles.length === 0) return;
 
-    setPlans(nextPlans);
-    setDuplicatesChecked(false);
-    setUploadCompletedForSelection(false);
-    setMatchedCount(0);
-    setUnmatched([]);
-    setManualReview([]);
-    setPossibleDuplicates([]);
-    setManualReviewSelections({});
-    setManualReviewDiscarding({});
+    setPreparingFiles(true);
     setError(null);
     setSavedMessage(null);
-    await replaceResumeFiles(nextPlans).catch(() => {
-      setError("Could not save these files for refresh recovery. Uploading can continue, but refresh resume may not work.");
-    });
+
+    try {
+      const nextPlans: UploadFilePlan[] = [];
+
+      for (const [index, file] of nextFiles.entries()) {
+        nextPlans.push({
+          key: uploadPlanKey(file, index),
+          file,
+          metadata: await metadataFromFile(file),
+          uploadId: uploadIdForFile(),
+          uploadedChunks: 0,
+          status: "pending" as const,
+        });
+
+        if (index % 25 === 24) await wait(0);
+      }
+
+      setPlans(nextPlans);
+      setDuplicatesChecked(false);
+      setUploadCompletedForSelection(false);
+      setMatchedCount(0);
+      setUnmatched([]);
+      setManualReview([]);
+      setPossibleDuplicates([]);
+      setManualReviewSelections({});
+      setManualReviewDiscarding({});
+
+      const totalSelectedBytes = nextPlans.reduce((sum, plan) => sum + plan.file.size, 0);
+      if (totalSelectedBytes <= maxResumeStorageBytes) {
+        await replaceResumeFiles(nextPlans).catch(() => {
+          setError("Could not save these files for refresh recovery. Uploading can continue, but refresh resume may not work.");
+        });
+      } else {
+        clearResumeSnapshot();
+        await clearResumeFiles().catch(() => {});
+        setSavedMessage("Files selected. Refresh recovery is off for this large selection, but upload can continue.");
+      }
+    } finally {
+      setPreparingFiles(false);
+    }
   }
 
   function handleDragEnter(event: DragEvent<HTMLButtonElement>) {
@@ -1041,7 +1100,7 @@ export default function AutoMatchMediaPage() {
   }
 
   function openFilePicker() {
-    if (uploading) return;
+    if (uploading || preparingFiles) return;
     fileInputRef.current?.click();
   }
 
@@ -1200,6 +1259,100 @@ export default function AutoMatchMediaPage() {
     }
   }
 
+  async function autoMatchFolder() {
+    if (folderMatching) return;
+
+    setFolderMatching(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const totals = {
+        matched: 0,
+        unmatched: 0,
+        manualReview: 0,
+        processed: 0,
+        deleted: 0,
+        skipped: 0,
+        remaining: 0,
+      };
+      let hasMore = true;
+
+      while (hasMore) {
+        const res = await fetch("/api/shows/media/auto-match/folder", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ batch_size: 5 }),
+        }).catch((err) => {
+          throw new Error(fetchErrorMessage(err, "Could not auto-match folder"));
+        });
+        const data = await readApiResponse(res);
+
+        if (!res.ok) {
+          throw new Error(apiStatusErrorMessage(res, data, "Could not auto-match folder"));
+        }
+
+        const result = normalizeAutoMatchResponse(data);
+        totals.matched += result.media.length;
+        totals.unmatched += result.unmatched.length;
+        totals.manualReview += result.manualReview.length;
+        totals.processed += result.processedCount ?? (result.media.length + result.unmatched.length + result.manualReview.length);
+        totals.deleted += result.deletedCount ?? 0;
+        totals.skipped += result.skippedCount ?? 0;
+        totals.remaining = result.remainingCount ?? 0;
+        hasMore = Boolean(result.hasMore);
+
+        setMatchedCount((current) => current + result.media.length);
+        setUnmatched((current) => [...current, ...result.unmatched]);
+        setManualReview((current) => [...current, ...result.manualReview]);
+        setSavedMessage(`Auto-matching folder... ${totals.processed} processed${totals.remaining ? `, ${totals.remaining} remaining` : ""}.`);
+
+        if (result.processedCount === 0 && result.deletedCount === 0) break;
+      }
+
+      setPossibleDuplicates([]);
+
+      setSavedMessage(`Auto-matched folder: ${totals.matched} matched, ${totals.unmatched} unmatched, ${totals.manualReview} need review${totals.deleted ? `, ${totals.deleted} deleted` : ""}${totals.skipped ? `, ${totals.skipped} skipped` : ""}${totals.processed === 0 && totals.deleted === 0 ? ". Folder is empty." : "."}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to auto-match folder.");
+    } finally {
+      setFolderMatching(false);
+    }
+  }
+
+  async function auditDuplicateMedia() {
+    if (duplicateAuditing) return;
+
+    setDuplicateAuditing(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch("/api/shows/media/audit-duplicates", {
+        method: "POST",
+        credentials: "include",
+      }).catch((err) => {
+        throw new Error(fetchErrorMessage(err, "Could not audit duplicate media"));
+      });
+      const data = await readApiResponse(res);
+
+      if (!res.ok) {
+        throw new Error(apiStatusErrorMessage(res, data, "Could not audit duplicate media"));
+      }
+
+      const counts = data.counts && typeof data.counts === "object" ? data.counts as Record<string, unknown> : {};
+      const duplicateGroups = Number(counts.duplicate_groups ?? 0);
+      const deletedRows = Number(counts.deleted_rows ?? 0);
+      const deletedFiles = Number(counts.deleted_files ?? 0);
+      setSavedMessage(`Duplicate audit complete: ${duplicateGroups} group${duplicateGroups === 1 ? "" : "s"}, ${deletedRows} DB row${deletedRows === 1 ? "" : "s"} removed, ${deletedFiles} file${deletedFiles === 1 ? "" : "s"} deleted.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to audit duplicate media.");
+    } finally {
+      setDuplicateAuditing(false);
+    }
+  }
+
   async function resolveManualReview() {
     if (manualReviewResolving) return;
 
@@ -1258,6 +1411,81 @@ export default function AutoMatchMediaPage() {
     }
   }
 
+  async function uploadManualReviewItem(item: ManualReviewResult, index: number) {
+    const key = manualReviewKey(item, index);
+    if (manualReviewUploading[key] || manualReviewResolving || manualReviewClearing) return;
+
+    if (!item.pending_upload_id) {
+      setError("That review item is no longer available to import.");
+      return;
+    }
+
+    const showId = manualReviewSelections[key];
+    if (!showId) {
+      setError("Choose a show before uploading this media.");
+      return;
+    }
+
+    setManualReviewUploading((current) => ({ ...current, [key]: true }));
+    setError(null);
+
+    try {
+      const res = await fetch("/api/shows/media/manual-review/resolve", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: [{
+            pending_upload_id: item.pending_upload_id,
+            show_id: showId,
+            filename: item.filename,
+            mime_type: item.mime_type,
+            taken_at: item.taken_at,
+          }],
+        }),
+      }).catch((err) => {
+        throw new Error(fetchErrorMessage(err, "Could not import review media"));
+      });
+      const data = await readApiResponse(res);
+
+      if (!res.ok) {
+        throw new Error(apiStatusErrorMessage(res, data, "Could not import review media"));
+      }
+
+      const importedCount = Array.isArray(data.media) ? data.media.length : 1;
+      setMatchedCount((current) => current + importedCount);
+      setManualReview((current) => current.filter((candidate, candidateIndex) => manualReviewKey(candidate, candidateIndex) !== key));
+      setManualReviewSelections((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      setSavedMessage(`Uploaded ${item.filename}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not import review media.");
+    } finally {
+      setManualReviewUploading((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    }
+  }
+
+  async function deletePendingManualReviewUpload(pendingUploadId: string) {
+    const res = await fetch(`/api/shows/media/manual-review/${encodeURIComponent(pendingUploadId)}`, {
+      method: "DELETE",
+      credentials: "include",
+    }).catch((err) => {
+      throw new Error(fetchErrorMessage(err, "Could not remove pending media"));
+    });
+    const data = await readApiResponse(res);
+
+    if (!res.ok) {
+      throw new Error(apiStatusErrorMessage(res, data, "Could not remove pending media"));
+    }
+  }
+
   async function discardManualReviewItem(item: ManualReviewResult, index: number) {
     const key = manualReviewKey(item, index);
     if (manualReviewDiscarding[key]) return;
@@ -1267,17 +1495,7 @@ export default function AutoMatchMediaPage() {
 
     try {
       if (item.pending_upload_id) {
-        const res = await fetch(`/api/shows/media/manual-review/${encodeURIComponent(item.pending_upload_id)}`, {
-          method: "DELETE",
-          credentials: "include",
-        }).catch((err) => {
-          throw new Error(fetchErrorMessage(err, "Could not remove pending media"));
-        });
-        const data = await readApiResponse(res);
-
-        if (!res.ok) {
-          throw new Error(apiStatusErrorMessage(res, data, "Could not remove pending media"));
-        }
+        await deletePendingManualReviewUpload(item.pending_upload_id);
       }
 
       setManualReview((current) => current.filter((candidate, candidateIndex) => manualReviewKey(candidate, candidateIndex) !== key));
@@ -1298,6 +1516,129 @@ export default function AutoMatchMediaPage() {
     }
   }
 
+  async function clearManualReview() {
+    if (manualReviewClearing || manualReview.length === 0) return;
+
+    setManualReviewClearing(true);
+    setError(null);
+
+    const reviewItems = manualReview.map((item, index) => ({
+      item,
+      key: manualReviewKey(item, index),
+    }));
+    setManualReviewDiscarding((current) => ({
+      ...current,
+      ...Object.fromEntries(reviewItems.map(({ key }) => [key, true])),
+    }));
+
+    const removedKeys = new Set<string>();
+    const failures: string[] = [];
+
+    try {
+      for (const { item, key } of reviewItems) {
+        try {
+          if (item.pending_upload_id) {
+            await deletePendingManualReviewUpload(item.pending_upload_id);
+          }
+          removedKeys.add(key);
+        } catch {
+          failures.push(item.filename);
+        }
+      }
+
+      setManualReview((current) => current.filter((item, index) => !removedKeys.has(manualReviewKey(item, index))));
+      setManualReviewSelections((current) => {
+        const next = { ...current };
+        removedKeys.forEach((key) => {
+          delete next[key];
+        });
+        return next;
+      });
+
+      if (failures.length > 0) {
+        setError(`Removed ${removedKeys.size} review item${removedKeys.size === 1 ? "" : "s"}, but ${failures.length} could not be removed.`);
+      } else {
+        setSavedMessage(`Cleared ${removedKeys.size} review item${removedKeys.size === 1 ? "" : "s"}.`);
+      }
+    } finally {
+      setManualReviewClearing(false);
+      setManualReviewDiscarding((current) => {
+        const next = { ...current };
+        reviewItems.forEach(({ key }) => {
+          delete next[key];
+        });
+        return next;
+      });
+    }
+  }
+
+  function clearPossibleDuplicates() {
+    const duplicateKeys = new Set(possibleDuplicates.map((item) => item.key));
+    setPossibleDuplicates([]);
+    setPlans((current) => current.filter((plan) => !duplicateKeys.has(plan.key)));
+    setSavedMessage(`Cleared ${duplicateKeys.size} possible duplicate${duplicateKeys.size === 1 ? "" : "s"}.`);
+  }
+
+  function clearUnmatched() {
+    const count = unmatched.length;
+    setUnmatched([]);
+    setSavedMessage(`Cleared ${count} unmatched item${count === 1 ? "" : "s"}.`);
+  }
+
+  async function clearUploadArea() {
+    if (clearingUploadArea) return;
+
+    setClearingUploadArea(true);
+    setError(null);
+    setSavedMessage(null);
+
+    const reviewItems = manualReview.map((item, index) => ({
+      item,
+      key: manualReviewKey(item, index),
+    }));
+
+    if (reviewItems.length > 0) {
+      setManualReviewDiscarding((current) => ({
+        ...current,
+        ...Object.fromEntries(reviewItems.map(({ key }) => [key, true])),
+      }));
+    }
+
+    let failedReviewDeletes = 0;
+
+    try {
+      for (const { item } of reviewItems) {
+        if (!item.pending_upload_id) continue;
+        try {
+          await deletePendingManualReviewUpload(item.pending_upload_id);
+        } catch {
+          failedReviewDeletes += 1;
+        }
+      }
+
+      setPlans([]);
+      setDuplicatesChecked(false);
+      setUploadCompletedForSelection(false);
+      setMatchedCount(0);
+      setUnmatched([]);
+      setManualReview([]);
+      setPossibleDuplicates([]);
+      setManualReviewSelections({});
+      setManualReviewDiscarding({});
+      setExpandedCategory(null);
+      clearResumeSnapshot();
+      await clearResumeFiles().catch(() => {});
+
+      if (failedReviewDeletes > 0) {
+        setError(`Upload area was reset, but ${failedReviewDeletes} pending review file${failedReviewDeletes === 1 ? "" : "s"} could not be deleted.`);
+      } else {
+        setSavedMessage("Upload area cleared.");
+      }
+    } finally {
+      setClearingUploadArea(false);
+    }
+  }
+
   async function uploadPossibleDuplicate(item: PossibleDuplicate) {
     if (duplicateUploading) return;
 
@@ -1315,6 +1656,143 @@ export default function AutoMatchMediaPage() {
     } finally {
       setDuplicateUploading(false);
     }
+  }
+
+  const hasResultContent = matchedCount > 0 || possibleDuplicates.length > 0 || unmatched.length > 0 || manualReview.length > 0;
+
+  function resultCategoryCount(category: ResultCategory) {
+    if (category === "matched") return matchedCount;
+    if (category === "duplicates") return possibleDuplicates.length;
+    if (category === "unmatched") return unmatched.length;
+    return manualReview.length;
+  }
+
+  function renderPossibleDuplicatesList(limit?: number) {
+    const items = typeof limit === "number" ? possibleDuplicates.slice(0, limit) : possibleDuplicates;
+    return items.map((item) => (
+      <div key={item.key} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
+        <div className="font-medium text-white/85">{item.file.name}</div>
+        <div className="mt-1 text-white/45">{formatFileSize(item.file.size)}</div>
+        <div className="mt-2 space-y-1">
+          {item.existing_media.slice(0, 3).map((media) => (
+            <div key={media.id} className="rounded-md border border-white/10 bg-black/30 px-2 py-1">
+              <div>Already uploaded {formatDateTime(media.uploaded_at)}</div>
+              <div className="truncate text-white/40">Show {media.show_id}</div>
+            </div>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => void uploadPossibleDuplicate(item)}
+          disabled={duplicateUploading || clearingUploadArea}
+          className="mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-fuchsia-200/30 bg-fuchsia-300/15 px-3 text-xs font-medium text-fuchsia-50 transition hover:bg-fuchsia-300/20 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {duplicateUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+          Upload anyway
+        </button>
+      </div>
+    ));
+  }
+
+  function renderUnmatchedList(limit?: number) {
+    const items = typeof limit === "number" ? unmatched.slice(0, limit) : unmatched;
+    return items.map((item, index) => (
+      <div key={`${item.filename}-${index}`} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
+        <div className="flex justify-between gap-3">
+          <span className="truncate">{item.filename}</span>
+          <span className="shrink-0">{item.capture_date || "No date"}</span>
+        </div>
+        <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+          {unmatchedMetadataEntries(item).map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-white/40">{label}</dt>
+              <dd className="mt-0.5 break-words font-mono text-white/75">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    ));
+  }
+
+  function renderManualReviewList(limit?: number) {
+    const items = typeof limit === "number" ? manualReview.slice(0, limit) : manualReview;
+    return items.map((item, index) => {
+      const key = manualReviewKey(item, index);
+      const candidates = item.candidates ?? [];
+      const isDiscarding = Boolean(manualReviewDiscarding[key]);
+      const isUploading = Boolean(manualReviewUploading[key]);
+      return (
+        <div key={key} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
+          <div className="flex justify-between gap-3">
+            <span className="truncate">{item.filename}</span>
+            <span className="shrink-0">{item.capture_date || "No date"}</span>
+          </div>
+          <div className="mt-1 text-white/45">{item.reason}</div>
+          {item.preview_url && (
+            <div className="mt-2 overflow-hidden rounded-lg border border-white/10 bg-black/35">
+              {isManualReviewImage(item) ? (
+                <img src={item.preview_url} alt={item.filename} className="max-h-80 w-full object-contain" loading="lazy" />
+              ) : isManualReviewVideo(item) ? (
+                <video src={item.preview_url} className="max-h-80 w-full bg-black" controls preload="metadata" />
+              ) : (
+                <a href={item.preview_url} target="_blank" rel="noreferrer" className="block px-3 py-2 text-sky-100 transition hover:text-white">
+                  Open preview
+                </a>
+              )}
+            </div>
+          )}
+          {candidates.length > 0 ? (
+            <select
+              value={manualReviewSelections[key] || ""}
+              onChange={(event) => setManualReviewSelections((current) => ({ ...current, [key]: event.target.value }))}
+              className="mt-2 w-full rounded-lg border border-white/10 bg-black/60 px-2 py-2 text-xs text-white outline-none transition focus:border-sky-200/60"
+            >
+              {candidates.map((candidate) => (
+                <option key={candidate.show_id} value={candidate.show_id}>
+                  {formatCandidateLabel(candidate)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="mt-2 rounded-lg border border-white/10 bg-black/30 px-2 py-2 text-white/50">No candidate shows returned.</div>
+          )}
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => void uploadManualReviewItem(item, index)}
+              disabled={isUploading || isDiscarding || manualReviewResolving || manualReviewClearing || clearingUploadArea || !item.pending_upload_id}
+              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-sky-200/30 bg-sky-300/15 px-3 text-xs font-medium text-sky-50 transition hover:bg-sky-300/20 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              Upload now
+            </button>
+            <button
+              type="button"
+              onClick={() => void discardManualReviewItem(item, index)}
+              disabled={isDiscarding || isUploading || manualReviewResolving || manualReviewClearing || clearingUploadArea}
+              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-red-300/25 bg-red-400/10 px-3 text-xs font-medium text-red-100 transition hover:bg-red-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isDiscarding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              Remove from upload
+            </button>
+          </div>
+        </div>
+      );
+    });
+  }
+
+  function renderExpandedCategoryContent(category: ResultCategory) {
+    if (category === "matched") {
+      return (
+        <div className="rounded-lg border border-white/10 bg-black/25 px-4 py-5 text-sm text-white/70">
+          {matchedCount} file{matchedCount === 1 ? "" : "s"} matched and imported into show media.
+        </div>
+      );
+    }
+
+    if (category === "duplicates") return renderPossibleDuplicatesList();
+    if (category === "unmatched") return renderUnmatchedList();
+    return renderManualReviewList();
   }
 
   return (
@@ -1338,15 +1816,37 @@ export default function AutoMatchMediaPage() {
             <p className="mt-2 max-w-2xl text-sm text-white/60">Upload large batches and match each file to scheduled events by file date and time.</p>
           </div>
 
-          <button
-            type="button"
-            onClick={uploadFiles}
-            disabled={!resumeLoaded || !plans.length || uploading || uploadCompletedForSelection}
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            {!resumeLoaded ? "Restoring..." : uploadCompletedForSelection ? "Upload complete" : hasResumeProgress ? "Resume upload" : "Start upload"}
-          </button>
+          <div className="flex flex-col gap-2 sm:flex-row md:justify-end">
+            <button
+              type="button"
+              onClick={() => void auditDuplicateMedia()}
+              disabled={duplicateAuditing || folderMatching || uploading || preparingFiles}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 text-sm font-medium text-white transition hover:border-white/35 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {duplicateAuditing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              {duplicateAuditing ? "Auditing..." : "Audit duplicates"}
+            </button>
+
+            <button
+              type="button"
+              onClick={autoMatchFolder}
+              disabled={folderMatching || duplicateAuditing || uploading || preparingFiles}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 text-sm font-medium text-white transition hover:border-white/35 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {folderMatching ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderInput className="h-4 w-4" />}
+              {folderMatching ? "Matching folder..." : "Auto match folder"}
+            </button>
+
+            <button
+              type="button"
+              onClick={uploadFiles}
+              disabled={!resumeLoaded || !plans.length || preparingFiles || uploading || folderMatching || duplicateAuditing || uploadCompletedForSelection}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+              {!resumeLoaded ? "Restoring..." : preparingFiles ? "Preparing..." : uploadCompletedForSelection ? "Upload complete" : hasResumeProgress ? "Resume upload" : "Start upload"}
+            </button>
+          </div>
         </div>
 
         {error && (
@@ -1356,12 +1856,28 @@ export default function AutoMatchMediaPage() {
         )}
 
         <section className="rounded-xl border border-white/15 bg-white/[0.04] p-4 md:p-5">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="text-sm font-medium text-white/85">Upload area</div>
+              <div className="mt-1 text-xs text-white/45">Reset selected files and all current result counts when you want a clean pass.</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void clearUploadArea()}
+              disabled={clearingUploadArea || uploading || preparingFiles || folderMatching || manualReviewResolving || manualReviewClearing}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-red-300/25 bg-red-400/10 px-3 text-sm font-medium text-red-100 transition hover:bg-red-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {clearingUploadArea ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              Clear upload area
+            </button>
+          </div>
+
           <input
             ref={fileInputRef}
             type="file"
             multiple
             className="sr-only"
-            disabled={uploading}
+            disabled={uploading || preparingFiles}
             onChange={(event) => {
               void selectFiles(Array.from(event.target.files ?? []));
               event.target.value = "";
@@ -1369,16 +1885,16 @@ export default function AutoMatchMediaPage() {
           />
           <button
             type="button"
-            className={`flex min-h-44 w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center transition ${dragActive ? "border-white bg-white/15" : "border-white/25 bg-black/25 hover:border-white/45"} ${uploading ? "cursor-not-allowed opacity-60" : ""}`}
-            disabled={uploading}
+            className={`flex min-h-44 w-full cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-8 text-center transition ${dragActive ? "border-white bg-white/15" : "border-white/25 bg-black/25 hover:border-white/45"} ${uploading || preparingFiles ? "cursor-not-allowed opacity-60" : ""}`}
+            disabled={uploading || preparingFiles}
             onClick={openFilePicker}
             onDragEnter={handleDragEnter}
             onDragLeave={handleDragLeave}
             onDragOver={handleDragOver}
             onDrop={handleDrop}
           >
-            <Upload className="h-8 w-8 text-white/60" />
-            <span className="mt-3 text-base font-medium">{dragActive ? "Drop media files here" : "Choose media files"}</span>
+            {preparingFiles ? <Loader2 className="h-8 w-8 animate-spin text-white/60" /> : <Upload className="h-8 w-8 text-white/60" />}
+            <span className="mt-3 text-base font-medium">{preparingFiles ? "Preparing files..." : dragActive ? "Drop media files here" : "Choose media files"}</span>
             <span className="mt-1 text-sm text-white/50">Large files are split into {formatFileSize(maxChunkBytes)} chunks before upload.</span>
           </button>
 
@@ -1409,20 +1925,55 @@ export default function AutoMatchMediaPage() {
           )}
         </section>
 
-        {(matchedCount > 0 || possibleDuplicates.length > 0 || unmatched.length > 0 || manualReview.length > 0) && (
+        {hasResultContent && (
           <section className="mt-5 grid gap-4 lg:grid-cols-4">
             <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-medium text-emerald-100">
-                <CheckCircle2 className="h-4 w-4" />
-                Matched
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-medium text-emerald-100">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Matched
+                </div>
+                {matchedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedCategory("matched")}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200/25 bg-black/20 text-emerald-50 transition hover:bg-black/30"
+                    aria-label="Expand matched"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
               <div className="mt-2 text-2xl font-semibold">{matchedCount}</div>
             </div>
 
             <div className="rounded-xl border border-fuchsia-300/25 bg-fuchsia-500/10 px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-medium text-fuchsia-100">
-                <XCircle className="h-4 w-4" />
-                Possible duplicate
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-medium text-fuchsia-100">
+                  <XCircle className="h-4 w-4" />
+                  Possible duplicate
+                </div>
+                {possibleDuplicates.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedCategory("duplicates")}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-fuchsia-200/25 bg-black/20 text-fuchsia-50 transition hover:bg-black/30"
+                      aria-label="Expand possible duplicates"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearPossibleDuplicates}
+                      disabled={duplicateUploading}
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-fuchsia-200/25 bg-black/20 px-2 text-xs font-medium text-fuchsia-50 transition hover:bg-black/30 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear all
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="mt-2 text-2xl font-semibold">{possibleDuplicates.length}</div>
               {possibleDuplicates.length > 0 && (
@@ -1455,9 +2006,31 @@ export default function AutoMatchMediaPage() {
             </div>
 
             <div className="rounded-xl border border-amber-300/25 bg-amber-500/10 px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-medium text-amber-100">
-                <XCircle className="h-4 w-4" />
-                Unmatched
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-medium text-amber-100">
+                  <XCircle className="h-4 w-4" />
+                  Unmatched
+                </div>
+                {unmatched.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedCategory("unmatched")}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-amber-200/25 bg-black/20 text-amber-50 transition hover:bg-black/30"
+                      aria-label="Expand unmatched"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearUnmatched}
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-amber-200/25 bg-black/20 px-2 text-xs font-medium text-amber-50 transition hover:bg-black/30"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear all
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="mt-2 text-2xl font-semibold">{unmatched.length}</div>
               {unmatched.length > 0 && (
@@ -1483,9 +2056,32 @@ export default function AutoMatchMediaPage() {
             </div>
 
             <div className="rounded-xl border border-sky-300/25 bg-sky-500/10 px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-medium text-sky-100">
-                <XCircle className="h-4 w-4" />
-                Requires action
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-medium text-sky-100">
+                  <XCircle className="h-4 w-4" />
+                  Requires action
+                </div>
+                {manualReview.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedCategory("manualReview")}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-sky-200/25 bg-black/20 text-sky-50 transition hover:bg-black/30"
+                      aria-label="Expand requires action"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void clearManualReview()}
+                      disabled={manualReviewClearing || manualReviewResolving}
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-sky-200/25 bg-black/20 px-2 text-xs font-medium text-sky-50 transition hover:bg-black/30 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {manualReviewClearing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                      Clear all
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="mt-2 text-2xl font-semibold">{manualReview.length}</div>
               <p className="mt-1 text-xs text-sky-100/70">Choose the show for files with multiple possible matches or review-needed timing.</p>
@@ -1496,6 +2092,7 @@ export default function AutoMatchMediaPage() {
                       const key = manualReviewKey(item, index);
                       const candidates = item.candidates ?? [];
                       const isDiscarding = Boolean(manualReviewDiscarding[key]);
+                      const isUploading = Boolean(manualReviewUploading[key]);
                       return (
                         <div key={key} className="border-b border-white/10 px-3 py-2 text-xs text-white/65 last:border-b-0">
                           <div className="flex justify-between gap-3">
@@ -1531,15 +2128,26 @@ export default function AutoMatchMediaPage() {
                           ) : (
                             <div className="mt-2 rounded-lg border border-white/10 bg-black/30 px-2 py-2 text-white/50">No candidate shows returned.</div>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void discardManualReviewItem(item, index)}
-                            disabled={isDiscarding || manualReviewResolving}
-                            className="mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-red-300/25 bg-red-400/10 px-3 text-xs font-medium text-red-100 transition hover:bg-red-400/15 disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            {isDiscarding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                            Remove from upload
-                          </button>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                            <button
+                              type="button"
+                              onClick={() => void uploadManualReviewItem(item, index)}
+                              disabled={isUploading || isDiscarding || manualReviewResolving || manualReviewClearing || clearingUploadArea || !item.pending_upload_id}
+                              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-sky-200/30 bg-sky-300/15 px-3 text-xs font-medium text-sky-50 transition hover:bg-sky-300/20 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                              Upload now
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void discardManualReviewItem(item, index)}
+                              disabled={isDiscarding || isUploading || manualReviewResolving || manualReviewClearing || clearingUploadArea}
+                              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-red-300/25 bg-red-400/10 px-3 text-xs font-medium text-red-100 transition hover:bg-red-400/15 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {isDiscarding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                              Remove from upload
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
@@ -1548,7 +2156,7 @@ export default function AutoMatchMediaPage() {
                   <button
                     type="button"
                     onClick={resolveManualReview}
-                    disabled={manualReviewResolving || manualReview.every((item) => !item.pending_upload_id)}
+                    disabled={manualReviewResolving || manualReviewClearing || manualReview.every((item) => !item.pending_upload_id)}
                     className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-sky-200/30 bg-sky-300/15 px-3 text-sm font-medium text-sky-50 transition hover:bg-sky-300/20 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {manualReviewResolving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
@@ -1558,6 +2166,38 @@ export default function AutoMatchMediaPage() {
               )}
             </div>
           </section>
+        )}
+
+        {expandedCategory && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-3 py-6 backdrop-blur-sm sm:px-6">
+            <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-white/15 bg-zinc-950 shadow-2xl">
+              <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+                <div>
+                  <div className="text-lg font-semibold text-white">{resultCategoryTitle(expandedCategory)}</div>
+                  <div className="mt-0.5 text-xs text-white/45">{resultCategoryCount(expandedCategory)} item{resultCategoryCount(expandedCategory) === 1 ? "" : "s"}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExpandedCategory(null)}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/10 text-white/80 transition hover:bg-white/15 hover:text-white"
+                  aria-label="Close expanded category"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto p-4">
+                {resultCategoryCount(expandedCategory) > 0 ? (
+                  <div className="overflow-hidden rounded-lg border border-white/10 bg-black/25">
+                    {renderExpandedCategoryContent(expandedCategory)}
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-white/10 bg-black/25 px-4 py-8 text-center text-sm text-white/55">
+                    No items in this category.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         )}
       </main>
     </div>

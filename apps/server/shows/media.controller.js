@@ -16,6 +16,10 @@ const defaultUploadRoot = process.env.NODE_ENV === "production"
   ? path.join(__dirname, "..", "..", "..", "ops", "uploads", "media")
   : path.join(__dirname, "..", "uploads", "media");
 const uploadRoot = process.env.MEDIA_UPLOAD_DIR || defaultUploadRoot;
+const defaultAutoMatchFolder = process.env.NODE_ENV === "production"
+  ? path.join(__dirname, "..", "..", "..", "ops", "uploads", "media-auto-match-inbox")
+  : path.join(__dirname, "..", "uploads", "media-auto-match-inbox");
+const autoMatchFolder = process.env.MEDIA_AUTO_MATCH_FOLDER || defaultAutoMatchFolder;
 const chunkRoot = path.join(uploadRoot, "chunks");
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const maxMediaUploadFileSizeMb = Number(process.env.MEDIA_UPLOAD_FILE_SIZE_MB || 250);
@@ -25,9 +29,13 @@ const exiftoolPath = process.env.EXIFTOOL_PATH || "exiftool";
 const configuredMediaCleanupHour = Number(process.env.MEDIA_UPLOAD_CLEANUP_HOUR);
 const configuredChunkCleanupHours = Number(process.env.MEDIA_UPLOAD_CHUNK_CLEANUP_HOURS);
 const configuredOrphanFileCleanupHours = Number(process.env.MEDIA_UPLOAD_ORPHAN_FILE_CLEANUP_HOURS);
+const configuredAutoMatchFolderBatchSize = Number(process.env.MEDIA_AUTO_MATCH_FOLDER_BATCH_SIZE);
 const mediaCleanupHour = Number.isFinite(configuredMediaCleanupHour)
   ? Math.min(23, Math.max(0, configuredMediaCleanupHour))
   : 3;
+const autoMatchFolderBatchSize = Number.isFinite(configuredAutoMatchFolderBatchSize)
+  ? Math.min(25, Math.max(1, configuredAutoMatchFolderBatchSize))
+  : 5;
 const mediaCleanupChunkMaxAgeMs = (Number.isFinite(configuredChunkCleanupHours)
   ? Math.max(0, configuredChunkCleanupHours)
   : 24) * 60 * 60 * 1000;
@@ -39,6 +47,7 @@ let mediaCleanupTimer = null;
 
 fs.mkdirSync(uploadRoot, { recursive: true });
 fs.mkdirSync(chunkRoot, { recursive: true });
+fs.mkdirSync(autoMatchFolder, { recursive: true });
 
 function safeOriginalName(value) {
   const fallback = "upload";
@@ -86,6 +95,10 @@ function cleanUploadId(value) {
 function cleanPendingFilename(value) {
   const text = String(value || "").trim();
   return /^[\w.\-]{8,120}$/.test(text) ? text : null;
+}
+
+function isSupportedMediaFilename(filename) {
+  return /\.(jpe?g|png|gif|webp|mp4|m4v|mov|webm|pdf)$/i.test(String(filename || ""));
 }
 
 function cleanPositiveInteger(value, max = 10000) {
@@ -603,7 +616,14 @@ async function selectShowByScheduledEvent(date, takenAt) {
       from shows s
       join show_schedule_items ssi on ssi.show_id = s.id
       where s.deleted_at is null
-        and coalesce(ssi.starts_at, ssi.ends_at)::date = $1::date
+        and (
+          (
+            ssi.starts_at is not null
+            and ssi.ends_at is not null
+            and $1::date between ssi.starts_at::date and ssi.ends_at::date
+          )
+          or coalesce(ssi.starts_at, ssi.ends_at)::date = $1::date
+        )
       order by
         case
           when $2::timestamptz is not null
@@ -701,7 +721,14 @@ async function selectShowsByScheduledEventDate(date, takenAt) {
       from shows s
       join show_schedule_items ssi on ssi.show_id = s.id
       where s.deleted_at is null
-        and coalesce(ssi.starts_at, ssi.ends_at)::date = $1::date
+        and (
+          (
+            ssi.starts_at is not null
+            and ssi.ends_at is not null
+            and $1::date between ssi.starts_at::date and ssi.ends_at::date
+          )
+          or coalesce(ssi.starts_at, ssi.ends_at)::date = $1::date
+        )
       )
       select
         id,
@@ -880,6 +907,102 @@ export async function cleanupShowMedia(req, res) {
   }
 }
 
+export async function auditDuplicateShowMedia(req, res) {
+  try {
+    const result = await pool.query(
+      `
+        select
+          id,
+          show_id,
+          filename,
+          original_filename,
+          storage_path,
+          byte_size,
+          uploaded_at
+        from media_uploads
+        order by uploaded_at asc, id asc
+      `
+    );
+
+    const groups = new Map();
+    for (const row of result.rows) {
+      const key = duplicateMediaKey(row.original_filename || row.filename, row.byte_size);
+      if (!key) continue;
+      const group = groups.get(key) ?? [];
+      group.push(row);
+      groups.set(key, group);
+    }
+
+    const duplicateGroups = [...groups.values()].filter((group) => group.length > 1);
+    const deletedRows = [];
+    const deletedFiles = [];
+    const retainedRows = [];
+
+    for (const group of duplicateGroups) {
+      const [canonical, ...duplicates] = group;
+      const keepFilePaths = new Set([mediaFilePath(canonical)]);
+      retainedRows.push({
+        id: canonical.id,
+        show_id: canonical.show_id,
+        original_filename: canonical.original_filename || canonical.filename,
+        byte_size: canonical.byte_size == null ? null : Number(canonical.byte_size),
+      });
+
+      for (const duplicate of duplicates) {
+        await pool.query(
+          `
+            update event_pages
+            set media_upload_ids = array_remove(media_upload_ids, $1::uuid)
+            where $1::uuid = any(media_upload_ids)
+          `,
+          [duplicate.id]
+        );
+
+        const deleteResult = await pool.query(
+          `
+            delete from media_uploads
+            where id = $1
+            returning id, show_id, filename, original_filename, storage_path, byte_size
+          `,
+          [duplicate.id]
+        );
+        const deleted = deleteResult.rows[0];
+        if (!deleted) continue;
+
+        deletedRows.push({
+          id: deleted.id,
+          show_id: deleted.show_id,
+          original_filename: deleted.original_filename || deleted.filename,
+          byte_size: deleted.byte_size == null ? null : Number(deleted.byte_size),
+        });
+
+        if (await removeMediaRowFile(deleted, keepFilePaths)) {
+          deletedFiles.push({
+            id: deleted.id,
+            filename: deleted.filename,
+            original_filename: deleted.original_filename || deleted.filename,
+          });
+        }
+      }
+    }
+
+    return res.json({
+      duplicate_groups: duplicateGroups.length,
+      retained_rows: retainedRows,
+      deleted_rows: deletedRows,
+      deleted_files: deletedFiles,
+      counts: {
+        duplicate_groups: duplicateGroups.length,
+        deleted_rows: deletedRows.length,
+        deleted_files: deletedFiles.length,
+      },
+    });
+  } catch (err) {
+    logRequestError(req, err, "Auditing duplicate show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
 async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUserId, clientMetadata = {} }) {
   const media = [];
   const unmatched = [];
@@ -978,6 +1101,78 @@ function appendAutoMatchResult(target, result) {
   target.manual_review.push(...result.manual_review);
 }
 
+function duplicateMediaKey(filename, byteSize) {
+  const normalizedFilename = safeOriginalName(filename).toLowerCase();
+  const normalizedSize = Number(byteSize);
+  return normalizedFilename && Number.isFinite(normalizedSize)
+    ? `${normalizedFilename}::${normalizedSize}`
+    : null;
+}
+
+async function findExistingDuplicateMedia(originalFilename, byteSize) {
+  const key = duplicateMediaKey(originalFilename, byteSize);
+  if (!key) return [];
+
+  const result = await pool.query(
+    `
+      select id, show_id, filename, original_filename, storage_path, byte_size, uploaded_at
+      from media_uploads
+      where lower(coalesce(original_filename, filename)) = lower($1)
+        and byte_size = $2
+      order by uploaded_at asc, id asc
+      limit 5
+    `,
+    [safeOriginalName(originalFilename), Number(byteSize)]
+  );
+
+  return result.rows;
+}
+
+async function moveAutoMatchFolderFileToUploadRoot(entryName) {
+  const originalFilename = safeOriginalName(entryName);
+  const ext = path.extname(originalFilename).slice(0, 24);
+  const storedName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+  const sourcePath = path.resolve(path.join(autoMatchFolder, entryName));
+  const targetPath = path.resolve(path.join(uploadRoot, storedName));
+  const resolvedAutoMatchFolder = path.resolve(autoMatchFolder);
+
+  if (!sourcePath.startsWith(`${resolvedAutoMatchFolder}${path.sep}`)) {
+    throw new Error("Invalid auto-match folder path");
+  }
+
+  await fsp.rename(sourcePath, targetPath).catch(async (err) => {
+    if (err?.code !== "EXDEV") throw err;
+    await fsp.copyFile(sourcePath, targetPath);
+    await fsp.unlink(sourcePath);
+  });
+  const stat = await fsp.stat(targetPath);
+
+  return {
+    filename: storedName,
+    originalname: originalFilename,
+    path: targetPath,
+    mimetype: mimeTypeFromFilename(originalFilename),
+    size: stat.size,
+  };
+}
+
+async function countAutoMatchFolderMediaFiles() {
+  const entries = await fsp.readdir(autoMatchFolder, { withFileTypes: true }).catch((err) => {
+    if (err?.code === "ENOENT") return [];
+    throw err;
+  });
+
+  return entries.filter((entry) => entry.isFile() && isSupportedMediaFilename(entry.name)).length;
+}
+
+async function removeMediaRowFile(row, keepFilePaths = new Set()) {
+  const filePath = mediaFilePath(row);
+  if (!isPathInsideUploadRoot(filePath) || keepFilePaths.has(filePath)) return false;
+
+  await removeFileIfPresent(filePath);
+  return true;
+}
+
 export async function listShowMedia(req, res) {
   const showId = String(req.params.id || "");
   if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
@@ -1070,6 +1265,117 @@ export async function autoMatchShowMedia(req, res) {
     return res.status(500).json({
       error: "auto_match_failed",
       message: "Could not auto-match media.",
+      detail: process.env.NODE_ENV === "production" ? undefined : err?.message,
+    });
+  }
+}
+
+export async function autoMatchShowMediaFolder(req, res) {
+  const result = { media: [], unmatched: [], manual_review: [] };
+  const deleted = [];
+  const skipped = [];
+  const batchSize = cleanPositiveInteger(req.body?.batch_size, 25) || autoMatchFolderBatchSize;
+  let processedCount = 0;
+
+  try {
+    const entries = await fsp.readdir(autoMatchFolder, { withFileTypes: true }).catch((err) => {
+      if (err?.code === "ENOENT") return [];
+      throw err;
+    });
+
+    console.info(`[${new Date().toISOString()}] Auto-match media folder request received`, {
+      folder: autoMatchFolder,
+      entryCount: entries.length,
+      userId: req.session?.user?.id ?? null,
+    });
+
+    for (const entry of entries) {
+      const sourcePath = path.resolve(path.join(autoMatchFolder, entry.name));
+
+      if (!entry.isFile()) {
+        skipped.push({ filename: entry.name, reason: "not_a_file" });
+        continue;
+      }
+
+      if (!isSupportedMediaFilename(entry.name)) {
+        await removeFileIfPresent(sourcePath);
+        deleted.push({ filename: entry.name, reason: "unsupported_file_type" });
+        continue;
+      }
+
+      if (processedCount >= batchSize) continue;
+
+      const sourceStat = await fsp.stat(sourcePath).catch(() => null);
+      const existingDuplicates = sourceStat?.isFile()
+        ? await findExistingDuplicateMedia(entry.name, sourceStat.size)
+        : [];
+      if (existingDuplicates.length > 0) {
+        await removeFileIfPresent(sourcePath);
+        deleted.push({
+          filename: entry.name,
+          reason: "duplicate_existing_media",
+          existing_media: existingDuplicates.map((media) => ({
+            id: media.id,
+            show_id: media.show_id,
+            uploaded_at: media.uploaded_at,
+          })),
+        });
+        processedCount += 1;
+        continue;
+      }
+
+      const file = await moveAutoMatchFolderFileToUploadRoot(entry.name);
+      processedCount += 1;
+      appendAutoMatchResult(result, await processAutoMatchedFile({
+        file,
+        uploadedByUserId: req.session?.user?.id,
+        captureDate: null,
+        takenAt: null,
+        clientMetadata: {
+          file_name: file.originalname,
+          file_size_bytes: file.size,
+          file_type: file.mimetype,
+          file_created_at: null,
+          file_creation_time_available: false,
+          file_relative_path: null,
+          auto_match_source: "server_folder",
+          auto_match_folder: autoMatchFolder,
+        },
+      }));
+    }
+
+    for (const showId of new Set(result.media.filter((item) => item.mime_type.startsWith("image/")).map((item) => item.show_id))) {
+      await ensureEventPageDraftForShow(showId);
+    }
+
+    const remainingCount = await countAutoMatchFolderMediaFiles();
+
+    console.info(`[${new Date().toISOString()}] Auto-match media folder request completed`, {
+      folder: autoMatchFolder,
+      batchSize,
+      processedCount,
+      remainingCount,
+      matchedCount: result.media.length,
+      unmatchedCount: result.unmatched.length,
+      manualReviewCount: result.manual_review.length,
+      deletedCount: deleted.length,
+      skippedCount: skipped.length,
+    });
+
+    return res.status(201).json({
+      ...result,
+      folder: autoMatchFolder,
+      processed_count: processedCount,
+      remaining_count: remainingCount,
+      has_more: remainingCount > 0,
+      deleted,
+      skipped,
+    });
+  } catch (err) {
+    logRequestError(req, err, "Auto-matching show media folder failed");
+    return res.status(500).json({
+      error: "auto_match_folder_failed",
+      message: "Could not auto-match the media folder.",
       detail: process.env.NODE_ENV === "production" ? undefined : err?.message,
     });
   }
