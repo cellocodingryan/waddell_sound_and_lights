@@ -42,8 +42,20 @@ const mediaCleanupChunkMaxAgeMs = (Number.isFinite(configuredChunkCleanupHours)
 const mediaCleanupOrphanFileMinAgeMs = (Number.isFinite(configuredOrphanFileCleanupHours)
   ? Math.max(0, configuredOrphanFileCleanupHours)
   : 1) * 60 * 60 * 1000;
+const mediaCompressionImageCommand = process.env.MEDIA_IMAGE_COMPRESSOR_PATH || "convert";
+const mediaCompressionVideoCommand = process.env.MEDIA_VIDEO_COMPRESSOR_PATH || "ffmpeg";
+const mediaCompressionProbeCommand = process.env.MEDIA_VIDEO_PROBE_PATH || "ffprobe";
+const mediaCompressionMinSavingsBytes = Number(process.env.MEDIA_COMPRESSION_MIN_SAVINGS_BYTES || 1024);
+const configuredCompressionConcurrency = Number(process.env.MEDIA_COMPRESSION_CONCURRENCY);
+const mediaCompressionConcurrency = Number.isFinite(configuredCompressionConcurrency)
+  ? Math.min(4, Math.max(1, configuredCompressionConcurrency))
+  : 1;
 let mediaCleanupPromise = null;
 let mediaCleanupTimer = null;
+const compressionJobs = new Map();
+const compressionJobQueue = [];
+let activeCompressionJobs = 0;
+const mediaCompressionStatuses = new Map();
 
 fs.mkdirSync(uploadRoot, { recursive: true });
 fs.mkdirSync(chunkRoot, { recursive: true });
@@ -347,6 +359,7 @@ function unmatchedMediaMetadata({ file, captureDate, takenAt, clientMetadata, re
 }
 
 function mediaShape(row) {
+  const compressionStatus = mediaCompressionStatuses.get(row.id) ?? null;
   return {
     id: row.id,
     show_id: row.show_id,
@@ -360,7 +373,20 @@ function mediaShape(row) {
     uploaded_at: row.uploaded_at,
     view_url: `/api/shows/${row.show_id}/media/${row.id}/content`,
     download_url: `/api/shows/${row.show_id}/media/${row.id}/download`,
+    compression_status: compressionStatus,
   };
+}
+
+function isCompressibleImageMime(mimeType) {
+  return ["image/jpeg", "image/png", "image/webp"].includes(String(mimeType || "").toLowerCase());
+}
+
+function isCompressibleVideoMime(mimeType) {
+  return String(mimeType || "").toLowerCase().startsWith("video/");
+}
+
+function shouldCompressMedia(row) {
+  return isCompressibleImageMime(row.mime_type) || isCompressibleVideoMime(row.mime_type);
 }
 
 const storage = multer.diskStorage({
@@ -399,6 +425,439 @@ async function removeFileIfPresent(filePath) {
   await fsp.unlink(filePath).catch((err) => {
     if (err?.code !== "ENOENT") throw err;
   });
+}
+
+function compressedTempPath(filePath) {
+  const parsed = path.parse(filePath);
+  return path.join(parsed.dir, `${parsed.name}.compressed-${Date.now()}-${Math.round(Math.random() * 1e9)}${parsed.ext}`);
+}
+
+function imageCompressionArgs(inputPath, outputPath) {
+  return [
+    inputPath,
+    "-auto-orient",
+    "-strip",
+    "-resize",
+    "2560x2560>",
+    "-quality",
+    "82",
+    outputPath,
+  ];
+}
+
+async function videoMetadata(inputPath) {
+  try {
+    const { stdout } = await execFileAsync(mediaCompressionProbeCommand, [
+      "-v",
+      "error",
+      "-select_streams",
+      "v:0",
+      "-show_streams",
+      "-of",
+      "json",
+      inputPath,
+    ], { timeout: 60 * 1000, maxBuffer: 1024 * 1024 });
+    const parsed = JSON.parse(stdout);
+    return Array.isArray(parsed.streams) ? parsed.streams[0] ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+function isHdrVideoMetadata(metadata) {
+  const transfer = String(metadata?.color_transfer || "").toLowerCase();
+  const primaries = String(metadata?.color_primaries || "").toLowerCase();
+  const colorSpace = String(metadata?.color_space || "").toLowerCase();
+  const pixelFormat = String(metadata?.pix_fmt || "").toLowerCase();
+
+  return transfer.includes("smpte2084")
+    || transfer.includes("arib-std-b67")
+    || transfer.includes("hlg")
+    || primaries.includes("bt2020")
+    || colorSpace.includes("bt2020")
+    || pixelFormat.includes("p10")
+    || pixelFormat.includes("p12");
+}
+
+function sdrVideoFilter() {
+  return "scale=min(1920\\,iw):-2,format=yuv420p";
+}
+
+function hdrToSdrVideoFilter() {
+  return [
+    "zscale=t=linear:npl=100",
+    "format=gbrpf32le",
+    "zscale=p=bt709",
+    "tonemap=hable:desat=0",
+    "zscale=t=bt709:m=bt709:r=tv",
+    "scale=min(1920\\,iw):-2",
+    "format=yuv420p",
+  ].join(",");
+}
+
+async function videoCompressionArgs(inputPath, outputPath, row) {
+  const ext = path.extname(row.original_filename || row.filename || "").toLowerCase();
+  const metadata = await videoMetadata(inputPath);
+  const videoFilter = isHdrVideoMetadata(metadata) ? hdrToSdrVideoFilter() : sdrVideoFilter();
+
+  if (ext === ".webm" || String(row.mime_type || "").toLowerCase() === "video/webm") {
+    return [
+      "-y",
+      "-i",
+      inputPath,
+      "-map",
+      "0:v:0",
+      "-map",
+      "0:a?",
+      "-vf",
+      videoFilter,
+      "-c:v",
+      "libvpx-vp9",
+      "-b:v",
+      "0",
+      "-crf",
+      "30",
+      "-c:a",
+      "libopus",
+      "-b:a",
+      "160k",
+      outputPath,
+    ];
+  }
+
+  return [
+    "-y",
+    "-i",
+    inputPath,
+    "-map",
+    "0:v:0",
+    "-map",
+    "0:a?",
+    "-vf",
+    videoFilter,
+    "-c:v",
+    "libx264",
+    "-preset",
+    "medium",
+    "-crf",
+    "20",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "192k",
+    "-movflags",
+    "+faststart",
+    outputPath,
+  ];
+}
+
+async function replaceMediaFileWithCompressedVersion(row) {
+  if (!shouldCompressMedia(row)) {
+    return {
+      id: row.id,
+      show_id: row.show_id,
+      original_filename: row.original_filename || row.filename,
+      mime_type: row.mime_type || "application/octet-stream",
+      status: "skipped",
+      reason: "unsupported_media_type",
+      original_byte_size: row.byte_size == null ? null : Number(row.byte_size),
+      compressed_byte_size: null,
+      saved_bytes: 0,
+    };
+  }
+
+  const filePath = mediaFilePath(row);
+  if (!isPathInsideUploadRoot(filePath)) {
+    return {
+      id: row.id,
+      show_id: row.show_id,
+      original_filename: row.original_filename || row.filename,
+      mime_type: row.mime_type || "application/octet-stream",
+      status: "skipped",
+      reason: "storage_path_outside_upload_root",
+      original_byte_size: row.byte_size == null ? null : Number(row.byte_size),
+      compressed_byte_size: null,
+      saved_bytes: 0,
+    };
+  }
+
+  const originalStat = await fsp.stat(filePath).catch((err) => {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!originalStat?.isFile()) {
+    return {
+      id: row.id,
+      show_id: row.show_id,
+      original_filename: row.original_filename || row.filename,
+      mime_type: row.mime_type || "application/octet-stream",
+      status: "skipped",
+      reason: "file_not_found",
+      original_byte_size: row.byte_size == null ? null : Number(row.byte_size),
+      compressed_byte_size: null,
+      saved_bytes: 0,
+    };
+  }
+
+  const tempPath = compressedTempPath(filePath);
+  const isImage = isCompressibleImageMime(row.mime_type);
+  const command = isImage ? mediaCompressionImageCommand : mediaCompressionVideoCommand;
+  const args = isImage ? imageCompressionArgs(filePath, tempPath) : await videoCompressionArgs(filePath, tempPath, row);
+
+  try {
+    await execFileAsync(command, args, { timeout: 20 * 60 * 1000, maxBuffer: 1024 * 1024 * 10 });
+    const compressedStat = await fsp.stat(tempPath);
+    const savedBytes = originalStat.size - compressedStat.size;
+
+    if (savedBytes < mediaCompressionMinSavingsBytes) {
+      await removeFileIfPresent(tempPath);
+      return {
+        id: row.id,
+        show_id: row.show_id,
+        original_filename: row.original_filename || row.filename,
+        mime_type: row.mime_type || "application/octet-stream",
+        status: "skipped",
+        reason: "compressed_file_not_smaller",
+        original_byte_size: originalStat.size,
+        compressed_byte_size: compressedStat.size,
+        saved_bytes: 0,
+      };
+    }
+
+    await fsp.rename(tempPath, filePath);
+    const updateResult = await pool.query(
+      `
+        update media_uploads
+        set byte_size = $1
+        where id = $2
+        returning
+          id,
+          venue_id,
+          show_id,
+          uploaded_by_user_id,
+          filename,
+          original_filename,
+          mime_type,
+          byte_size,
+          taken_at,
+          uploaded_at
+      `,
+      [compressedStat.size, row.id]
+    );
+
+    return {
+      id: row.id,
+      show_id: row.show_id,
+      original_filename: row.original_filename || row.filename,
+      mime_type: row.mime_type || "application/octet-stream",
+      status: "compressed",
+      reason: null,
+      original_byte_size: originalStat.size,
+      compressed_byte_size: compressedStat.size,
+      saved_bytes: savedBytes,
+      media: updateResult.rows[0] ? mediaShape(updateResult.rows[0]) : null,
+    };
+  } catch (err) {
+    await removeFileIfPresent(tempPath);
+    return {
+      id: row.id,
+      show_id: row.show_id,
+      original_filename: row.original_filename || row.filename,
+      mime_type: row.mime_type || "application/octet-stream",
+      status: "failed",
+      reason: "compression_failed",
+      detail: process.env.NODE_ENV === "production" ? undefined : err?.message,
+      original_byte_size: originalStat.size,
+      compressed_byte_size: null,
+      saved_bytes: 0,
+    };
+  }
+}
+
+function compressionSummary(items) {
+  return {
+    total: items.length,
+    compressed: items.filter((item) => item.status === "compressed").length,
+    skipped: items.filter((item) => item.status === "skipped").length,
+    failed: items.filter((item) => item.status === "failed").length,
+    saved_bytes: items.reduce((sum, item) => sum + (Number(item.saved_bytes) || 0), 0),
+  };
+}
+
+async function selectMediaRowsForCompression({ showId = null, mediaId = null } = {}) {
+  const conditions = ["1 = 1"];
+  const values = [];
+
+  if (showId) {
+    values.push(showId);
+    conditions.push(`show_id = $${values.length}`);
+  }
+
+  if (mediaId) {
+    values.push(mediaId);
+    conditions.push(`id = $${values.length}`);
+  }
+
+  const result = await pool.query(
+    `
+      select
+        id,
+        venue_id,
+        show_id,
+        uploaded_by_user_id,
+        filename,
+        original_filename,
+        storage_path,
+        mime_type,
+        byte_size,
+        taken_at,
+        uploaded_at
+      from media_uploads
+      where ${conditions.join(" and ")}
+      order by uploaded_at asc, id asc
+    `,
+    values
+  );
+
+  return result.rows;
+}
+
+async function compressMediaRows(rows) {
+  const results = [];
+  for (const row of rows) {
+    results.push(await replaceMediaFileWithCompressedVersion(row));
+  }
+
+  return {
+    results,
+    summary: compressionSummary(results),
+    media: results.map((item) => item.media).filter(Boolean),
+  };
+}
+
+function createCompressionJobId() {
+  const random = Math.round(Math.random() * 1e9);
+  return `compress-${Date.now()}-${random}`;
+}
+
+function compressionJobShape(job) {
+  return {
+    id: job.id,
+    status: job.status,
+    total: job.total,
+    completed: job.completed,
+    media_ids: job.media_ids,
+    queue_position: job.status === "queued" ? compressionJobQueue.indexOf(job.id) + 1 : null,
+    started_at: job.started_at,
+    running_at: job.running_at,
+    finished_at: job.finished_at,
+    summary: job.result?.summary ?? {
+      total: job.total,
+      compressed: 0,
+      skipped: 0,
+      failed: 0,
+      saved_bytes: 0,
+    },
+    media: job.result?.media ?? [],
+    error: job.error ?? null,
+  };
+}
+
+async function runCompressionJob(job) {
+  const rows = job.rows ?? [];
+  const results = [];
+  job.status = "running";
+  job.running_at = new Date().toISOString();
+  rows.forEach((row) => mediaCompressionStatuses.set(row.id, "started"));
+
+  try {
+    for (const row of rows) {
+      const result = await replaceMediaFileWithCompressedVersion(row);
+      const status = result.status === "failed" ? "failed" : "finished";
+      mediaCompressionStatuses.set(row.id, status);
+      if (result.media) result.media.compression_status = status;
+      results.push(result);
+      job.completed = results.length;
+      job.result = {
+        results,
+        summary: compressionSummary(results),
+        media: results.map((item) => item.media).filter(Boolean),
+      };
+    }
+
+    job.status = "completed";
+    job.result = {
+      results,
+      summary: compressionSummary(results),
+      media: results.map((item) => item.media).filter(Boolean),
+    };
+  } catch (err) {
+    job.status = "failed";
+    job.error = process.env.NODE_ENV === "production" ? "compression_failed" : err?.message || "compression_failed";
+    for (const row of rows) {
+      if (mediaCompressionStatuses.get(row.id) === "started" || mediaCompressionStatuses.get(row.id) === "queued") {
+        mediaCompressionStatuses.set(row.id, "failed");
+      }
+    }
+    job.result = {
+      results,
+      summary: compressionSummary(results),
+      media: results.map((item) => item.media).filter(Boolean),
+    };
+  } finally {
+    job.finished_at = new Date().toISOString();
+    delete job.rows;
+    activeCompressionJobs -= 1;
+    pumpCompressionQueue();
+  }
+}
+
+function pumpCompressionQueue() {
+  while (activeCompressionJobs < mediaCompressionConcurrency && compressionJobQueue.length > 0) {
+    const jobId = compressionJobQueue.shift();
+    const job = compressionJobs.get(jobId);
+    if (!job || job.status !== "queued") continue;
+
+    activeCompressionJobs += 1;
+    void runCompressionJob(job);
+  }
+}
+
+function pruneCompressionJobs() {
+  const maxAgeMs = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  for (const [jobId, job] of compressionJobs.entries()) {
+    const finishedAt = job.finished_at ? new Date(job.finished_at).getTime() : null;
+    if (finishedAt && now - finishedAt > maxAgeMs) {
+      compressionJobs.delete(jobId);
+    }
+  }
+}
+
+function startCompressionJob(rows) {
+  pruneCompressionJobs();
+  const compressibleRows = rows.filter(shouldCompressMedia);
+  const mediaIds = compressibleRows.map((row) => row.id);
+  mediaIds.forEach((mediaId) => mediaCompressionStatuses.set(mediaId, "queued"));
+
+  const job = {
+    id: createCompressionJobId(),
+    status: "queued",
+    total: compressibleRows.length,
+    completed: 0,
+    media_ids: mediaIds,
+    started_at: new Date().toISOString(),
+    running_at: null,
+    finished_at: null,
+    result: null,
+    error: null,
+    rows: compressibleRows,
+  };
+  compressionJobs.set(job.id, job);
+  compressionJobQueue.push(job.id);
+  pumpCompressionQueue();
+
+  return job;
 }
 
 async function cleanupStaleChunkUploads(now = Date.now()) {
@@ -539,6 +998,17 @@ export function startMediaUploadCleanupSchedule() {
 }
 
 async function insertMediaRow({ file, show, uploadedByUserId, takenAt }) {
+  const stat = await fsp.stat(file.path).catch((err) => {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat?.isFile() || stat.size < 1) {
+    const error = new Error("empty_media_file");
+    error.code = "EMPTY_MEDIA_FILE";
+    error.statusCode = 400;
+    throw error;
+  }
+
   const result = await pool.query(
     `
       insert into media_uploads (
@@ -573,7 +1043,7 @@ async function insertMediaRow({ file, show, uploadedByUserId, takenAt }) {
       safeOriginalName(file.originalname),
       file.path,
       file.mimetype || "application/octet-stream",
-      file.size || 0,
+      stat.size,
       takenAt,
     ]
   );
@@ -1003,6 +1473,63 @@ export async function auditDuplicateShowMedia(req, res) {
   }
 }
 
+export async function compressAllShowMedia(req, res) {
+  try {
+    const rows = await selectMediaRowsForCompression();
+    const job = startCompressionJob(rows);
+    return res.status(202).json({ compression_job: compressionJobShape(job) });
+  } catch (err) {
+    logRequestError(req, err, "Compressing all show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function getShowMediaCompressionJob(req, res) {
+  const jobId = cleanUploadId(req.params.jobId);
+  if (!jobId) return res.status(400).json({ error: "invalid_job_id" });
+
+  const job = compressionJobs.get(jobId);
+  if (!job) return res.status(404).json({ error: "not_found" });
+
+  return res.json({ compression_job: compressionJobShape(job) });
+}
+
+export async function compressShowMedia(req, res) {
+  const showId = String(req.params.id || "");
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  try {
+    const show = await selectShowShell(showId);
+    if (!show) return res.status(404).json({ error: "not_found" });
+
+    const rows = await selectMediaRowsForCompression({ showId });
+    const job = startCompressionJob(rows);
+    return res.status(202).json({ compression_job: compressionJobShape(job) });
+  } catch (err) {
+    logRequestError(req, err, "Compressing show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function compressSingleShowMedia(req, res) {
+  const showId = String(req.params.id || "");
+  const mediaId = String(req.params.mediaId || "");
+  if (!uuidPattern.test(showId) || !uuidPattern.test(mediaId)) {
+    return res.status(400).json({ error: "invalid_media_id" });
+  }
+
+  try {
+    const rows = await selectMediaRowsForCompression({ showId, mediaId });
+    if (rows.length === 0) return res.status(404).json({ error: "not_found" });
+
+    const job = startCompressionJob(rows);
+    return res.status(202).json({ compression_job: compressionJobShape(job) });
+  } catch (err) {
+    logRequestError(req, err, "Compressing single show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
 async function processAutoMatchedFile({ file, captureDate, takenAt, uploadedByUserId, clientMetadata = {} }) {
   const media = [];
   const unmatched = [];
@@ -1173,6 +1700,30 @@ async function removeMediaRowFile(row, keepFilePaths = new Set()) {
   return true;
 }
 
+async function sendMediaFile(req, res, filePath) {
+  const resolvedPath = path.resolve(filePath);
+  const stat = await fsp.stat(resolvedPath).catch((err) => {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat?.isFile()) return res.status(404).json({ error: "not_found" });
+
+  res.setHeader("Cache-Control", "no-cache");
+  return res.sendFile(resolvedPath, (err) => {
+    if (!err) return;
+
+    if (err?.status === 416 || err?.statusCode === 416 || err?.name === "RangeNotSatisfiableError") {
+      if (res.headersSent) return res.end();
+      res.setHeader("Content-Range", `bytes */${stat.size}`);
+      return res.status(416).end();
+    }
+
+    if (res.headersSent) return;
+    logRequestError(req, err, "Serving media file failed");
+    return res.status(err?.statusCode || err?.status || 500).json({ error: "server_error" });
+  });
+}
+
 export async function listShowMedia(req, res) {
   const showId = String(req.params.id || "");
   if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
@@ -1221,8 +1772,102 @@ export async function uploadShowMedia(req, res) {
     return res.status(201).json({ media });
   } catch (err) {
     await removeUploadedFiles(req.files);
+    if (err?.code === "EMPTY_MEDIA_FILE") {
+      return res.status(400).json({
+        error: "empty_media_file",
+        message: "One uploaded media file was empty and could not be attached to the show.",
+      });
+    }
     logRequestError(req, err, "Uploading show media failed");
     return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function uploadShowMediaChunk(req, res) {
+  const showId = String(req.params.id || "");
+  const uploadId = cleanUploadId(req.body?.upload_id);
+  const chunkIndex = cleanPositiveInteger(req.body?.chunk_index);
+  const totalChunks = cleanPositiveInteger(req.body?.total_chunks, 10000);
+  const originalFilename = safeOriginalName(req.body?.original_filename);
+  const mimeType = String(req.body?.mime_type || req.file?.mimetype || "application/octet-stream").slice(0, 255);
+  const takenAt = cleanTimestamp(req.body?.taken_at);
+
+  if (!uuidPattern.test(showId)) {
+    await fsp.unlink(req.file?.path || "").catch(() => {});
+    return res.status(400).json({ error: "invalid_show_id" });
+  }
+
+  if (!req.file || !uploadId || chunkIndex == null || !totalChunks || chunkIndex >= totalChunks) {
+    await fsp.unlink(req.file?.path || "").catch(() => {});
+    return res.status(400).json({ error: "invalid_chunk_upload" });
+  }
+
+  const chunkDir = path.join(chunkRoot, uploadId);
+  const chunkPath = path.join(chunkDir, `${chunkIndex}.part`);
+
+  try {
+    const show = await selectShowShell(showId);
+    if (!show) {
+      await fsp.unlink(req.file.path).catch(() => {});
+      return res.status(404).json({ error: "not_found" });
+    }
+
+    await fsp.mkdir(chunkDir, { recursive: true });
+    await fsp.rename(req.file.path, chunkPath);
+
+    const chunkFiles = await fsp.readdir(chunkDir).catch(() => []);
+    const receivedCount = chunkFiles.filter((filename) => filename.endsWith(".part")).length;
+    if (receivedCount < totalChunks) {
+      return res.status(202).json({ complete: false, received_chunks: receivedCount, total_chunks: totalChunks });
+    }
+
+    const ext = path.extname(originalFilename).slice(0, 24);
+    const assembledName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
+    const assembledPath = path.join(uploadRoot, assembledName);
+    await fsp.rm(assembledPath, { force: true });
+
+    for (let index = 0; index < totalChunks; index += 1) {
+      await pipeline(
+        fs.createReadStream(path.join(chunkDir, `${index}.part`)),
+        fs.createWriteStream(assembledPath, { flags: "a" })
+      );
+    }
+
+    await fsp.rm(chunkDir, { recursive: true, force: true });
+    const stat = await fsp.stat(assembledPath);
+    const media = await insertMediaRow({
+      file: {
+        filename: assembledName,
+        originalname: originalFilename,
+        path: assembledPath,
+        mimetype: mimeType,
+        size: stat.size,
+      },
+      show,
+      uploadedByUserId: req.session?.user?.id,
+      takenAt,
+    });
+
+    if (media.mime_type.startsWith("image/")) {
+      await ensureEventPageDraftForShow(showId);
+    }
+
+    return res.status(201).json({ complete: true, media: [media] });
+  } catch (err) {
+    await fsp.unlink(req.file?.path || "").catch(() => {});
+    await fsp.rm(chunkDir, { recursive: true, force: true }).catch(() => {});
+    if (err?.code === "EMPTY_MEDIA_FILE") {
+      return res.status(400).json({
+        error: "empty_media_file",
+        message: "The uploaded media file was empty and could not be attached to the show.",
+      });
+    }
+    logRequestError(req, err, "Chunked show media upload failed");
+    return res.status(500).json({
+      error: "show_media_chunk_failed",
+      message: "Could not upload the media file.",
+      detail: process.env.NODE_ENV === "production" ? undefined : err?.message,
+    });
   }
 }
 
@@ -1261,6 +1906,12 @@ export async function autoMatchShowMedia(req, res) {
     return res.status(201).json(result);
   } catch (err) {
     await removeUploadedFiles(req.files);
+    if (err?.code === "EMPTY_MEDIA_FILE") {
+      return res.status(400).json({
+        error: "empty_media_file",
+        message: "One uploaded media file was empty and could not be auto-matched.",
+      });
+    }
     logRequestError(req, err, "Auto-matching show media failed");
     return res.status(500).json({
       error: "auto_match_failed",
@@ -1532,12 +2183,9 @@ export async function serveManualReviewShowMedia(req, res) {
       return res.status(400).json({ error: "invalid_pending_upload" });
     }
 
-    const stat = await fsp.stat(filePath).catch(() => null);
-    if (!stat?.isFile()) return res.status(404).json({ error: "not_found" });
-
     res.setHeader("Content-Type", mimeTypeFromFilename(pendingUploadId));
     res.setHeader("Content-Disposition", `inline; filename="${pendingUploadId.replace(/"/g, "")}"`);
-    return res.sendFile(filePath);
+    return await sendMediaFile(req, res, filePath);
   } catch (err) {
     logRequestError(req, err, "Serving manual review show media failed");
     return res.status(500).json({ error: "server_error" });
@@ -1592,7 +2240,7 @@ export async function serveShowMedia(req, res) {
       "Content-Disposition",
       `${disposition}; filename="${safeOriginalName(media.original_filename || media.filename).replace(/"/g, "")}"`
     );
-    return res.sendFile(path.resolve(filePath));
+    return await sendMediaFile(req, res, filePath);
   } catch (err) {
     logRequestError(req, err, "Serving show media failed");
     return res.status(500).json({ error: "server_error" });

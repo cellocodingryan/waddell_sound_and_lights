@@ -21,13 +21,18 @@ import {
   autoMatchShowMedia,
   checkAutoMatchMediaDuplicates,
   cleanupShowMedia,
+  compressAllShowMedia,
+  compressShowMedia,
+  compressSingleShowMedia,
   deleteShowMedia,
   discardManualReviewShowMedia,
+  getShowMediaCompressionJob,
   listShowMedia,
   mediaUpload,
   resolveManualReviewShowMedia,
   serveManualReviewShowMedia,
   serveShowMedia,
+  uploadShowMediaChunk,
   uploadShowMedia,
 } from "./media.controller.js";
 import {
@@ -47,6 +52,8 @@ showsRouter.post("/", requireAuth, createShow);
 showsRouter.post("/media/auto-match/check-duplicates", requireAuth, checkAutoMatchMediaDuplicates);
 showsRouter.post("/media/audit-duplicates", requireAuth, auditDuplicateShowMedia);
 showsRouter.post("/media/cleanup", requireAuth, cleanupShowMedia);
+showsRouter.post("/media/compress", requireAuth, compressAllShowMedia);
+showsRouter.get("/media/compress/:jobId", requireAuth, getShowMediaCompressionJob);
 showsRouter.post("/media/auto-match", requireAuth, mediaUpload.array("media"), autoMatchShowMedia);
 showsRouter.post("/media/auto-match/chunk", requireAuth, mediaUpload.single("chunk"), autoMatchShowMediaChunk);
 showsRouter.post("/media/auto-match/folder", requireAuth, autoMatchShowMediaFolder);
@@ -63,8 +70,11 @@ showsRouter.put("/:id/event-page", requireAuth, updateShowEventPage);
 showsRouter.delete("/:id/event-page", requireAuth, deleteShowEventPage);
 showsRouter.get("/:id/media", requireAuth, listShowMedia);
 showsRouter.post("/:id/media", requireAuth, mediaUpload.array("media"), uploadShowMedia);
+showsRouter.post("/:id/media/chunk", requireAuth, mediaUpload.single("chunk"), uploadShowMediaChunk);
+showsRouter.post("/:id/media/compress", requireAuth, compressShowMedia);
 showsRouter.get("/:id/media/:mediaId/content", requireAuth, serveShowMedia);
 showsRouter.get("/:id/media/:mediaId/download", requireAuth, serveShowMedia);
+showsRouter.post("/:id/media/:mediaId/compress", requireAuth, compressSingleShowMedia);
 showsRouter.delete("/:id/media/:mediaId", requireAuth, deleteShowMedia);
 showsRouter.post("/:id/labor-clock", requireAuth, clockShowLabor);
 showsRouter.patch("/:id", requireAuth, updateShow);

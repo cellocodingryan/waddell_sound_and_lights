@@ -1,4 +1,5 @@
 import path from "path";
+import fsp from "fs/promises";
 import { fileURLToPath } from "url";
 import { pool } from "../db/pool.js";
 import { logRequestError } from "../utils/logging.js";
@@ -495,6 +496,30 @@ function safeOriginalName(value) {
   return basename || "event-photo";
 }
 
+async function sendEventPageMediaFile(req, res, filePath) {
+  const resolvedPath = path.resolve(filePath);
+  const stat = await fsp.stat(resolvedPath).catch((err) => {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!stat?.isFile()) return res.status(404).json({ error: "not_found" });
+
+  res.setHeader("Cache-Control", "no-cache");
+  return res.sendFile(resolvedPath, (err) => {
+    if (!err) return;
+
+    if (err?.status === 416 || err?.statusCode === 416 || err?.name === "RangeNotSatisfiableError") {
+      if (res.headersSent) return res.end();
+      res.setHeader("Content-Range", `bytes */${stat.size}`);
+      return res.status(416).end();
+    }
+
+    if (res.headersSent) return;
+    logRequestError(req, err, "Serving event page media file failed");
+    return res.status(err?.statusCode || err?.status || 500).json({ error: "server_error" });
+  });
+}
+
 function inferEventType(title = "") {
   const lower = title.toLowerCase();
   if (lower.includes("wedding")) return "Wedding";
@@ -870,7 +895,7 @@ export async function serveEventPageMedia(req, res) {
     const filePath = media.storage_path || path.join(uploadRoot, media.filename);
     res.setHeader("Content-Type", media.mime_type || "application/octet-stream");
     res.setHeader("Content-Disposition", `inline; filename="${safeOriginalName(media.original_filename || media.filename).replace(/"/g, "")}"`);
-    return res.sendFile(path.resolve(filePath));
+    return await sendEventPageMediaFile(req, res, filePath);
   } catch (err) {
     logRequestError(req, err, "Serving event page media failed");
     return res.status(500).json({ error: "server_error" });

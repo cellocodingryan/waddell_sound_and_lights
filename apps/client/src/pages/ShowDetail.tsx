@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Check, ChevronDown, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
+import { Archive, ArrowLeft, Check, ChevronDown, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
+import { useCompressionJobs, type CompressionJob } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
@@ -232,6 +233,7 @@ type MediaUpload = {
   uploaded_at: string;
   view_url: string;
   download_url: string;
+  compression_status?: "queued" | "started" | "finished" | "failed" | null;
 };
 
 type EventPage = {
@@ -336,6 +338,13 @@ const scheduleItemTypeOptions: Array<{ value: ScheduleItemType; label: string }>
   { value: "prep", label: "Prep" },
 ];
 
+const configuredShowMediaChunkMb = Number(import.meta.env.VITE_SHOW_MEDIA_UPLOAD_CHUNK_MB ?? import.meta.env.VITE_AUTO_MATCH_UPLOAD_CHUNK_MB);
+const showMediaChunkMb = Number.isFinite(configuredShowMediaChunkMb)
+  ? Math.min(128, Math.max(1, configuredShowMediaChunkMb))
+  : 32;
+const showMediaChunkBytes = showMediaChunkMb * 1024 * 1024;
+const showMediaChunkUploadAttempts = 3;
+
 function toDatetimeLocal(value: string | null | undefined) {
   if (!value) return "";
   const date = new Date(value);
@@ -375,6 +384,44 @@ function timestampFromFile(file: File) {
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
 }
 
+function showMediaUploadIdForFile(file: File) {
+  const random = typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+  return `${random}-${file.name}-${file.size}`.replace(/[^\w-]/g, "-").slice(0, 80);
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function uploadErrorMessage(data: Record<string, unknown>, fallback: string) {
+  if (typeof data.message === "string" && data.message.trim()) return data.message;
+  if (typeof data.error === "string" && data.error.trim()) return `${fallback}: ${data.error}`;
+  return fallback;
+}
+
+function compressionJobFromResponse(data: Record<string, unknown>) {
+  const startedJob = data.compression_job as CompressionJob | undefined;
+  if (startedJob?.id) {
+    return startedJob;
+  }
+
+  if (data.summary || data.media) {
+    return {
+      id: "completed",
+      status: "completed",
+      total: Number((data.summary as { total?: unknown } | undefined)?.total ?? 0),
+      completed: Number((data.summary as { total?: unknown } | undefined)?.total ?? 0),
+      summary: data.summary as CompressionJob["summary"],
+      media: Array.isArray(data.media) ? data.media as MediaUpload[] : [],
+      error: null,
+    } satisfies CompressionJob;
+  }
+
+  throw new Error("Could not start media compression.");
+}
+
 function formatFileSize(value: number | null | undefined) {
   if (!value || value < 1) return "";
   if (value < 1024) return `${value} B`;
@@ -400,6 +447,10 @@ function isVideo(media: MediaUpload) {
 
 function isPdf(media: MediaUpload) {
   return media.mime_type === "application/pdf" || media.original_filename.toLowerCase().endsWith(".pdf");
+}
+
+function canCompressMedia(media: MediaUpload) {
+  return isImage(media) || isVideo(media);
 }
 
 function eventPageFormFromPage(page: EventPage | null): EventPageForm {
@@ -1180,6 +1231,7 @@ export default function ShowDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, loading: authLoading } = useAuth();
+  const { startTracking, applyMediaStatuses } = useCompressionJobs();
   const [form, setForm] = useState<ShowForm>(emptyForm);
   const [parameters, setParameters] = useState<ShowParameter[]>([]);
   const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
@@ -1198,6 +1250,8 @@ export default function ShowDetailPage() {
   const [createdAt, setCreatedAt] = useState("");
   const [mediaUploads, setMediaUploads] = useState<MediaUpload[]>([]);
   const [mediaUploading, setMediaUploading] = useState(false);
+  const [mediaCompressing, setMediaCompressing] = useState(false);
+  const [mediaCompressingId, setMediaCompressingId] = useState<string | null>(null);
   const [mediaDeleteId, setMediaDeleteId] = useState<string | null>(null);
   const [mediaDeleteConfirmation, setMediaDeleteConfirmation] = useState("");
   const [mediaDeletingId, setMediaDeletingId] = useState<string | null>(null);
@@ -1298,6 +1352,7 @@ export default function ShowDetailPage() {
   const mediaSummary = mediaUploads.length === 0
     ? "No media attached."
     : `${mediaUploads.length} file${mediaUploads.length === 1 ? "" : "s"} attached.`;
+  const visibleMediaUploads = useMemo(() => applyMediaStatuses(mediaUploads), [applyMediaStatuses, mediaUploads]);
   const imageMediaUploads = mediaUploads.filter(isImage);
   const selectedEventPageMedia = eventPageForm.media_upload_ids
     .map((mediaId) => imageMediaUploads.find((media) => media.id === mediaId))
@@ -1778,6 +1833,14 @@ export default function ShowDetailPage() {
     });
   }
 
+  function setMediaCompressionStatus(mediaIds: string[], status: MediaUpload["compression_status"]) {
+    if (mediaIds.length === 0) return;
+    const ids = new Set(mediaIds);
+    setMediaUploads((current) => current.map((media) => (
+      ids.has(media.id) ? { ...media, compression_status: status } : media
+    )));
+  }
+
   async function uploadMediaFiles(files: FileList | null) {
     if (!id || !files || files.length === 0) return;
 
@@ -1786,26 +1849,93 @@ export default function ShowDetailPage() {
     setSavedMessage(null);
 
     const selectedFiles = Array.from(files);
-    const body = new FormData();
-    selectedFiles.forEach((file) => body.append("media", file));
-    body.append("taken_at", JSON.stringify(selectedFiles.map(timestampFromFile)));
+    const directFiles = selectedFiles.filter((file) => file.size <= showMediaChunkBytes);
+    const chunkedFiles = selectedFiles.filter((file) => file.size > showMediaChunkBytes);
 
     try {
-      const res = await fetch(`/api/shows/${id}/media`, {
-        method: "POST",
-        credentials: "include",
-        body,
-      });
-      const data = await res.json().catch(() => ({}));
+      const uploadedMedia: MediaUpload[] = [];
 
-      if (!res.ok) {
-        setError(data.error ? `Could not upload media: ${data.error}` : "Could not upload media.");
-        return;
+      if (directFiles.length > 0) {
+        const body = new FormData();
+        directFiles.forEach((file) => body.append("media", file));
+        body.append("taken_at", JSON.stringify(directFiles.map(timestampFromFile)));
+
+        const res = await fetch(`/api/shows/${id}/media`, {
+          method: "POST",
+          credentials: "include",
+          body,
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+          setError(uploadErrorMessage(data, "Could not upload media"));
+          return;
+        }
+
+        uploadedMedia.push(...((data.media ?? []) as MediaUpload[]));
       }
 
-      const media = (data.media ?? []) as MediaUpload[];
-      mergeMediaUploads(media);
-      if (!eventPage && media.some(isImage)) {
+      for (const file of chunkedFiles) {
+        const totalChunks = Math.ceil(file.size / showMediaChunkBytes);
+        const uploadId = showMediaUploadIdForFile(file);
+
+        for (let index = 0; index < totalChunks; index += 1) {
+          const start = index * showMediaChunkBytes;
+          const end = Math.min(file.size, start + showMediaChunkBytes);
+          const body = new FormData();
+          body.append("chunk", file.slice(start, end), file.name);
+          body.append("upload_id", uploadId);
+          body.append("chunk_index", String(index));
+          body.append("total_chunks", String(totalChunks));
+          body.append("original_filename", file.name);
+          body.append("mime_type", file.type || "application/octet-stream");
+          body.append("taken_at", timestampFromFile(file));
+
+          let uploaded = false;
+          for (let attempt = 1; attempt <= showMediaChunkUploadAttempts; attempt += 1) {
+            let res: Response;
+            let data: Record<string, unknown>;
+            try {
+              res = await fetch(`/api/shows/${id}/media/chunk`, {
+                method: "POST",
+                credentials: "include",
+                body,
+              });
+              data = await res.json().catch(() => ({}));
+            } catch {
+              if (attempt < showMediaChunkUploadAttempts) {
+                await wait(750 * attempt);
+                continue;
+              }
+              throw new Error("chunk_upload_network_error");
+            }
+
+            if (res.status === 499 && attempt < showMediaChunkUploadAttempts) {
+              await wait(750 * attempt);
+              continue;
+            }
+
+            if (!res.ok) {
+              setError(uploadErrorMessage(data, `Could not upload ${file.name} chunk ${index + 1} of ${totalChunks}`));
+              return;
+            }
+
+            uploaded = true;
+            if (data.complete) {
+              uploadedMedia.push(...((data.media ?? []) as MediaUpload[]));
+            }
+            break;
+          }
+
+          if (!uploaded) {
+            setError(`Could not upload ${file.name} chunk ${index + 1} of ${totalChunks}.`);
+            return;
+          }
+        }
+      }
+
+      mergeMediaUploads(uploadedMedia);
+      if (!eventPage && uploadedMedia.some(isImage)) {
         const eventPageRes = await fetch(`/api/shows/${id}/event-page`, { credentials: "include" });
         if (eventPageRes.ok) {
           const eventPageData = await eventPageRes.json();
@@ -1814,11 +1944,95 @@ export default function ShowDetailPage() {
           setEventPageForm(eventPageFormFromPage(page));
         }
       }
-      setSavedMessage(`Uploaded ${media.length} media file${media.length === 1 ? "" : "s"}.`);
+      setSavedMessage(`Uploaded ${uploadedMedia.length} media file${uploadedMedia.length === 1 ? "" : "s"}.`);
     } catch {
       setError("Unable to reach the server.");
     } finally {
       setMediaUploading(false);
+    }
+  }
+
+  async function compressShowMedia() {
+    if (!id || mediaCompressing || mediaUploads.length === 0) return;
+
+    setMediaCompressing(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/media/compress`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not compress media: ${data.error}` : "Could not compress media.");
+        return;
+      }
+
+      const startedJob = data.compression_job as CompressionJob | undefined;
+      if (startedJob?.id) {
+        setMediaCompressionStatus(startedJob.media_ids ?? [], startedJob.status === "running" ? "started" : "queued");
+        startTracking(startedJob);
+        setSavedMessage(`Compression queued for ${startedJob.total} file${startedJob.total === 1 ? "" : "s"}.`);
+        return;
+      }
+
+      const job = await compressionJobFromResponse(data);
+      mergeMediaUploads(((job.media ?? []) as MediaUpload[]).map((media) => ({ ...media, compression_status: "finished" })));
+      const summary = job.summary ?? {};
+      const savedSize = formatFileSize(summary.saved_bytes ?? 0) || "0 B";
+      setSavedMessage(`Compressed ${summary.compressed ?? 0} file${summary.compressed === 1 ? "" : "s"} and saved ${savedSize}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to reach the server.");
+    } finally {
+      setMediaCompressing(false);
+    }
+  }
+
+  async function compressSingleMedia(media: MediaUpload) {
+    if (!id || mediaCompressingId || !canCompressMedia(media)) return;
+
+    setMediaCompressingId(media.id);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/media/${media.id}/compress`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not compress media: ${data.error}` : "Could not compress media.");
+        return;
+      }
+
+      const startedJob = data.compression_job as CompressionJob | undefined;
+      if (startedJob?.id) {
+        setMediaCompressionStatus(startedJob.media_ids ?? [media.id], startedJob.status === "running" ? "started" : "queued");
+        startTracking({ ...startedJob, media_ids: startedJob.media_ids ?? [media.id] });
+        setSavedMessage("Compression queued.");
+        return;
+      }
+
+      const job = await compressionJobFromResponse(data);
+      mergeMediaUploads(((job.media ?? []) as MediaUpload[]).map((media) => ({ ...media, compression_status: "finished" })));
+      const summary = job.summary ?? {};
+      const savedSize = formatFileSize(summary.saved_bytes ?? 0) || "0 B";
+      if ((summary.compressed ?? 0) > 0) {
+        setSavedMessage(`Compressed media and saved ${savedSize}.`);
+      } else if ((summary.skipped ?? 0) > 0) {
+        setSavedMessage("Media was already small enough or cannot be compressed further.");
+      } else {
+        setError("Could not compress media.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to reach the server.");
+    } finally {
+      setMediaCompressingId(null);
     }
   }
 
@@ -3160,6 +3374,15 @@ export default function ShowDetailPage() {
                       }}
                     />
                   </label>
+                  <button
+                    type="button"
+                    onClick={() => void compressShowMedia()}
+                    disabled={mediaCompressing || mediaUploads.length === 0}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {mediaCompressing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
+                    Compress show media
+                  </button>
                   <Link
                     to="/shows/media/auto-match"
                     className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
@@ -3170,18 +3393,20 @@ export default function ShowDetailPage() {
                 </div>
               </div>
 
-              {mediaUploads.length === 0 ? (
+              {visibleMediaUploads.length === 0 ? (
                 <div className="mt-4 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
                   No media attached yet.
                 </div>
               ) : (
                 <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {mediaUploads.map((media) => {
+                  {visibleMediaUploads.map((media) => {
                     const fileSize = formatFileSize(media.byte_size);
                     const title = media.original_filename || media.filename;
                     const confirmingDelete = mediaDeleteId === media.id;
                     const deleting = mediaDeletingId === media.id;
+                    const compressing = mediaCompressingId === media.id;
                     const deleteEnabled = mediaDeleteConfirmation === "DELETE MEDIA";
+                    const compressionStatus = media.compression_status;
 
                     return (
                       <article key={media.id} className="overflow-hidden rounded-xl border border-white/15 bg-black/20">
@@ -3227,6 +3452,25 @@ export default function ShowDetailPage() {
                               <div className="mt-1 text-xs text-white/45">
                                 {formatMediaDate(media.taken_at || media.uploaded_at)}{fileSize ? ` · ${fileSize}` : ""}
                               </div>
+                              {compressionStatus && (
+                                <div className={`mt-2 inline-flex rounded-full border px-2 py-0.5 text-[11px] ${
+                                  compressionStatus === "failed"
+                                    ? "border-red-300/30 bg-red-500/10 text-red-100"
+                                    : compressionStatus === "finished"
+                                      ? "border-emerald-300/30 bg-emerald-400/10 text-emerald-100"
+                                      : compressionStatus === "started"
+                                        ? "border-amber-300/30 bg-amber-400/10 text-amber-100"
+                                        : "border-sky-300/30 bg-sky-400/10 text-sky-100"
+                                }`}>
+                                  {compressionStatus === "queued"
+                                    ? "Compression queued"
+                                    : compressionStatus === "started"
+                                      ? "Compression started"
+                                      : compressionStatus === "finished"
+                                        ? "Compression finished"
+                                        : "Compression failed"}
+                                </div>
+                              )}
                             </div>
                           </div>
 
@@ -3247,6 +3491,17 @@ export default function ShowDetailPage() {
                               <Download className="h-3.5 w-3.5" />
                               Download
                             </a>
+                            {canCompressMedia(media) && (
+                              <button
+                                type="button"
+                                onClick={() => void compressSingleMedia(media)}
+                                disabled={Boolean(mediaCompressingId) || mediaCompressing}
+                                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {compressing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Archive className="h-3.5 w-3.5" />}
+                                Compress
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => confirmingDelete ? cancelMediaDelete() : beginMediaDelete(media.id)}
