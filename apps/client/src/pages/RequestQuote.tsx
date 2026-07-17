@@ -1,39 +1,84 @@
 // src/pages/RequestQuote.tsx
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mail, MapPin, Info, Loader2, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { PACKAGES } from "../data/packages";
 import SEO from "../components/SEO";
 
-type Form = {
-  name: string;
-  email: string;
-  phone: string;
-  date: string;
-  location: string;
-  service: "sound" | "lighting" | "both";
-  pkg: "essentials" | "lights-sound" | "showcase" | "custom";
-  audience: string;
-  notes: string;
-  company?: string; // honeypot
+type QuoteParameterOption = {
+  id: number | string;
+  key: string;
+  value: string;
+  label: string;
+  sort_order: number;
 };
 
-const init: Form = {
-  name: "",
-  email: "",
-  phone: "",
-  date: "",
-  location: "",
-  service: "both",
-  pkg: "essentials",
-  audience: "",
-  notes: "",
-  company: "",
+type QuoteParameter = {
+  id: number | string;
+  key: string;
+  label: string;
+  description: string | null;
+  data_type: "text" | "date" | "int" | "bool" | "json" | "select" | "multi_select";
+  is_required: boolean;
+  sort_order: number;
+  options: QuoteParameterOption[];
 };
+
+type Form = Record<string, string>;
+
+const fallbackParameters: QuoteParameter[] = [
+  { id: "name", key: "name", label: "Name", description: null, data_type: "text", is_required: true, sort_order: 10, options: [] },
+  { id: "email", key: "email", label: "Email", description: null, data_type: "text", is_required: true, sort_order: 20, options: [] },
+  { id: "phone", key: "phone", label: "Phone", description: null, data_type: "text", is_required: false, sort_order: 30, options: [] },
+  { id: "date", key: "date", label: "Event date", description: null, data_type: "date", is_required: true, sort_order: 40, options: [] },
+  { id: "location", key: "location", label: "Location / Venue", description: null, data_type: "text", is_required: true, sort_order: 50, options: [] },
+  {
+    id: "service",
+    key: "service",
+    label: "Service",
+    description: null,
+    data_type: "select",
+    is_required: false,
+    sort_order: 60,
+    options: [
+      { id: "sound", key: "service:sound", value: "sound", label: "Sound", sort_order: 10 },
+      { id: "lighting", key: "service:lighting", value: "lighting", label: "Lighting", sort_order: 20 },
+      { id: "both", key: "service:both", value: "both", label: "Both", sort_order: 30 },
+    ],
+  },
+  {
+    id: "pkg",
+    key: "pkg",
+    label: "Package",
+    description: null,
+    data_type: "select",
+    is_required: false,
+    sort_order: 70,
+    options: [
+      { id: "essentials", key: "pkg:essentials", value: "essentials", label: "Essentials", sort_order: 10 },
+      { id: "lights-sound", key: "pkg:lights-sound", value: "lights-sound", label: "Lights + Sound", sort_order: 20 },
+      { id: "showcase", key: "pkg:showcase", value: "showcase", label: "Showcase", sort_order: 30 },
+      { id: "custom", key: "pkg:custom", value: "custom", label: "Custom", sort_order: 40 },
+    ],
+  },
+  { id: "audience", key: "audience", label: "Audience size", description: null, data_type: "text", is_required: false, sort_order: 80, options: [] },
+  { id: "notes", key: "notes", label: "Notes", description: null, data_type: "text", is_required: false, sort_order: 90, options: [] },
+];
+
+function formDefaults(parameters: QuoteParameter[]) {
+  return Object.fromEntries(
+    parameters.map((parameter) => [
+      parameter.key,
+      parameter.data_type === "select" ? parameter.options[0]?.value ?? "" : "",
+    ])
+  );
+}
 
 export default function RequestQuote() {
-  const [form, setForm] = useState<Form>(init);
+  const [parameters, setParameters] = useState<QuoteParameter[]>(fallbackParameters);
+  const [parametersLoading, setParametersLoading] = useState(true);
+  const [form, setForm] = useState<Form>(() => formDefaults(fallbackParameters));
+  const [company, setCompany] = useState("");
   const [status, setStatus] = useState<
     | { state: "idle" }
     | { state: "submitting" }
@@ -41,16 +86,48 @@ export default function RequestQuote() {
     | { state: "error"; msg: string }
   >({ state: "idle" });
 
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadParameters() {
+      setParametersLoading(true);
+
+      try {
+        const res = await fetch("/api/quotes/parameters");
+        const data = await res.json();
+        const nextParameters = data.parameters?.length ? data.parameters : fallbackParameters;
+
+        if (!cancelled) {
+          setParameters(nextParameters);
+          setForm((current) => ({
+            ...formDefaults(nextParameters),
+            ...Object.fromEntries(
+              Object.entries(current).filter(([key]) => nextParameters.some((parameter: QuoteParameter) => parameter.key === key))
+            ),
+          }));
+        }
+      } catch {
+        if (!cancelled) setParameters(fallbackParameters);
+      } finally {
+        if (!cancelled) setParametersLoading(false);
+      }
+    }
+
+    loadParameters();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const disabled = useMemo(() => {
-    const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim());
-    return (
-      !form.name.trim() ||
-      !emailOk ||
-      !form.date.trim() ||
-      !form.location.trim() ||
-      status.state === "submitting"
-    );
-  }, [form, status.state]);
+    const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(form.email ?? "").trim());
+    const missingRequired = parameters.some((parameter) => (
+      parameter.is_required && !String(form[parameter.key] ?? "").trim()
+    ));
+
+    return !String(form.name ?? "").trim() || !emailOk || missingRequired || status.state === "submitting" || parametersLoading;
+  }, [form, parameters, parametersLoading, status.state]);
 
   const onChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
@@ -58,7 +135,7 @@ export default function RequestQuote() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (form.company) return; // honeypot
+    if (company) return; // honeypot
     setStatus({ state: "submitting" });
 
     const url = new URL("/api/quotes", window.location.origin);
@@ -70,18 +147,121 @@ export default function RequestQuote() {
       const r = await fetch(url.toString(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ parameters: form, company }),
       });
 
       if (r.ok || r.status === 204) {
         setStatus({ state: "success", msg: "Thanks—your request was sent." });
-        setForm(init);
+        setForm(formDefaults(parameters));
+        setCompany("");
       } else {
         setStatus({ state: "error", msg: "Could not send. Try again or email." });
       }
     } catch {
       setStatus({ state: "error", msg: "Network error. Try again later." });
     }
+  }
+
+  function renderParameter(parameter: QuoteParameter) {
+    const value = form[parameter.key] ?? "";
+    const commonProps = {
+      name: parameter.key,
+      value,
+      onChange,
+      required: parameter.is_required,
+    };
+    const wide = parameter.key === "location" || parameter.key === "notes" || parameter.data_type === "json" || parameter.data_type === "multi_select";
+
+    if (parameter.data_type === "select") {
+      return (
+        <Field key={parameter.key} label={parameter.label} required={parameter.is_required}>
+          <select className="input" {...commonProps}>
+            {!parameter.is_required && <option value="">Select one</option>}
+            {parameter.options.map((option) => (
+              <option key={option.id} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {parameter.description && <p className="text-xs text-white/55">{parameter.description}</p>}
+        </Field>
+      );
+    }
+
+    if (parameter.data_type === "multi_select") {
+      const selectedValues = value.split(",").map((item) => item.trim()).filter(Boolean);
+
+      return (
+        <Field key={parameter.key} label={parameter.label} required={parameter.is_required} className={wide ? "md:col-span-2" : ""}>
+          <select
+            className="input min-h-28"
+            name={parameter.key}
+            multiple
+            value={selectedValues}
+            required={parameter.is_required}
+            onChange={(event) => {
+              const nextValue = Array.from(event.target.selectedOptions)
+                .map((option) => option.value)
+                .join(",");
+              setForm((current) => ({ ...current, [parameter.key]: nextValue }));
+            }}
+          >
+            {parameter.options.map((option) => (
+              <option key={option.id} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {parameter.description && <p className="text-xs text-white/55">{parameter.description}</p>}
+        </Field>
+      );
+    }
+
+    if (parameter.data_type === "bool") {
+      return (
+        <label key={parameter.key} className="flex items-center justify-between gap-4 rounded-xl border border-white/15 bg-black/30 px-3 py-3 text-sm text-white/80">
+          <span>
+            <span className="block">{parameter.label}</span>
+            {parameter.description && <span className="mt-1 block text-xs text-white/55">{parameter.description}</span>}
+          </span>
+          <input
+            type="checkbox"
+            name={parameter.key}
+            checked={value === "true"}
+            onChange={(event) => setForm((current) => ({ ...current, [parameter.key]: event.target.checked ? "true" : "" }))}
+            className="h-4 w-4 shrink-0 accent-white"
+          />
+        </label>
+      );
+    }
+
+    if (parameter.data_type === "json" || parameter.key === "notes") {
+      return (
+        <Field key={parameter.key} label={parameter.label} required={parameter.is_required} className="md:col-span-2">
+          <textarea
+            className="input min-h-[120px]"
+            {...commonProps}
+            placeholder={parameter.description ?? undefined}
+          />
+        </Field>
+      );
+    }
+
+    return (
+      <Field key={parameter.key} label={parameter.label} required={parameter.is_required} className={wide ? "md:col-span-2" : ""}>
+        <div className="relative">
+          <input
+            className={`input ${parameter.key === "location" ? "pr-9" : ""}`}
+            type={parameter.data_type === "date" ? "date" : parameter.data_type === "int" ? "number" : parameter.key === "email" ? "email" : "text"}
+            {...commonProps}
+            placeholder={parameter.description ?? undefined}
+          />
+          {parameter.key === "location" && (
+            <MapPin className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-white/60" />
+          )}
+        </div>
+      </Field>
+    );
   }
 
   return (
@@ -152,88 +332,18 @@ export default function RequestQuote() {
           <div className="grid gap-6 lg:grid-cols-[1.1fr,1fr]">
             {/* Form */}
             <form onSubmit={submit} noValidate className="rounded-2xl border border-white/15 bg-black/30 p-5 backdrop-blur grid gap-4">
-              <input name="company" value={form.company} onChange={onChange} className="hidden" tabIndex={-1} />
+              <input name="company" value={company} onChange={(event) => setCompany(event.target.value)} className="hidden" tabIndex={-1} />
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <Field label="Name" required>
-                  <input className="input" name="name" value={form.name} onChange={onChange} required placeholder="Your name" />
-                </Field>
-                <Field label="Email" required>
-                  <input className="input" type="email" name="email" value={form.email} onChange={onChange} required placeholder="you@example.com" />
-                </Field>
-                <Field label="Phone">
-                  <input className="input" name="phone" value={form.phone} onChange={onChange} placeholder="Optional" />
-                </Field>
-
-                {/* Event Date with right icon */}
-                <Field label="Event date" required>
-                  <div className="relative">
-                    <input
-                      className="input pr-9"
-                      type="date"
-                      name="date"
-                      value={form.date}
-                      onChange={onChange}
-                      required
-                    />
-                    {/* <CalendarDays className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-white/60" /> */}
-                  </div>
-                </Field>
-
-                {/* Location with right icon */}
-                <Field label="Location / Venue" required className="md:col-span-2">
-                  <div className="relative">
-                    <input
-                      className="input pr-9"
-                      name="location"
-                      value={form.location}
-                      onChange={onChange}
-                      placeholder="City, venue, or address"
-                      required
-                    />
-                    <MapPin className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-white/60" />
-                  </div>
-                </Field>
-              </div>
-
-              <div className="grid gap-4 md:grid-cols-3">
-                <Field label="Service">
-                  <select className="input" name="service" value={form.service} onChange={onChange}>
-                    <option value="sound">Sound</option>
-                    <option value="lighting">Lighting</option>
-                    <option value="both">Both</option>
-                  </select>
-                </Field>
-                <Field label="Package">
-                  <select
-                    className="input"
-                    name="pkg"
-                    value={form.pkg}
-                    onChange={onChange}
-                  >
-                    {PACKAGES.map((pkg) => (
-                      <option key={pkg.id} value={pkg.id}>
-                        {pkg.name}
-                      </option>
-                    ))}
-                    <option value="custom">Custom</option>
-                  </select>
-                </Field>
-
-                <Field label="Audience size">
-                  <input className="input" name="audience" value={form.audience} onChange={onChange} placeholder="e.g., 50–100" />
-                </Field>
-              </div>
-
-              <Field label="Notes">
-                <textarea
-                  className="input min-h-[120px]"
-                  name="notes"
-                  value={form.notes}
-                  onChange={onChange}
-                  placeholder="Schedule, load-in limits, stage size, mic count, etc."
-                />
-              </Field>
+              {parametersLoading ? (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading quote fields
+                </div>
+              ) : (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {parameters.map((parameter) => renderParameter(parameter))}
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <button

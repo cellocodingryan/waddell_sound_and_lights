@@ -13,48 +13,145 @@ import {
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
 
-const allowedService = new Set(["sound", "lighting", "both"]);
-const allowedPkg = new Set(["essentials", "lights-sound", "showcase", "custom"]);
+function optionValue(parameterKey, optionKey) {
+  const prefix = `${parameterKey}:`;
+  return optionKey.startsWith(prefix) ? optionKey.slice(prefix.length) : optionKey;
+}
+
+async function selectActiveQuoteParameters(client = pool) {
+  const result = await client.query(`
+    select
+      spd.id,
+      spd.key,
+      spd.label,
+      spd.description,
+      spd.data_type,
+      spd.is_required,
+      spd.sort_order,
+      coalesce(
+        json_agg(
+          json_build_object(
+            'id', options.id,
+            'key', options.key,
+            'label', options.label,
+            'sort_order', options.sort_order
+          )
+          order by options.sort_order, options.label
+        ) filter (where options.id is not null),
+        '[]'::json
+      ) as options
+    from show_parameter_definitions spd
+    left join show_parameter_definitions options
+      on options.parent_id = spd.id
+      and options.is_active = true
+    where spd.parent_id is null
+      and spd.is_active = true
+    group by spd.id
+    order by spd.sort_order, spd.label
+  `);
+
+  return result.rows;
+}
+
+function publicParameter(parameter) {
+  return {
+    id: parameter.id,
+    key: parameter.key,
+    label: parameter.label,
+    description: parameter.description,
+    data_type: parameter.data_type,
+    is_required: parameter.is_required,
+    sort_order: parameter.sort_order,
+    options: (parameter.options ?? []).map((option) => ({
+      id: option.id,
+      key: option.key,
+      value: optionValue(parameter.key, option.key),
+      label: option.label,
+      sort_order: option.sort_order,
+    })),
+  };
+}
+
+function normalizeParameterValues(body = {}) {
+  const source = body.parameters && typeof body.parameters === "object" && !Array.isArray(body.parameters)
+    ? body.parameters
+    : body;
+
+  return Object.fromEntries(
+    Object.entries(source).map(([key, value]) => [key, cleanText(value)])
+  );
+}
+
+function validateParameterValues(parameters, values) {
+  for (const parameter of parameters) {
+    const value = cleanText(values[parameter.key]);
+    if (parameter.is_required && !value) {
+      return { error: "missing_required_parameter", key: parameter.key };
+    }
+
+    if (!value || !["select", "multi_select"].includes(parameter.data_type)) continue;
+
+    const allowedValues = new Set(
+      (parameter.options ?? []).map((option) => optionValue(parameter.key, option.key))
+    );
+    const selectedValues = parameter.data_type === "multi_select"
+      ? value.split(",").map((item) => item.trim()).filter(Boolean)
+      : [value];
+
+    if (selectedValues.some((selectedValue) => !allowedValues.has(selectedValue))) {
+      return { error: "invalid_parameter_value", key: parameter.key };
+    }
+  }
+
+  return { ok: true };
+}
+
+export async function listQuoteParameters(_req, res) {
+  try {
+    const parameters = await selectActiveQuoteParameters();
+    return res.json({ parameters: parameters.map(publicParameter) });
+  } catch (err) {
+    return res.status(500).json({ error: "server_error" });
+  }
+}
 
 export async function createQuoteRequest(req, res) {
   const body = req.body ?? {};
+  const submittedParameters = normalizeParameterValues(body);
 
-  const name = cleanText(body.name);
-  const email = cleanText(body.email);
-  const phone = cleanText(body.phone);
-  const date = cleanText(body.date);
-  const location = cleanText(body.location);
-  const service = cleanText(body.service) || "both";
-  const pkg = cleanText(body.pkg) || "essentials";
-  const audience = cleanText(body.audience);
-  const notes = cleanText(body.notes);
+  const name = cleanText(submittedParameters.name);
+  const email = cleanText(submittedParameters.email);
+  const phone = cleanText(submittedParameters.phone);
+  const date = cleanText(submittedParameters.date);
+  const location = cleanText(submittedParameters.location);
+  const service = cleanText(submittedParameters.service);
+  const pkg = cleanText(submittedParameters.pkg);
   const company = cleanText(body.company);
-  const quoteSummarySubject = `Quote request from ${name}`;
-  const quoteSummaryBody = [
-    `Name: ${name}`,
-    `Email: ${email}`,
-    `Phone: ${phone || "Not provided"}`,
-    `Date: ${date}`,
-    `Location: ${location}`,
-    `Service: ${service}`,
-    `Package: ${pkg}`,
-    `Audience: ${audience || "Not provided"}`,
-    `Notes: ${notes || "None"}`,
-  ].join("\n");
 
   if (company) return res.status(204).end();
 
-  if (!name || !isEmail(email) || !date || !location) {
-    return res.status(400).json({ error: "invalid_input" });
-  }
-
-  if (!allowedService.has(service) || !allowedPkg.has(pkg)) {
+  if (!name || !isEmail(email)) {
     return res.status(400).json({ error: "invalid_input" });
   }
 
   const client = await pool.connect();
   try {
     await client.query("begin");
+
+    const parameterDefinitions = await selectActiveQuoteParameters(client);
+    const validation = validateParameterValues(parameterDefinitions, submittedParameters);
+    if (validation.error) {
+      await client.query("rollback");
+      return res.status(400).json(validation);
+    }
+
+    const quoteSummarySubject = `Quote request from ${name}`;
+    const quoteSummaryBody = parameterDefinitions
+      .map((parameter) => {
+        const value = cleanText(submittedParameters[parameter.key]);
+        return `${parameter.label}: ${value || "Not provided"}`;
+      })
+      .join("\n");
 
     const showIns = await client.query(
       `insert into shows default values returning id, created_at`
@@ -70,61 +167,26 @@ export async function createQuoteRequest(req, res) {
     });
     await replaceShowClients(client, showId, [clientUserId]);
 
-    const keys = [
-      "name",
-      "email",
-      "phone",
-      "date",
-      "location",
-      "service",
-      "pkg",
-      "audience",
-      "notes",
-    ];
-
-    const defs = await client.query(
-      `select id, key from show_parameter_definitions where parent_id is null and key = any($1::text[])`,
-      [keys]
-    );
-
-    const idByKey = new Map(defs.rows.map((r) => [r.key, r.id]));
-
-    for (const k of keys) {
-      if (!idByKey.has(k)) {
-        await client.query("rollback");
-        return res.status(500).json({ error: "schema_not_seeded", missing: k });
-      }
-    }
-
-    const values = [
-      ["name", name],
-      ["email", email],
-      ["phone", phone],
-      ["date", date],
-      ["location", location],
-      ["service", service],
-      ["pkg", pkg],
-      ["audience", audience],
-      ["notes", notes],
-    ];
-
-    const requiredKeys = new Set(["name", "email", "date", "location", "service", "pkg"]);
-    const rowsToInsert = values.filter(([k, v]) => requiredKeys.has(k) || (v && v.length));
+    const rowsToInsert = parameterDefinitions
+      .map((parameter) => [parameter.id, cleanText(submittedParameters[parameter.key])])
+      .filter(([, value]) => value);
 
     const params = [];
     const placeholders = [];
     let i = 1;
 
-    for (const [k, v] of rowsToInsert) {
-      params.push(showId, idByKey.get(k), String(v));
+    for (const [parameterId, value] of rowsToInsert) {
+      params.push(showId, parameterId, String(value));
       placeholders.push(`($${i++}, $${i++}, $${i++})`);
     }
 
-    await client.query(
-      `insert into show_parameter_values (show_id, parameter_id, value)
-       values ${placeholders.join(", ")}`,
-      params
-    );
+    if (placeholders.length > 0) {
+      await client.query(
+        `insert into show_parameter_values (show_id, parameter_id, value)
+         values ${placeholders.join(", ")}`,
+        params
+      );
+    }
 
     await client.query("commit");
 
@@ -155,10 +217,10 @@ export async function createQuoteRequest(req, res) {
           heading: "New quote request received",
           lines: [
             `From: ${name} <${email}>`,
-            `Date: ${date}`,
-            `Location: ${location}`,
-            `Service: ${service}`,
-            `Package: ${pkg}`,
+            ...(date ? [`Date: ${date}`] : []),
+            ...(location ? [`Location: ${location}`] : []),
+            ...(service ? [`Service: ${service}`] : []),
+            ...(pkg ? [`Package: ${pkg}`] : []),
             `Filtered: ${spamAssessment.blocked ? "Yes" : "No"}`,
           ],
           messageId: quoteMessage.id,

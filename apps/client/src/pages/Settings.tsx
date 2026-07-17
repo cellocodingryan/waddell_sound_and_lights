@@ -12,12 +12,15 @@ import {
   Camera,
   CheckCircle2,
   DollarSign,
+  EyeOff,
+  GripVertical,
   Loader2,
   MapPin,
   Package,
   Plus,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Settings as SettingsIcon,
   Trash2,
   Unlink,
@@ -33,7 +36,7 @@ type CalendarStatus = {
   calendar_summary?: string;
 };
 
-type SettingsTab = "integrations" | "labor-rates" | "inventory" | "packages" | "venues" | "clients";
+type SettingsTab = "integrations" | "show-parameters" | "labor-rates" | "inventory" | "packages" | "venues" | "clients";
 
 type LaborRate = {
   id: string;
@@ -200,6 +203,50 @@ type ClientForm = {
   is_created: boolean;
 };
 
+type ShowParameterOption = {
+  id: number | string;
+  key: string;
+  label: string;
+  is_active: boolean;
+  sort_order: number;
+  usage_count: number;
+};
+
+type ShowParameter = {
+  id: number | string;
+  key: string;
+  label: string;
+  description: string | null;
+  data_type: string;
+  is_active: boolean;
+  is_required: boolean;
+  sort_order: number;
+  usage_count: number;
+  options: ShowParameterOption[];
+};
+
+type ShowParameterOptionForm = {
+  id: string | null;
+  key: string;
+  label: string;
+  is_active: boolean;
+  sort_order: string;
+  usage_count: number;
+};
+
+type ShowParameterForm = {
+  id: string | null;
+  key: string;
+  label: string;
+  description: string;
+  data_type: string;
+  is_active: boolean;
+  is_required: boolean;
+  sort_order: string;
+  usage_count: number;
+  options: ShowParameterOptionForm[];
+};
+
 const emptyLaborRateForm: LaborRateForm = {
   id: null,
   name: "",
@@ -257,6 +304,28 @@ const emptyClientForm: ClientForm = {
   company_name: "",
   phone: "",
   is_created: false,
+};
+
+const emptyShowParameterForm: ShowParameterForm = {
+  id: null,
+  key: "",
+  label: "",
+  description: "",
+  data_type: "text",
+  is_active: true,
+  is_required: false,
+  sort_order: "0",
+  usage_count: 0,
+  options: [],
+};
+
+const emptyShowParameterOptionForm: ShowParameterOptionForm = {
+  id: null,
+  key: "",
+  label: "",
+  is_active: true,
+  sort_order: "0",
+  usage_count: 0,
 };
 
 function joinValues(values: Array<string | number> | null | undefined) {
@@ -338,6 +407,28 @@ function clientToForm(client: Client): ClientForm {
     company_name: client.company_name ?? "",
     phone: client.phone ?? "",
     is_created: client.is_created,
+  };
+}
+
+function showParameterToForm(parameter: ShowParameter): ShowParameterForm {
+  return {
+    id: String(parameter.id),
+    key: parameter.key ?? "",
+    label: parameter.label ?? "",
+    description: parameter.description ?? "",
+    data_type: parameter.data_type ?? "text",
+    is_active: parameter.is_active ?? true,
+    is_required: parameter.is_required ?? false,
+    sort_order: String(parameter.sort_order ?? 0),
+    usage_count: parameter.usage_count ?? 0,
+    options: (parameter.options ?? []).map((option) => ({
+      id: String(option.id),
+      key: option.key ?? "",
+      label: option.label ?? "",
+      is_active: option.is_active ?? true,
+      sort_order: String(option.sort_order ?? 0),
+      usage_count: option.usage_count ?? 0,
+    })),
   };
 }
 
@@ -432,8 +523,44 @@ function clientPayload(form: ClientForm) {
   };
 }
 
+function showParameterPayload(form: ShowParameterForm) {
+  return {
+    key: form.key.trim(),
+    label: form.label.trim(),
+    description: form.description.trim(),
+    data_type: form.data_type,
+    is_active: form.is_active,
+    is_required: form.is_required,
+    sort_order: Number(form.sort_order || 0),
+  };
+}
+
+function showParameterOptionPayload(form: ShowParameterOptionForm) {
+  return {
+    key: form.key.trim(),
+    label: form.label.trim(),
+    is_active: form.is_active,
+    sort_order: Number(form.sort_order || 0),
+  };
+}
+
 function laborRateFormKey(rate: LaborRateForm, index: number) {
   return rate.id ?? `new-${index}`;
+}
+
+function showParameterFormKey(parameter: ShowParameterForm, index: number) {
+  return parameter.id ?? `new-${index}`;
+}
+
+function showParameterOptionFormKey(option: ShowParameterOptionForm, index: number) {
+  return option.id ?? `new-option-${index}`;
+}
+
+function reorderedList<T>(items: T[], fromIndex: number, toIndex: number) {
+  const next = [...items];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
 }
 
 function inventoryItemFormKey(item: InventoryItemForm, index: number) {
@@ -558,6 +685,14 @@ export default function SettingsPage() {
   const [disconnecting, setDisconnecting] = useState(false);
   const [syncingShows, setSyncingShows] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTab>("integrations");
+  const [showParameters, setShowParameters] = useState<ShowParameterForm[]>([]);
+  const [showParametersLoading, setShowParametersLoading] = useState(false);
+  const [showParametersSavingId, setShowParametersSavingId] = useState<string | null>(null);
+  const [showParametersMessage, setShowParametersMessage] = useState<string | null>(null);
+  const [expandedShowParameterId, setExpandedShowParameterId] = useState<string | null>(null);
+  const [draggingShowParameterId, setDraggingShowParameterId] = useState<string | null>(null);
+  const draggingShowParameterIdRef = useRef<string | null>(null);
+  const showParametersRef = useRef<ShowParameterForm[]>([]);
   const [laborRates, setLaborRates] = useState<LaborRateForm[]>([]);
   const [laborRatesLoading, setLaborRatesLoading] = useState(false);
   const [laborRatesSavingId, setLaborRatesSavingId] = useState<string | null>(null);
@@ -661,6 +796,41 @@ export default function SettingsPage() {
     }
 
     loadCalendarStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
+  useEffect(() => {
+    showParametersRef.current = showParameters;
+  }, [showParameters]);
+
+  useEffect(() => {
+    if (!user || authLoading) return;
+
+    let cancelled = false;
+
+    async function loadShowParameters() {
+      setShowParametersLoading(true);
+
+      try {
+        const res = await fetch("/api/show-parameters", {
+          credentials: "include",
+        });
+        const data = await res.json();
+
+        if (!cancelled) {
+          setShowParameters((data.parameters ?? []).map(showParameterToForm));
+        }
+      } catch {
+        if (!cancelled) setShowParametersMessage("Unable to load show parameters.");
+      } finally {
+        if (!cancelled) setShowParametersLoading(false);
+      }
+    }
+
+    loadShowParameters();
 
     return () => {
       cancelled = true;
@@ -892,6 +1062,243 @@ export default function SettingsPage() {
       setCalendarMessage("Unable to reach the server.");
     } finally {
       setSyncingShows(false);
+    }
+  }
+
+  function updateShowParameterForm(index: number, patch: Partial<ShowParameterForm>) {
+    setShowParameters((current) => current.map((parameter, parameterIndex) => (
+      parameterIndex === index ? { ...parameter, ...patch } : parameter
+    )));
+  }
+
+  function addShowParameter() {
+    setActiveTab("show-parameters");
+    setExpandedShowParameterId("new-0");
+    setShowParameters((current) => [{ ...emptyShowParameterForm, options: [] }, ...current]);
+  }
+
+  async function persistShowParameterOrder(nextParameters: ShowParameterForm[]) {
+    const persistedParameters = nextParameters.filter((parameter) => parameter.id);
+    if (persistedParameters.length === 0) return;
+
+    setShowParametersSavingId("order");
+    setShowParametersMessage(null);
+
+    try {
+      const res = await fetch("/api/show-parameters/order", {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: persistedParameters.map((parameter, index) => ({
+            id: parameter.id,
+            sort_order: (index + 1) * 10,
+          })),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setShowParametersMessage("Could not save parameter order.");
+        await refreshShowParameters();
+        return;
+      }
+
+      setShowParameters((data.parameters ?? []).map(showParameterToForm));
+      setShowParametersMessage("Show parameter order saved.");
+    } catch {
+      setShowParametersMessage("Unable to save parameter order.");
+      await refreshShowParameters();
+    } finally {
+      setShowParametersSavingId(null);
+      setDraggingShowParameterId(null);
+    }
+  }
+
+  function moveShowParameter(draggedKey: string, targetKey: string) {
+    if (draggedKey === targetKey) return;
+
+    setShowParameters((current) => {
+      const fromIndex = current.findIndex((parameter, index) => showParameterFormKey(parameter, index) === draggedKey);
+      const toIndex = current.findIndex((parameter, index) => showParameterFormKey(parameter, index) === targetKey);
+      if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return current;
+      const next = reorderedList(current, fromIndex, toIndex);
+      showParametersRef.current = next;
+      return next;
+    });
+  }
+
+  function finishShowParameterDrag() {
+    if (!draggingShowParameterIdRef.current) return;
+    draggingShowParameterIdRef.current = null;
+    setDraggingShowParameterId(null);
+    void persistShowParameterOrder(showParametersRef.current);
+  }
+
+  function addShowParameterOption(index: number) {
+    setShowParameters((current) => current.map((parameter, parameterIndex) => (
+      parameterIndex === index
+        ? { ...parameter, options: [...parameter.options, { ...emptyShowParameterOptionForm }] }
+        : parameter
+    )));
+  }
+
+  function updateShowParameterOptionForm(index: number, optionIndex: number, patch: Partial<ShowParameterOptionForm>) {
+    setShowParameters((current) => current.map((parameter, parameterIndex) => (
+      parameterIndex === index
+        ? {
+            ...parameter,
+            options: parameter.options.map((option, currentOptionIndex) => (
+              currentOptionIndex === optionIndex ? { ...option, ...patch } : option
+            )),
+          }
+        : parameter
+    )));
+  }
+
+  async function refreshShowParameters(expandedId?: string | null) {
+    const res = await fetch("/api/show-parameters", { credentials: "include" });
+    const data = await res.json();
+    setShowParameters((data.parameters ?? []).map(showParameterToForm));
+    if (expandedId !== undefined) setExpandedShowParameterId(expandedId);
+  }
+
+  async function saveShowParameter(index: number) {
+    const form = showParameters[index];
+    if (!form) return;
+
+    const parameterKey = showParameterFormKey(form, index);
+    setShowParametersSavingId(parameterKey);
+    setShowParametersMessage(null);
+
+    try {
+      const res = await fetch(form.id ? `/api/show-parameters/${form.id}` : "/api/show-parameters", {
+        method: form.id ? "PATCH" : "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(showParameterPayload(form)),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setShowParametersMessage(data.error ? `Could not save parameter: ${data.error}` : "Could not save parameter.");
+        return;
+      }
+
+      await refreshShowParameters(data.parameter?.id ? String(data.parameter.id) : null);
+      setShowParametersMessage("Show parameter saved.");
+    } catch {
+      setShowParametersMessage("Unable to reach the server.");
+    } finally {
+      setShowParametersSavingId(null);
+    }
+  }
+
+  async function deleteShowParameter(index: number) {
+    const form = showParameters[index];
+    if (!form) return;
+
+    if (!form.id) {
+      setShowParameters((current) => current.filter((_, parameterIndex) => parameterIndex !== index));
+      setExpandedShowParameterId(null);
+      return;
+    }
+
+    setShowParametersSavingId(form.id);
+    setShowParametersMessage(null);
+
+    try {
+      const res = await fetch(`/api/show-parameters/${form.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setShowParametersMessage("Could not remove parameter.");
+        return;
+      }
+
+      await refreshShowParameters(null);
+      setShowParametersMessage(data.hidden ? "Parameter is in use, so it was hidden for future shows." : "Show parameter removed.");
+    } catch {
+      setShowParametersMessage("Unable to reach the server.");
+    } finally {
+      setShowParametersSavingId(null);
+    }
+  }
+
+  async function saveShowParameterOption(index: number, optionIndex: number) {
+    const form = showParameters[index];
+    const option = form?.options[optionIndex];
+    if (!form || !option || !form.id) return;
+
+    const savingId = `${form.id}:option:${showParameterOptionFormKey(option, optionIndex)}`;
+    setShowParametersSavingId(savingId);
+    setShowParametersMessage(null);
+
+    try {
+      const res = await fetch(
+        option.id
+          ? `/api/show-parameters/${form.id}/options/${option.id}`
+          : `/api/show-parameters/${form.id}/options`,
+        {
+          method: option.id ? "PATCH" : "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(showParameterOptionPayload(option)),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setShowParametersMessage(data.error ? `Could not save option: ${data.error}` : "Could not save option.");
+        return;
+      }
+
+      await refreshShowParameters(String(form.id));
+      setShowParametersMessage("Option saved.");
+    } catch {
+      setShowParametersMessage("Unable to reach the server.");
+    } finally {
+      setShowParametersSavingId(null);
+    }
+  }
+
+  async function deleteShowParameterOption(index: number, optionIndex: number) {
+    const form = showParameters[index];
+    const option = form?.options[optionIndex];
+    if (!form || !option) return;
+
+    if (!option.id || !form.id) {
+      updateShowParameterForm(index, {
+        options: form.options.filter((_, currentOptionIndex) => currentOptionIndex !== optionIndex),
+      });
+      return;
+    }
+
+    const savingId = `${form.id}:option:${option.id}`;
+    setShowParametersSavingId(savingId);
+    setShowParametersMessage(null);
+
+    try {
+      const res = await fetch(`/api/show-parameters/${form.id}/options/${option.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setShowParametersMessage("Could not remove option.");
+        return;
+      }
+
+      await refreshShowParameters(String(form.id));
+      setShowParametersMessage(data.hidden ? "Option is in use, so it was hidden for future shows." : "Option removed.");
+    } catch {
+      setShowParametersMessage("Unable to reach the server.");
+    } finally {
+      setShowParametersSavingId(null);
     }
   }
 
@@ -1864,6 +2271,18 @@ export default function SettingsPage() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("show-parameters")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+              activeTab === "show-parameters"
+                ? "border-white/30 bg-white text-black"
+                : "border-white/15 bg-white/10 text-white/75 hover:text-white"
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            Show Parameters
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("labor-rates")}
             className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
               activeTab === "labor-rates"
@@ -2071,6 +2490,340 @@ export default function SettingsPage() {
             </div>
           </div>
         </section>
+        )}
+
+        {activeTab === "show-parameters" && (
+          <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 md:px-6">
+              <div>
+                <h2 className="text-lg font-semibold">Show Parameters</h2>
+                <p className="mt-1 text-sm text-white/60">
+                  Add, edit, remove, or hide custom fields used on show records.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addShowParameter}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+              >
+                <Plus className="h-4 w-4" />
+                Add parameter
+              </button>
+            </div>
+
+            <div className="p-4 md:p-6">
+              {showParametersMessage && (
+                <p className="mb-4 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/75">
+                  {showParametersMessage}
+                </p>
+              )}
+
+              {showParametersLoading ? (
+                <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading show parameters
+                </div>
+              ) : showParameters.length === 0 ? (
+                <div className="rounded-xl border border-white/15 bg-black/25 px-4 py-6 text-sm text-white/60">
+                  No show parameters yet.
+                </div>
+              ) : (
+                <div className="grid gap-4">
+                  {showParametersSavingId === "order" && (
+                    <div className="inline-flex w-fit items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Saving order
+                    </div>
+                  )}
+                  {showParameters.map((parameter, index) => {
+                    const parameterKey = showParameterFormKey(parameter, index);
+                    const saving = showParametersSavingId === parameterKey;
+                    const expanded = expandedShowParameterId === parameterKey;
+                    const supportsOptions = parameter.data_type === "select" || parameter.data_type === "multi_select";
+                    const canDrag = Boolean(parameter.id) && showParametersSavingId !== "order";
+
+                    return (
+                      <div
+                        key={parameterKey}
+                        draggable={canDrag}
+                        onDragStart={(event) => {
+                          if (!canDrag) return;
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", parameterKey);
+                          draggingShowParameterIdRef.current = parameterKey;
+                          setDraggingShowParameterId(parameterKey);
+                        }}
+                        onDragOver={(event) => {
+                          const draggedKey = draggingShowParameterId || event.dataTransfer.getData("text/plain");
+                          if (!draggedKey || draggedKey === parameterKey) return;
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = "move";
+                          moveShowParameter(draggedKey, parameterKey);
+                        }}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          finishShowParameterDrag();
+                        }}
+                        onDragEnd={finishShowParameterDrag}
+                        className={`rounded-xl border border-white/15 bg-black/25 p-4 transition ${
+                          draggingShowParameterId === parameterKey ? "opacity-55 ring-1 ring-white/35" : ""
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <button
+                              type="button"
+                              draggable={canDrag}
+                              disabled={!canDrag}
+                              title={canDrag ? "Drag to reorder" : "Save before reordering"}
+                              aria-label="Drag to reorder show parameter"
+                              className="mt-0.5 inline-flex h-9 w-9 shrink-0 cursor-grab items-center justify-center rounded-xl border border-white/15 bg-black/30 text-white/60 transition hover:border-white/35 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <GripVertical className="h-4 w-4" />
+                            </button>
+                            <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+                              <span>{parameter.label.trim() || "New parameter"}</span>
+                              {!parameter.is_active && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/30 bg-amber-500/10 px-2 py-0.5 text-xs font-normal text-amber-100">
+                                  <EyeOff className="h-3 w-3" />
+                                  Hidden
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 text-sm text-white/60">
+                              {parameter.key || "no-key"} · {parameter.data_type} · used by {parameter.usage_count} show{parameter.usage_count === 1 ? "" : "s"}
+                            </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedShowParameterId(expanded ? null : parameterKey)}
+                            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                          >
+                            {expanded ? "Done" : "Edit"}
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <>
+                            <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_10rem]">
+                              <label className="text-sm text-white/75">
+                                Label
+                                <input
+                                  value={parameter.label}
+                                  onChange={(event) => updateShowParameterForm(index, { label: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  placeholder="Dress code"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Key
+                                <input
+                                  value={parameter.key}
+                                  onChange={(event) => updateShowParameterForm(index, { key: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  placeholder="dress_code"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Sort
+                                <input
+                                  type="number"
+                                  value={parameter.sort_order}
+                                  onChange={(event) => updateShowParameterForm(index, { sort_order: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_14rem]">
+                              <label className="text-sm text-white/75">
+                                Description
+                                <input
+                                  value={parameter.description}
+                                  onChange={(event) => updateShowParameterForm(index, { description: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                  placeholder="Shown below the field"
+                                />
+                              </label>
+
+                              <label className="text-sm text-white/75">
+                                Type
+                                <select
+                                  value={parameter.data_type}
+                                  onChange={(event) => updateShowParameterForm(index, { data_type: event.target.value })}
+                                  className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition focus:border-white/45"
+                                >
+                                  <option value="text">Text</option>
+                                  <option value="date">Date</option>
+                                  <option value="int">Number</option>
+                                  <option value="bool">Checkbox</option>
+                                  <option value="json">JSON / long text</option>
+                                  <option value="select">Select</option>
+                                  <option value="multi_select">Multi-select</option>
+                                </select>
+                              </label>
+                            </div>
+
+                            <div className="mt-4 grid gap-3 md:grid-cols-2">
+                              <label className="flex items-center justify-between gap-4 rounded-xl border border-white/15 bg-black/20 px-3 py-3 text-sm text-white/75">
+                                <span>
+                                  <span className="block font-medium text-white">Visible for future shows</span>
+                                  <span className="mt-1 block text-xs text-white/45">Hidden parameters stay on shows already using them.</span>
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={parameter.is_active}
+                                  onChange={(event) => updateShowParameterForm(index, { is_active: event.target.checked })}
+                                  className="h-4 w-4 shrink-0 accent-white"
+                                />
+                              </label>
+
+                              <label className="flex items-center justify-between gap-4 rounded-xl border border-white/15 bg-black/20 px-3 py-3 text-sm text-white/75">
+                                <span>
+                                  <span className="block font-medium text-white">Required</span>
+                                  <span className="mt-1 block text-xs text-white/45">Marks the field required in show details.</span>
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={parameter.is_required}
+                                  onChange={(event) => updateShowParameterForm(index, { is_required: event.target.checked })}
+                                  className="h-4 w-4 shrink-0 accent-white"
+                                />
+                              </label>
+                            </div>
+
+                            {supportsOptions && (
+                              <div className="mt-4 rounded-xl border border-white/15 bg-black/20">
+                                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-3 py-3">
+                                  <div>
+                                    <div className="text-sm font-medium text-white">Options</div>
+                                    <div className="mt-1 text-xs text-white/45">Options can be hidden when already used.</div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => addShowParameterOption(index)}
+                                    disabled={!parameter.id}
+                                    className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                                  >
+                                    <Plus className="h-4 w-4" />
+                                    Add option
+                                  </button>
+                                </div>
+
+                                {parameter.options.length === 0 ? (
+                                  <div className="px-3 py-4 text-sm text-white/55">
+                                    Save the parameter, then add options.
+                                  </div>
+                                ) : (
+                                  <div className="divide-y divide-white/10">
+                                    {parameter.options.map((option, optionIndex) => {
+                                      const optionSavingId = `${parameter.id}:option:${showParameterOptionFormKey(option, optionIndex)}`;
+                                      const optionSaving = showParametersSavingId === optionSavingId;
+
+                                      return (
+                                        <div key={showParameterOptionFormKey(option, optionIndex)} className="grid gap-3 px-3 py-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem_auto_auto] lg:items-end">
+                                          <label className="text-sm text-white/75">
+                                            Label
+                                            <input
+                                              value={option.label}
+                                              onChange={(event) => updateShowParameterOptionForm(index, optionIndex, { label: event.target.value })}
+                                              className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                              placeholder="Formal"
+                                            />
+                                          </label>
+
+                                          <label className="text-sm text-white/75">
+                                            Key
+                                            <input
+                                              value={option.key}
+                                              onChange={(event) => updateShowParameterOptionForm(index, optionIndex, { key: event.target.value })}
+                                              className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                              placeholder={`${parameter.key}:formal`}
+                                            />
+                                          </label>
+
+                                          <label className="text-sm text-white/75">
+                                            Sort
+                                            <input
+                                              type="number"
+                                              value={option.sort_order}
+                                              onChange={(event) => updateShowParameterOptionForm(index, optionIndex, { sort_order: event.target.value })}
+                                              className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                            />
+                                          </label>
+
+                                          <label className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/75">
+                                            <input
+                                              type="checkbox"
+                                              checked={option.is_active}
+                                              onChange={(event) => updateShowParameterOptionForm(index, optionIndex, { is_active: event.target.checked })}
+                                              className="h-4 w-4 accent-white"
+                                            />
+                                            Visible
+                                          </label>
+
+                                          <div className="flex flex-wrap gap-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => saveShowParameterOption(index, optionIndex)}
+                                              disabled={optionSaving || !parameter.id}
+                                              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                                            >
+                                              {optionSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                                              Save
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => deleteShowParameterOption(index, optionIndex)}
+                                              disabled={optionSaving}
+                                              title={option.usage_count > 0 ? "Hide option" : "Remove option"}
+                                              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-black/30 text-white/70 transition hover:border-red-300/50 hover:text-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                                            >
+                                              {option.usage_count > 0 ? <EyeOff className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+                                            </button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => deleteShowParameter(index)}
+                                disabled={saving}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {parameter.usage_count > 0 ? <EyeOff className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+                                {parameter.usage_count > 0 ? "Hide" : "Delete"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveShowParameter(index)}
+                                disabled={saving}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                                Save
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
         )}
 
         {activeTab === "labor-rates" && (

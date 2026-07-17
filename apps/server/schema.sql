@@ -666,6 +666,9 @@ create table if not exists show_parameter_definitions (
   )
 );
 
+alter table show_parameter_definitions
+  add column if not exists is_active boolean not null default true;
+
 -- Actual values for a given show and parameter
 create table if not exists show_parameter_values (
   id bigserial primary key,

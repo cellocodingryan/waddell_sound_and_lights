@@ -3798,6 +3798,7 @@ async function selectShowById(showId) {
           spd.label,
           spd.description,
           spd.data_type,
+          spd.is_active,
           spd.is_required,
           spd.sort_order,
           coalesce(spv.value, '') as value,
@@ -3807,6 +3808,7 @@ async function selectShowById(showId) {
                 'id', options.id,
                 'key', options.key,
                 'label', options.label,
+                'is_active', options.is_active,
                 'sort_order', options.sort_order
               )
               order by options.sort_order, options.label
@@ -3819,8 +3821,10 @@ async function selectShowById(showId) {
           and spv.show_id = $1
         left join show_parameter_definitions options
           on options.parent_id = spd.id
+          and (options.is_active = true or options.key = any(string_to_array(coalesce(spv.value, ''), ',')))
         where spd.parent_id is null
-        group by spd.id, spv.value
+          and (spd.is_active = true or spv.id is not null)
+        group by spd.id, spv.id, spv.value
         order by spd.sort_order, spd.label
       `,
       [showId]
@@ -4454,7 +4458,16 @@ export async function updateShow(req, res) {
     }
 
     const defs = await client.query(
-      `select id, key from show_parameter_definitions where parent_id is null`
+      `
+        select spd.id, spd.key
+        from show_parameter_definitions spd
+        left join show_parameter_values spv
+          on spv.parameter_id = spd.id
+          and spv.show_id = $1
+        where spd.parent_id is null
+          and (spd.is_active = true or spv.id is not null)
+      `,
+      [showId]
     );
 
     await replaceShowClients(client, showId, clientUserIds);

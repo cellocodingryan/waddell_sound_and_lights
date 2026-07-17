@@ -1,6 +1,7 @@
 import { Router } from "express";
-import { createQuoteRequest } from "./quotes.controller.js";
+import { createQuoteRequest, listQuoteParameters } from "./quotes.controller.js";
 
 export const quoteRequestsRouter = Router();
 
+quoteRequestsRouter.get("/parameters", listQuoteParameters);
 quoteRequestsRouter.post("/", createQuoteRequest);
