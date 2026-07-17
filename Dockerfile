@@ -19,7 +19,13 @@ FROM node:20-slim
 WORKDIR /app
 ENV NODE_ENV=production
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends chromium fonts-liberation \
+  && apt-get install -y --no-install-recommends chromium ffmpeg fonts-liberation imagemagick \
+  && sed -i 's/name="memory" value="[^"]*"/name="memory" value="1GiB"/' /etc/ImageMagick-6/policy.xml \
+  && sed -i 's/name="map" value="[^"]*"/name="map" value="2GiB"/' /etc/ImageMagick-6/policy.xml \
+  && sed -i 's/name="width" value="[^"]*"/name="width" value="64KP"/' /etc/ImageMagick-6/policy.xml \
+  && sed -i 's/name="height" value="[^"]*"/name="height" value="64KP"/' /etc/ImageMagick-6/policy.xml \
+  && sed -i 's/name="area" value="[^"]*"/name="area" value="512MP"/' /etc/ImageMagick-6/policy.xml \
+  && sed -i 's/name="disk" value="[^"]*"/name="disk" value="4GiB"/' /etc/ImageMagick-6/policy.xml \
   && rm -rf /var/lib/apt/lists/*
 ENV CHROME_PATH=/usr/bin/chromium
 COPY --from=srv /app/apps/server/ apps/server/

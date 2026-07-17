@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Archive, ArrowLeft, Check, ChevronDown, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
-import { useCompressionJobs, type CompressionJob } from "../CompressionJobsContext";
+import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
@@ -231,9 +231,12 @@ type MediaUpload = {
   byte_size: number | null;
   taken_at: string | null;
   uploaded_at: string;
+  compressed_at?: string | null;
+  compressed_from_media_upload_id?: string | null;
   view_url: string;
   download_url: string;
   compression_status?: "queued" | "started" | "finished" | "failed" | null;
+  compression_error?: string | null;
 };
 
 type EventPage = {
@@ -399,6 +402,20 @@ function uploadErrorMessage(data: Record<string, unknown>, fallback: string) {
   if (typeof data.message === "string" && data.message.trim()) return data.message;
   if (typeof data.error === "string" && data.error.trim()) return `${fallback}: ${data.error}`;
   return fallback;
+}
+
+function compressionErrorMessage(data: Record<string, unknown>) {
+  if (data.error === "compression_tool_missing") {
+    const tools = Array.isArray(data.missing_tools)
+      ? data.missing_tools.filter((tool): tool is string => typeof tool === "string" && tool.trim().length > 0)
+      : [];
+    const toolText = tools.length > 0 ? tools.join(", ") : "a required compression tool";
+    return `Media compression is not available because ${toolText} is not installed on the server.`;
+  }
+
+  if (typeof data.message === "string" && data.message.trim()) return data.message;
+  if (typeof data.error === "string" && data.error.trim()) return `Could not compress media: ${data.error}`;
+  return "Could not compress media.";
 }
 
 function compressionJobFromResponse(data: Record<string, unknown>) {
@@ -1231,7 +1248,7 @@ export default function ShowDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, loading: authLoading } = useAuth();
-  const { startTracking, applyMediaStatuses } = useCompressionJobs();
+  const { jobs: compressionJobs, startTracking, applyMediaStatuses, mediaUpdates } = useCompressionJobs();
   const [form, setForm] = useState<ShowForm>(emptyForm);
   const [parameters, setParameters] = useState<ShowParameter[]>([]);
   const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
@@ -1252,6 +1269,7 @@ export default function ShowDetailPage() {
   const [mediaUploading, setMediaUploading] = useState(false);
   const [mediaCompressing, setMediaCompressing] = useState(false);
   const [mediaCompressingId, setMediaCompressingId] = useState<string | null>(null);
+  const [showOriginalAndCompressedMedia, setShowOriginalAndCompressedMedia] = useState(false);
   const [mediaDeleteId, setMediaDeleteId] = useState<string | null>(null);
   const [mediaDeleteConfirmation, setMediaDeleteConfirmation] = useState("");
   const [mediaDeletingId, setMediaDeletingId] = useState<string | null>(null);
@@ -1284,6 +1302,7 @@ export default function ShowDetailPage() {
   const [clocking, setClocking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [reportedCompressionFailureJobIds, setReportedCompressionFailureJobIds] = useState<string[]>([]);
   const returnTo = getReturnTo(location.state);
   const equipmentCostCents = useMemo(() => (
     form.show_equipment_items.reduce((total, item) => {
@@ -1352,7 +1371,27 @@ export default function ShowDetailPage() {
   const mediaSummary = mediaUploads.length === 0
     ? "No media attached."
     : `${mediaUploads.length} file${mediaUploads.length === 1 ? "" : "s"} attached.`;
-  const visibleMediaUploads = useMemo(() => applyMediaStatuses(mediaUploads), [applyMediaStatuses, mediaUploads]);
+  const visibleMediaUploads = useMemo(() => {
+    const withStatuses = applyMediaStatuses(mediaUploads);
+    const compressedByOriginalId = new Map(
+      withStatuses
+        .filter((media) => media.compressed_from_media_upload_id)
+        .map((media) => [media.compressed_from_media_upload_id, media])
+    );
+
+    if (showOriginalAndCompressedMedia) {
+      return withStatuses
+        .filter((media) => !media.compressed_from_media_upload_id)
+        .flatMap((media) => {
+          const compressed = compressedByOriginalId.get(media.id);
+          return compressed ? [media, compressed] : [media];
+        });
+    }
+
+    return withStatuses
+      .filter((media) => !media.compressed_from_media_upload_id)
+      .map((media) => compressedByOriginalId.get(media.id) ?? media);
+  }, [applyMediaStatuses, mediaUploads, showOriginalAndCompressedMedia]);
   const imageMediaUploads = mediaUploads.filter(isImage);
   const selectedEventPageMedia = eventPageForm.media_upload_ids
     .map((mediaId) => imageMediaUploads.find((media) => media.id === mediaId))
@@ -1833,6 +1872,53 @@ export default function ShowDetailPage() {
     });
   }
 
+  function isCompleteMediaUpload(media: CompressionMedia): media is MediaUpload {
+    return Boolean(
+      media.id
+        && media.show_id
+        && media.filename
+        && media.original_filename
+        && media.mime_type
+        && media.uploaded_at
+        && media.view_url
+        && media.download_url
+    );
+  }
+
+  useEffect(() => {
+    if (!id) return;
+    const updates = Object.values(mediaUpdates).filter((media): media is MediaUpload => (
+      media.show_id === id && isCompleteMediaUpload(media)
+    ));
+    if (updates.length === 0) return;
+    setMediaUploads((current) => {
+      const byId = new Map(current.map((media) => [media.id, media]));
+      updates.forEach((media) => byId.set(media.id, media));
+      return Array.from(byId.values()).sort((a, b) => {
+        const aDate = new Date(a.taken_at || a.uploaded_at).getTime();
+        const bDate = new Date(b.taken_at || b.uploaded_at).getTime();
+        return bDate - aDate;
+      });
+    });
+  }, [id, mediaUpdates]);
+
+  useEffect(() => {
+    const mediaIds = new Set(mediaUploads.flatMap((media) => [
+      media.id,
+      media.compressed_from_media_upload_id,
+    ].filter(Boolean) as string[]));
+    const failedJob = compressionJobs.find((job) => (
+      job.status === "failed"
+      && !reportedCompressionFailureJobIds.includes(job.id)
+      && (job.media_ids ?? []).some((mediaId) => mediaIds.has(mediaId))
+    ));
+    if (!failedJob) return;
+
+    setReportedCompressionFailureJobIds((current) => [...current, failedJob.id]);
+    setSavedMessage(null);
+    setError("Media compression failed. Check the compression job result or server logs for details.");
+  }, [compressionJobs, mediaUploads, reportedCompressionFailureJobIds]);
+
   function setMediaCompressionStatus(mediaIds: string[], status: MediaUpload["compression_status"]) {
     if (mediaIds.length === 0) return;
     const ids = new Set(mediaIds);
@@ -1967,7 +2053,7 @@ export default function ShowDetailPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setError(data.error ? `Could not compress media: ${data.error}` : "Could not compress media.");
+        setError(compressionErrorMessage(data));
         return;
       }
 
@@ -2006,7 +2092,7 @@ export default function ShowDetailPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setError(data.error ? `Could not compress media: ${data.error}` : "Could not compress media.");
+        setError(compressionErrorMessage(data));
         return;
       }
 
@@ -3383,6 +3469,13 @@ export default function ShowDetailPage() {
                     {mediaCompressing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
                     Compress show media
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowOriginalAndCompressedMedia((current) => !current)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                  >
+                    {showOriginalAndCompressedMedia ? "Show display media" : "Show originals + compressed"}
+                  </button>
                   <Link
                     to="/shows/media/auto-match"
                     className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
@@ -3407,6 +3500,8 @@ export default function ShowDetailPage() {
                     const compressing = mediaCompressingId === media.id;
                     const deleteEnabled = mediaDeleteConfirmation === "DELETE MEDIA";
                     const compressionStatus = media.compression_status;
+                    const compressionError = media.compression_error;
+                    const isCompressedVariant = Boolean(media.compressed_from_media_upload_id);
 
                     return (
                       <article key={media.id} className="overflow-hidden rounded-xl border border-white/15 bg-black/20">
@@ -3452,6 +3547,13 @@ export default function ShowDetailPage() {
                               <div className="mt-1 text-xs text-white/45">
                                 {formatMediaDate(media.taken_at || media.uploaded_at)}{fileSize ? ` · ${fileSize}` : ""}
                               </div>
+                              <div className={`mt-2 inline-flex rounded-full border px-2 py-0.5 text-[11px] ${
+                                isCompressedVariant
+                                  ? "border-emerald-300/30 bg-emerald-400/10 text-emerald-100"
+                                  : "border-white/15 bg-white/10 text-white/65"
+                              }`}>
+                                {isCompressedVariant ? "Compressed display" : "Original"}
+                              </div>
                               {compressionStatus && (
                                 <div className={`mt-2 inline-flex rounded-full border px-2 py-0.5 text-[11px] ${
                                   compressionStatus === "failed"
@@ -3469,6 +3571,11 @@ export default function ShowDetailPage() {
                                       : compressionStatus === "finished"
                                         ? "Compression finished"
                                         : "Compression failed"}
+                                </div>
+                              )}
+                              {compressionStatus === "failed" && compressionError && (
+                                <div className="mt-1 text-xs text-red-100/80">
+                                  {compressionError}
                                 </div>
                               )}
                             </div>

@@ -124,6 +124,20 @@ function compressionJobFromResponse(data: Record<string, unknown>) {
   throw new Error("Could not start media compression.");
 }
 
+function compressionErrorMessage(data: Record<string, unknown>) {
+  if (data.error === "compression_tool_missing") {
+    const tools = Array.isArray(data.missing_tools)
+      ? data.missing_tools.filter((tool): tool is string => typeof tool === "string" && tool.trim().length > 0)
+      : [];
+    const toolText = tools.length > 0 ? tools.join(", ") : "a required compression tool";
+    return `Media compression is not available because ${toolText} is not installed on the server.`;
+  }
+
+  if (typeof data.message === "string" && data.message.trim()) return data.message;
+  if (typeof data.error === "string" && data.error.trim()) return `Could not compress media: ${data.error}`;
+  return "Could not compress media.";
+}
+
 function displayTitleForShow(show: ShowRow) {
   if (show.title) return show.title;
   if (!show.first_schedule_role) return "Untitled show";
@@ -323,7 +337,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setError(data.error ? `Could not compress media: ${data.error}` : "Could not compress media.");
+        setError(compressionErrorMessage(data));
         return;
       }
 

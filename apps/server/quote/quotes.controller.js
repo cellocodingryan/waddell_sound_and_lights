@@ -4014,7 +4014,9 @@ async function selectShowById(showId) {
           coalesce(mime_type, 'application/octet-stream') as mime_type,
           byte_size,
           taken_at,
-          uploaded_at
+          uploaded_at,
+          compressed_at,
+          compressed_from_media_upload_id
         from media_uploads
         where show_id = $1
         order by coalesce(taken_at, uploaded_at) desc, uploaded_at desc

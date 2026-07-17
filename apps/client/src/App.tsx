@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router-dom';
 import Nav from './components/Nav';
+import { CompressionQueue } from './components/CompressionQueue';
 import { CompressionJobsProvider } from './CompressionJobsContext';
 
 export default function App() {
@@ -10,6 +11,7 @@ export default function App() {
         <main>
           <Outlet />
         </main>
+        <CompressionQueue />
       </div>
     </CompressionJobsProvider>
   );

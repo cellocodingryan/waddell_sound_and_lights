@@ -524,11 +524,21 @@ alter table media_uploads
 alter table media_uploads
   add column if not exists uploaded_at timestamptz not null default now();
 
+alter table media_uploads
+  add column if not exists compressed_at timestamptz;
+
+alter table media_uploads
+  add column if not exists compressed_from_media_upload_id uuid references media_uploads(id) on delete cascade;
+
 create index if not exists media_uploads_venue_idx
   on media_uploads(venue_id);
 
 create index if not exists media_uploads_show_idx
   on media_uploads(show_id);
+
+create unique index if not exists media_uploads_compressed_variant_unique_idx
+  on media_uploads(compressed_from_media_upload_id)
+  where compressed_from_media_upload_id is not null;
 
 create table if not exists event_pages (
   id uuid primary key default gen_random_uuid(),
