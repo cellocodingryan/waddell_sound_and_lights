@@ -244,7 +244,7 @@ type EventPage = {
   show_id: string;
   slug: string;
   title: string;
-  event_type: string;
+  event_type: string | null;
   city: string;
   state: string | null;
   venue_name: string | null;
@@ -1397,6 +1397,10 @@ export default function ShowDetailPage() {
     .map((mediaId) => imageMediaUploads.find((media) => media.id === mediaId))
     .filter((media): media is MediaUpload => Boolean(media));
   const eventPagePhotoCount = eventPageForm.media_upload_ids.length;
+  const eventPageLocationLabel = [eventPageForm.venue_name, [eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ")].filter(Boolean).join(" in ");
+  const eventPagePlaceLabel = [eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ");
+  const eventPageDetailCount = Number(Boolean(eventPageForm.event_type)) + Number(Boolean(eventPageLocationLabel));
+  const eventPageServicesClass = eventPageDetailCount >= 2 ? "md:col-span-2" : eventPageDetailCount === 1 ? "md:col-span-3" : "md:col-span-4";
   const eventPageSummary = eventPage?.is_published
     ? `Published at /events/${eventPage.slug} with ${eventPagePhotoCount} photo${eventPagePhotoCount === 1 ? "" : "s"}.`
     : eventPage
@@ -2264,11 +2268,6 @@ export default function ShowDetailPage() {
 
     const nextIsPublished = publish || eventPageForm.is_published;
 
-    if (eventPageForm.media_upload_ids.length < 5 && nextIsPublished) {
-      setError("Choose at least 5 photos before publishing the event page.");
-      return;
-    }
-
     setEventPageSaving(true);
     setError(null);
     setSavedMessage(null);
@@ -2306,11 +2305,6 @@ export default function ShowDetailPage() {
 
   async function finalizeEventPage() {
     if (!id) return;
-
-    if (eventPageForm.media_upload_ids.length < 5) {
-      setError("Choose at least 5 photos before finalizing the event page.");
-      return;
-    }
 
     setEventPageFinalizing(true);
     setError(null);
@@ -3663,7 +3657,7 @@ export default function ShowDetailPage() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h2 className="text-lg font-semibold">Event page</h2>
-                    <p className="mt-1 text-sm text-white/55">Create a local SEO page from this show and its selected photos.</p>
+                    <p className="mt-1 text-sm text-white/55">Add the event facts, choose photos, then let AI write the public event post.</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {eventPage?.is_published && (
@@ -3705,7 +3699,7 @@ export default function ShowDetailPage() {
 
                 {!eventPage && !eventPageForm.title ? (
                   <div className="mt-4 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
-                    Generate a draft after the event, then review the details and publish it.
+                    Generate a draft after the event, add rough facts about what happened, then let AI polish it for approval.
                   </div>
                 ) : (
                   <div className="mt-4 space-y-5">
@@ -3721,10 +3715,14 @@ export default function ShowDetailPage() {
                             <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/45 to-black/30" />
                             <div className="relative flex min-h-[520px] flex-col justify-end px-5 pb-10 pt-24 md:px-8">
                               <div className="mb-4 flex flex-wrap gap-2 text-sm text-white/85">
-                                <span className="rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">
-                                  {[eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ")}
-                                </span>
-                                <span className="rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">{eventPageForm.event_type}</span>
+                                {eventPagePlaceLabel && (
+                                  <span className="rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">
+                                    {eventPagePlaceLabel}
+                                  </span>
+                                )}
+                                {eventPageForm.event_type && (
+                                  <span className="rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">{eventPageForm.event_type}</span>
+                                )}
                               </div>
                               <h1 className="max-w-4xl text-4xl font-semibold leading-tight md:text-6xl">{eventPageForm.title}</h1>
                               <p className="mt-5 max-w-2xl text-lg leading-8 text-white/88">{eventPageForm.summary}</p>
@@ -3741,17 +3739,19 @@ export default function ShowDetailPage() {
 
                           <section className="border-y border-white/10 bg-black py-8">
                             <div className="grid gap-4 px-5 md:grid-cols-4 md:px-8">
-                              <div>
-                                <div className="text-xs uppercase tracking-wider text-white/45">Event type</div>
-                                <div className="mt-2 text-lg font-semibold">{eventPageForm.event_type}</div>
-                              </div>
-                              <div>
-                                <div className="text-xs uppercase tracking-wider text-white/45">Location</div>
-                                <div className="mt-2 text-lg font-semibold">
-                                  {[eventPageForm.venue_name, [eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ")].filter(Boolean).join(" in ")}
+                              {eventPageForm.event_type && (
+                                <div>
+                                  <div className="text-xs uppercase tracking-wider text-white/45">Event type</div>
+                                  <div className="mt-2 text-lg font-semibold">{eventPageForm.event_type}</div>
                                 </div>
-                              </div>
-                              <div className="md:col-span-2">
+                              )}
+                              {eventPageLocationLabel && (
+                                <div>
+                                  <div className="text-xs uppercase tracking-wider text-white/45">Location</div>
+                                  <div className="mt-2 text-lg font-semibold">{eventPageLocationLabel}</div>
+                                </div>
+                              )}
+                              <div className={eventPageServicesClass}>
                                 <div className="text-xs uppercase tracking-wider text-white/45">Services</div>
                                 <div className="mt-2 flex flex-wrap gap-2">
                                   {parseCommaList(eventPageForm.services_provided).map((service) => (
@@ -3800,7 +3800,7 @@ export default function ShowDetailPage() {
                           <button
                             type="button"
                             onClick={() => void saveEventPage(true)}
-                            disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing || eventPagePhotoCount < 5}
+                            disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing}
                             className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             {eventPageSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Globe2 className="h-4 w-4" />}
@@ -3819,22 +3819,6 @@ export default function ShowDetailPage() {
                             URL slug
                             <input value={eventPageForm.slug} onChange={(event) => updateEventPageField("slug", event.target.value)} className={fieldClass()} />
                           </label>
-                          <label className="text-sm text-white/75">
-                            Event type
-                            <input value={eventPageForm.event_type} onChange={(event) => updateEventPageField("event_type", event.target.value)} className={fieldClass()} />
-                          </label>
-                          <label className="text-sm text-white/75">
-                            Venue
-                            <input value={eventPageForm.venue_name} onChange={(event) => updateEventPageField("venue_name", event.target.value)} className={fieldClass()} />
-                          </label>
-                          <label className="text-sm text-white/75">
-                            City
-                            <input value={eventPageForm.city} onChange={(event) => updateEventPageField("city", event.target.value)} className={fieldClass()} />
-                          </label>
-                          <label className="text-sm text-white/75">
-                            State
-                            <input value={eventPageForm.state} onChange={(event) => updateEventPageField("state", event.target.value)} className={fieldClass()} />
-                          </label>
                           <label className="text-sm text-white/75 md:col-span-2">
                             Services provided
                             <input value={eventPageForm.services_provided} onChange={(event) => updateEventPageField("services_provided", event.target.value)} className={fieldClass()} placeholder="Sound, Lighting, Video" />
@@ -3844,22 +3828,18 @@ export default function ShowDetailPage() {
                             <textarea value={eventPageForm.equipment_used} onChange={(event) => updateEventPageField("equipment_used", event.target.value)} rows={3} className={fieldClass()} />
                           </label>
                           <label className="text-sm text-white/75 md:col-span-2">
-                            Page summary
+                            Page summary draft
                             <textarea value={eventPageForm.summary} onChange={(event) => updateEventPageField("summary", event.target.value)} rows={4} className={fieldClass()} />
                           </label>
                           <label className="text-sm text-white/75 md:col-span-2">
-                            LLM instructions only
+                            Event facts for AI writing
                             <textarea
                               value={eventPageLlmInstructions}
                               onChange={(event) => setEventPageLlmInstructions(event.target.value)}
-                              rows={3}
+                              rows={5}
                               className={fieldClass()}
-                              placeholder="Example: Keep the client company name, emphasize this was labor-only A1 work, and do not mention equipment rental."
+                              placeholder="Example: I did A1 for the ceremony and reception at Springfield Manor. Provided wireless mics for vows, ran speeches, and kept dinner music balanced. Labor-only for ABC Productions. Do not mention rental gear."
                             />
-                          </label>
-                          <label className="text-sm text-white/75 md:col-span-2">
-                            Quote call-to-action
-                            <input value={eventPageForm.quote_cta} onChange={(event) => updateEventPageField("quote_cta", event.target.value)} className={fieldClass()} />
                           </label>
                         </div>
 
@@ -3867,7 +3847,7 @@ export default function ShowDetailPage() {
                           <div className="flex items-center justify-between gap-3">
                             <div>
                               <h3 className="text-sm font-semibold text-white">Photos</h3>
-                              <p className="mt-1 text-xs text-white/50">Select 5-10 images from show media for the public page.</p>
+                              <p className="mt-1 text-xs text-white/50">Select up to 10 images from show media for the public page.</p>
                             </div>
                             <div className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs text-white/75">
                               {eventPagePhotoCount}/10 selected
@@ -3921,11 +3901,11 @@ export default function ShowDetailPage() {
                             <button
                               type="button"
                               onClick={() => void finalizeEventPage()}
-                              disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing || eventPagePhotoCount < 5}
+                              disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing}
                               className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               {eventPageFinalizing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                              Finalize for approval
+                              Write with AI
                             </button>
                           </div>
                         </div>

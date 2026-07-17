@@ -575,7 +575,13 @@ alter table event_pages
   add column if not exists event_type text;
 
 alter table event_pages
+  alter column event_type drop not null;
+
+alter table event_pages
   add column if not exists city text;
+
+alter table event_pages
+  alter column city drop not null;
 
 alter table event_pages
   add column if not exists state text;

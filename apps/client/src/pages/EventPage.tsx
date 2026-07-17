@@ -17,7 +17,7 @@ type PublishedEventPage = {
   id: string;
   slug: string;
   title: string;
-  event_type: string;
+  event_type: string | null;
   city: string;
   state: string | null;
   venue_name: string | null;
@@ -74,7 +74,8 @@ export default function EventPage() {
 
   const description = useMemo(() => {
     if (!page) return "Event production by Waddell Sound & Lights.";
-    return page.summary || `${page.event_type} production in ${page.city}${page.state ? `, ${page.state}` : ""} by Waddell Sound & Lights.`;
+    const place = [page.city, page.state].filter(Boolean).join(", ");
+    return page.summary || `${page.event_type ? `${page.event_type} production` : "Event production"}${place ? ` in ${place}` : ""} by Waddell Sound & Lights.`;
   }, [page]);
 
   if (loading) {
@@ -94,6 +95,10 @@ export default function EventPage() {
 
   const heroImage = page.media[0]?.view_url;
   const pagePath = `/events/${page.slug}`;
+  const placeLabel = [page.city, page.state].filter(Boolean).join(", ");
+  const fullLocationLabel = locationLabel(page);
+  const detailCount = Number(Boolean(page.event_type)) + Number(Boolean(fullLocationLabel));
+  const servicesClass = detailCount >= 2 ? "md:col-span-2" : detailCount === 1 ? "md:col-span-3" : "md:col-span-4";
 
   return (
     <div className="min-h-screen bg-neutral-950 text-white">
@@ -105,7 +110,7 @@ export default function EventPage() {
           "@type": "Service",
           name: page.title,
           serviceType: page.services_provided.join(", "),
-          areaServed: [page.city, page.state].filter(Boolean).join(", "),
+          areaServed: placeLabel || undefined,
           provider: {
             "@type": "LocalBusiness",
             name: "Waddell Sound & Lights",
@@ -123,11 +128,15 @@ export default function EventPage() {
         <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/45 to-black/30" />
         <div className="relative mx-auto flex min-h-[82vh] max-w-7xl flex-col justify-end px-4 pb-12 pt-28 md:px-6">
           <div className="mb-4 flex flex-wrap gap-2 text-sm text-white/85">
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">
-              <MapPin className="h-4 w-4" />
-              {[page.city, page.state].filter(Boolean).join(", ")}
-            </span>
-            <span className="rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">{page.event_type}</span>
+            {placeLabel && (
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">
+                <MapPin className="h-4 w-4" />
+                {placeLabel}
+              </span>
+            )}
+            {page.event_type && (
+              <span className="rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">{page.event_type}</span>
+            )}
           </div>
           <h1 className="max-w-4xl text-4xl font-semibold leading-tight sm:text-5xl md:text-6xl">{page.title}</h1>
           <p className="mt-5 max-w-2xl text-lg leading-8 text-white/88">{description}</p>
@@ -145,15 +154,19 @@ export default function EventPage() {
       <main>
         <section className="border-y border-white/10 bg-black py-8">
           <div className="mx-auto grid max-w-7xl gap-4 px-4 md:grid-cols-4 md:px-6">
-            <div>
-              <div className="text-xs uppercase tracking-wider text-white/45">Event type</div>
-              <div className="mt-2 text-lg font-semibold">{page.event_type}</div>
-            </div>
-            <div>
-              <div className="text-xs uppercase tracking-wider text-white/45">Location</div>
-              <div className="mt-2 text-lg font-semibold">{locationLabel(page)}</div>
-            </div>
-            <div className="md:col-span-2">
+            {page.event_type && (
+              <div>
+                <div className="text-xs uppercase tracking-wider text-white/45">Event type</div>
+                <div className="mt-2 text-lg font-semibold">{page.event_type}</div>
+              </div>
+            )}
+            {fullLocationLabel && (
+              <div>
+                <div className="text-xs uppercase tracking-wider text-white/45">Location</div>
+                <div className="mt-2 text-lg font-semibold">{fullLocationLabel}</div>
+              </div>
+            )}
+            <div className={servicesClass}>
               <div className="text-xs uppercase tracking-wider text-white/45">Services</div>
               <div className="mt-2 flex flex-wrap gap-2">
                 {page.services_provided.map((service) => (

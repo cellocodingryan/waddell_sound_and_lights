@@ -188,6 +188,7 @@ function buildPageSummary({ services, eventType, venue, location, equipmentUsed,
   const serviceText = services.length ? services.join(" and ").toLowerCase() : "production support";
   const actionPhrase = serviceActionPhrase(services);
   const clientText = publicClientLabel(clientLabel);
+  const eventText = eventType ? `this ${eventType.toLowerCase()}` : "this event";
   const placeText = venue
     ? ` at ${venue}${location ? ` in ${location}` : ""}`
     : location
@@ -198,9 +199,9 @@ function buildPageSummary({ services, eventType, venue, location, equipmentUsed,
     if (clientText && isLaborOnlyServiceSet(services, equipmentUsed)) {
       return `I did this work for ${clientText}${placeText}, handling ${serviceText}.`;
     }
-    return `I ${actionPhrase}${clientText ? ` for ${clientText}` : ` for this ${eventType.toLowerCase()}`}${placeText}${equipmentText}.`;
+    return `I ${actionPhrase}${clientText ? ` for ${clientText}` : ` for ${eventText}`}${placeText}${equipmentText}.`;
   }
-  return `I helped support ${clientText || `this ${eventType.toLowerCase()}`} with their production${placeText}${equipmentText}.`;
+  return `I helped support ${clientText || eventText} with their production${placeText}${equipmentText}.`;
 }
 
 function fallbackPolishEventPage(payload) {
@@ -208,8 +209,8 @@ function fallbackPolishEventPage(payload) {
   const city = normalizeCity(payload.city);
   const state = normalizeState(payload.state);
   const location = [city, state].filter(Boolean).join(", ");
-  const eventType = titleCase(payload.event_type, 90) || "Event";
-  const title = titleCase(payload.title, 180) || `${eventType}${city ? ` in ${city}` : ""}`;
+  const eventType = titleCase(payload.event_type, 90);
+  const title = titleCase(payload.title, 180) || (eventType ? `${eventType}${city ? ` in ${city}` : ""}` : "Event Production");
   const venue = normalizeVenue(payload.venue_name);
   const equipmentSource = cleanLongText(payload.equipment_used, 900);
   if (services.length === 0) services = equipmentSource ? ["Event Production"] : ["Production Support"];
@@ -238,13 +239,13 @@ function fallbackPolishEventPage(payload) {
     services_provided: services,
     equipment_used: equipmentUsed,
     summary,
-    quote_cta: cleanText(payload.quote_cta, 160) || `Request a quote for your ${eventType.toLowerCase()}`,
+    quote_cta: cleanText(payload.quote_cta, 160) || `Request a quote for your ${eventType ? eventType.toLowerCase() : "event"}`,
   };
 }
 
 function buildSeedPayloadFromContext(context) {
   const show = context.show;
-  const city = show.city || normalizeCity(show.location_text?.split(",")?.[0] || "") || normalizeCity(context.parameters.location) || "Frederick";
+  const city = show.city || "";
   const clientLabel = publicClientLabel(
     context.clients?.find((client) => client.company_name)?.company_name
       || context.clients?.find((client) => client.display_name)?.display_name
@@ -265,16 +266,16 @@ function buildSeedPayloadFromContext(context) {
     : inferLaborOnlyServices(contextText);
 
   return fallbackPolishEventPage({
-    title: show.title || `${eventType} in ${city}`,
+    title: show.title || (eventType ? (city ? `${eventType} in ${city}` : eventType) : "Event Production"),
     event_type: eventType,
     city,
-    state: show.state || "MD",
-    venue_name: show.venue_name || show.location_text || context.parameters.location || "",
+    state: show.state || "",
+    venue_name: show.venue_name || "",
     services_provided: services,
     equipment_used: describeEquipment(context.equipment),
     summary: "",
     client_label: clientLabel,
-    quote_cta: `Request a quote for your ${eventType.toLowerCase()}`,
+    quote_cta: `Request a quote for your ${eventType ? eventType.toLowerCase() : "event"}`,
   });
 }
 
@@ -299,31 +300,37 @@ async function draftEventPageFromContext(context) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: localLlmModel,
-        temperature: 0.15,
-        max_tokens: 750,
+        temperature: 0.3,
+        max_tokens: 850,
         messages: [
           {
             role: "system",
             content: [
-              "You create the first draft of a local SEO event page for Waddell Sound & Lights from structured show data.",
+              "You are a marketing manager creating the first draft of a local SEO event page for Waddell Sound & Lights from structured show data.",
               "Return only JSON. Do not include markdown or explanation.",
               "Use only facts present in the show context. Do not invent equipment, guest counts, staffing, client names for public display, awards, or outcomes.",
+              "Write confident, polished, visitor-facing copy. Do not sound like a database summary or raw notes.",
               "Use context.all_parameters, including Notes and any custom show parameters, when determining event type, labor/service defaults, location, equipment details, and summary.",
+              "event_type is optional. Only return an event_type when the context clearly identifies what the event was. If it cannot be figured out, return an empty string for event_type.",
+              "Use context.schedule_items as a role signal. If there is at least one item_type of show, frame the work as the live event role: mixing, A1/audio operation, lighting operation, lighting design, video operation, or production operation depending on the services and notes. If there are only setup, prep, load in, or load out items and no show item, frame the work as support, setup, strike, prep, or production support rather than the lead show operator/designer.",
+              "A show call usually means the business had an important operator role during the event. Setup, prep, load in, or load out without a show call usually means a support/setup role.",
+              "Use equipment as a reference point for the size and role of the business, not as the main selling copy. Lots of provided gear usually means a larger production role. A small gear list may mean a smaller role or a labor-heavy role. Do not over-focus on gear names because customers usually care more about the outcome and the support provided.",
               "The business is usually a one-person operation. Unless the context clearly says multiple people were involved, write summary and equipment copy in first person singular.",
               "Default summary voice should be 'I handled/provided X for [client or event context]...' when X can be inferred from labor, services, schedule notes, or title.",
               "When a safe public client/company label is available and the job is labor-only, prefer saying who the work was for, for example 'I did this work for [production company], handling A1 audio labor.'",
               "If X cannot be inferred, use wording like 'I helped support [client or event context] with their production.'",
               "Do not mention private client contact details, emails, phone numbers, internal notes, prices, payments, or labor rates.",
               "You may use a safe public-facing client or company label when it is available, especially another production company for labor-only work, but never expose email addresses or phone numbers.",
-              "title should be a polished public page title, usually Event Type at Venue or Event Type in City.",
-              "event_type should be concise, such as Wedding Ceremony, Corporate Meeting, Live Music, Graduation Party, Festival, or Private Event.",
-              "city must be only the city name. state should be a two-letter abbreviation when known. venue_name should be venue/place name only.",
+              "title should be a polished public page title. Use Event Type at Venue or Event Type in City when attached venue/location data exists; otherwise use a natural title without location.",
+              "event_type should be concise when known, such as Wedding Ceremony, Corporate Meeting, Live Music, Graduation Party, Festival, or Private Event. If unknown, return an empty string.",
+              "city, state, and venue_name must come from the attached venue in the show context. If the attached venue is missing or incomplete, return empty strings for the missing location fields. Do not infer or invent a city, state, or venue from notes.",
               "services_provided should be a clean array of services supported by the context.",
               "If context.has_rental_equipment is false, default services_provided to labor-only wording such as A1 Labor, Audio Labor, Lighting Labor, Video Labor, or Production Support. Do not imply equipment rental.",
               "If context.has_rental_equipment is true, services_provided may include sound, lighting, video, or event production based on the rented equipment/packages.",
-              "equipment_used should summarize actual rented equipment/packages or concrete gear details from notes. If context.has_rental_equipment is false and no concrete gear details are provided, return an empty string.",
-              "summary must summarize the other output fields shown on the page: event_type, venue/location, services_provided, and equipment_used when present. Do not introduce new facts in summary.",
-              "quote_cta should be concise and action-oriented.",
+              "equipment_used should be a brief visitor-facing production details note when useful, not a full gear inventory. Summarize actual rented equipment/packages or concrete gear details from notes only when they help explain the role. If context.has_rental_equipment is false and no concrete gear details are provided, return an empty string.",
+              "summary must summarize services_provided and any known event_type or venue/location. If event_type is unknown, do not force one. Use equipment_used only as context for scale and role unless a specific gear detail is important to the story. Do not introduce new facts in summary.",
+              "Write summary like a compact case-study blurb: what the event needed, what role Waddell Sound & Lights handled, and why that support mattered.",
+              "quote_cta should be concise, action-oriented, and service-specific when possible.",
               "Use this exact JSON shape:",
               JSON.stringify(template),
             ].join(" "),
@@ -372,40 +379,44 @@ async function polishEventPageCopy(payload) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: localLlmModel,
-        temperature: 0.2,
-        max_tokens: 650,
+        temperature: 0.35,
+        max_tokens: 850,
         messages: [
           {
             role: "system",
             content: [
-              "You polish local SEO event-page copy for Waddell Sound & Lights, an event production company.",
+              "You are a marketing manager writing polished local SEO event-page copy for Waddell Sound & Lights, an event production company.",
               "Return only JSON. Do not include markdown or explanation.",
               "Every public field in your JSON will be saved directly as the final approval draft. There is no hard-coded fallback copy in this finalize step.",
-              "You must return complete final text for title, event_type, city, services_provided, summary, and quote_cta.",
-              "The user's draft is the primary source of truth and should have heavy influence on the final result.",
-              "The user may provide LLM-only instructions. Follow those instructions when they do not conflict with public safety, factuality, or the draft fields. Do not copy instruction text into the public page unless the user clearly intended that wording as content.",
-              "Preserve the user's intended wording, emphasis, client references, service framing, and specific details whenever they are public-safe and coherent.",
-              "Only lightly edit the draft for grammar, clarity, casing, field formatting, and removal of private/unsafe details.",
-              "Do not replace a specific user-written summary with a generic generated summary.",
+              "You must return complete final text for title, services_provided, summary, and quote_cta. event_type may be empty when it cannot be figured out. City, state, and venue_name may be empty when no attached venue is available.",
+              "Treat the user's draft fields and rough event notes as factual inputs, not as copy to preserve.",
+              "The user may provide rough facts, shorthand, fragments, or direct instructions. Use fact-style notes as source material. Follow command-style notes when they do not conflict with public safety, factuality, or the draft fields.",
+              "The rough notes may sound like 'I did xyz and provided xyz'. Rewrite them into confident, polished, marketing-quality public copy that sounds like a professional wrote it.",
+              "Do not copy the user's rough phrasing. Rewrite substantially for flow, clarity, impact, and visitor appeal while keeping the facts accurate.",
+              "You may reorganize, combine, and elevate the user's points into stronger positioning. Keep specific public-safe details, but improve the language around them.",
+              "Avoid generic filler. Make the copy specific to this event, this role, and the services provided.",
               "Keep factual details from the user's draft. Do not invent dates, clients, awards, guest counts, brands, or equipment not provided.",
+              "Use schedule language when the user provides it. A show call means the public copy can frame the role as mixing, A1/audio operation, lighting operation, lighting design, video operation, or production operation depending on the event and services. Setup, prep, load in, or load out without a show call should be framed as support, setup, strike, prep, or production support rather than the lead show operator/designer.",
+              "Use equipment as a reference point for role and scale, not as the main public message. Lots of provided gear usually means a larger production role. A small amount of gear may mean a smaller role or a labor-heavy role. Customers usually care more about what support was provided and how the event was handled than the exact gear list.",
               "The business is usually a one-person operation. Unless the draft clearly says multiple people were involved, write in first person singular.",
               "Prefer phrasing like 'I provided sound support' or 'I handled lighting setup'. Do not say 'our team', 'we', or 'we provided' unless the draft explicitly mentions a team.",
               "Default summary voice should be 'I handled/provided X for [client or event context]...' when X can be inferred from labor, services, schedule notes, or title.",
               "When a safe public client/company label is available and the job is labor-only, prefer saying who the work was for, for example 'I did this work for [production company], handling A1 audio labor.'",
               "If X cannot be inferred, use wording like 'I helped support [client or event context] with their production.'",
               "Clean and normalize every field, not only the summary.",
-              "Move facts into the right fields when the draft puts them in the wrong place, but preserve the meaning of the user's draft.",
-              "title should be a polished public page title, usually Event Type at Venue or Event Type in City. Keep it factual and natural.",
-              "event_type should be a concise human category like Wedding Ceremony, Corporate Meeting, Live Music, Graduation Party, Festival, or Private Event.",
+              "Move facts into the right fields when the draft puts them in the wrong place, but preserve factual meaning rather than the user's wording.",
+              "title should be a polished public page title. Use Event Type at Venue or Event Type in City when attached venue/location data exists; otherwise use a natural title without location. Keep it factual and natural.",
+              "event_type should be a concise human category like Wedding Ceremony, Corporate Meeting, Live Music, Graduation Party, Festival, or Private Event when the draft or notes clearly identify it. If the event type cannot be figured out, return an empty string.",
+              "city, state, and venue_name are system-owned location fields from the attached venue. Keep them clean when provided, but return empty strings for missing location fields. Do not infer or invent location from notes.",
               "city must be only the city name. Do not include venue names, street addresses, ZIP codes, or state abbreviations in city.",
-              "state should be a two-letter abbreviation when known, such as MD, VA, DC, PA, or WV.",
-              "venue_name should be the venue/place name only. Do not include city, state, address, or ZIP in venue_name.",
+              "state should be a two-letter abbreviation when provided, such as MD, VA, DC, PA, or WV.",
+              "venue_name should be the venue/place name only when provided. Do not include city, state, address, or ZIP in venue_name.",
               "services_provided should be a clean array of short title-case services such as Sound, Lighting, Video, Uplighting, Microphones, DJ Support, Live Sound, or Event Production.",
               "If equipment_used is empty and the draft does not clearly mention rentals or gear, default services_provided to labor-only wording such as A1 Labor, Audio Labor, Lighting Labor, Video Labor, or Production Support.",
-              "equipment_used should be a brief visitor-facing description of the real equipment/services mentioned. Use first person when natural, such as 'I provided...'. If the draft does not provide equipment, gear, or concrete production details, return an empty string for equipment_used.",
-              "summary should stay close to the user's draft summary when provided. It should remain consistent with event_type, venue/location, services_provided, and equipment_used, but user-entered details should dominate over generic wording.",
-              "quote_cta should be concise and action-oriented.",
-              "Make the copy professional, specific, concise, and visitor-facing.",
+              "equipment_used should be a brief visitor-facing production details note, not a full gear inventory. Mention real equipment/services only when it helps explain the role or scale. Use first person when natural, such as 'I provided...'. If the draft does not provide equipment, gear, or concrete production details, return an empty string for equipment_used.",
+              "summary should be the polished public event-post copy. Build it from the user's draft summary and rough event notes when provided. Write it like a compact case-study blurb: what the event needed, what role Waddell Sound & Lights handled, and why that support mattered. It should remain consistent with any known event_type, venue/location, services_provided, and the scale implied by equipment_used.",
+              "quote_cta should be concise, action-oriented, and service-specific when possible.",
+              "Make the copy professional, specific, concise, confident, and visitor-facing. It should sound like a capable small production company, not like raw notes.",
               "Use this exact JSON shape:",
               JSON.stringify(template),
             ].join(" "),
@@ -426,7 +437,7 @@ async function polishEventPageCopy(payload) {
                 quote_cta: cleanText(payload.quote_cta, 160),
                 client_label: publicClientLabel(payload.client_label),
               }),
-              "LLM-only instructions:",
+              "Rough event facts and AI writing notes:",
               cleanLongText(payload.llm_instructions, 1000) || "(none)",
               "Output JSON only.",
             ].join("\n"),
@@ -527,7 +538,7 @@ function inferEventType(title = "") {
   if (lower.includes("music") || lower.includes("concert") || lower.includes("band")) return "Live Music";
   if (lower.includes("graduation")) return "Graduation Party";
   if (lower.includes("festival")) return "Festival";
-  return "Private Event";
+  return "";
 }
 
 function inferServices(equipmentRows = [], showTitle = "") {
@@ -592,7 +603,7 @@ async function selectShowSeed(showId) {
           s.title,
           s.status,
           s.location_text,
-          coalesce(v.name, s.location_text) as venue_name,
+          v.name as venue_name,
           v.address_line1,
           v.address_line2,
           v.city,
@@ -701,7 +712,6 @@ async function selectShowSeed(showId) {
     show: compactObject({
       title: cleanText(show.title, 180),
       status: cleanText(show.status, 40),
-      location_text: cleanText(show.location_text, 180),
       venue_name: cleanText(show.venue_name, 180),
       address_line1: cleanText(show.address_line1, 180),
       address_line2: cleanText(show.address_line2, 180),
@@ -766,6 +776,31 @@ async function selectShowExists(showId) {
     [showId]
   );
   return Boolean(result.rows[0]);
+}
+
+async function selectShowEventPageLocation(showId) {
+  const result = await pool.query(
+    `
+      select
+        s.id,
+        v.name as venue_name,
+        v.city,
+        v.state
+      from shows s
+      left join venues v on v.id = s.venue_id
+      where s.id = $1 and s.deleted_at is null
+      limit 1
+    `,
+    [showId]
+  );
+  const row = result.rows[0] ?? null;
+  if (!row) return null;
+
+  return {
+    city: cleanText(row.city, 90),
+    state: cleanText(row.state, 20),
+    venue_name: cleanText(row.venue_name, 180),
+  };
 }
 
 async function selectPublicClientLabelForShow(showId) {
@@ -933,16 +968,16 @@ export async function generateShowEventPage(req, res) {
 async function saveShowEventPageFromPayload(showId, payload) {
   const title = cleanText(payload?.title, 180);
   const eventType = cleanText(payload?.event_type, 90);
-  const city = cleanText(payload?.city, 90);
-  const slugSource = cleanSlug(payload?.slug || `${title} ${city}`);
   const mediaUploadIds = cleanUuidArray(payload?.media_upload_ids);
+  const location = await selectShowEventPageLocation(showId);
 
-  if (!title || !eventType || !city || !slugSource) {
+  if (!location) return { error: "show_not_found", status: 404 };
+
+  const slugSource = cleanSlug(payload?.slug || `${title} ${location.city}`);
+
+  if (!title || !slugSource) {
     return { error: "missing_required_event_page_fields", status: 400 };
   }
-
-  const showExists = await selectShowExists(showId);
-  if (!showExists) return { error: "show_not_found", status: 404 };
 
   const validMediaResult = await pool.query(
     `
@@ -991,10 +1026,10 @@ async function saveShowEventPageFromPayload(showId, payload) {
       showId,
       slug,
       title,
-      eventType,
-      city,
-      cleanText(payload?.state, 20) || null,
-      cleanText(payload?.venue_name, 180) || null,
+      eventType || null,
+      location.city,
+      location.state || null,
+      location.venue_name || null,
       cleanTextArray(payload?.services_provided),
       cleanLongText(payload?.equipment_used, 900) || null,
       cleanLongText(payload?.summary) || null,
@@ -1023,8 +1058,6 @@ export async function finalizeShowEventPage(req, res) {
     }
     if (
       !polishedPayload.title
-      || !polishedPayload.event_type
-      || !polishedPayload.city
       || polishedPayload.services_provided.length === 0
       || !polishedPayload.summary
       || !polishedPayload.quote_cta
