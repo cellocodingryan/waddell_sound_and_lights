@@ -137,7 +137,7 @@ export async function mergeClients(req, res) {
 
     const sourceResult = await client.query(
       `
-        select id, is_created
+        select id
         from users
         where id = any($1::uuid[])
       `,
@@ -149,15 +149,10 @@ export async function mergeClients(req, res) {
       return res.status(404).json({ error: "source_not_found" });
     }
 
-    if (sourceResult.rows.some((source) => source.is_created)) {
-      await client.query("rollback");
-      return res.status(400).json({ error: "cannot_merge_registered_user" });
-    }
-
     await client.query(
       `
         insert into show_clients (show_id, client_user_id)
-        select distinct show_id, $2
+        select distinct show_id, $2::uuid
         from show_clients
         where client_user_id = any($1::uuid[])
         on conflict do nothing
@@ -177,7 +172,7 @@ export async function mergeClients(req, res) {
       `
         update shows
         set
-          client_user_id = $2,
+          client_user_id = $2::uuid,
           updated_at = now()
         where client_user_id = any($1::uuid[])
       `,

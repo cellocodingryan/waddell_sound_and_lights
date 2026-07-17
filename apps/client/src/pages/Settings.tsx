@@ -3968,7 +3968,7 @@ export default function SettingsPage() {
                     </button>
                   </div>
                   <p className="mt-3 text-xs text-white/50">
-                    Check duplicate possible clients below. Their shows move to the selected client, then the duplicates disappear.
+                    Check duplicate clients below. Their shows move to the selected client, then the duplicates disappear.
                   </p>
                 </div>
               )}
@@ -3995,11 +3995,11 @@ export default function SettingsPage() {
                           <div>
                             <div className="flex flex-wrap items-center gap-3">
                               {client.id && (
-                                <label className={`inline-flex items-center gap-2 text-xs ${client.is_created || client.id === mergeTargetClientId ? "text-white/35" : "text-white/65"}`}>
+                                <label className={`inline-flex items-center gap-2 text-xs ${client.id === mergeTargetClientId || client.id === user?.id ? "text-white/35" : "text-white/65"}`}>
                                   <input
                                     type="checkbox"
                                     checked={mergeSourceClientIds.includes(client.id)}
-                                    disabled={client.is_created || client.id === mergeTargetClientId}
+                                    disabled={client.id === mergeTargetClientId || client.id === user?.id}
                                     onChange={() => toggleMergeSourceClient(client.id ?? "")}
                                     className="h-4 w-4 accent-white disabled:opacity-40"
                                   />
