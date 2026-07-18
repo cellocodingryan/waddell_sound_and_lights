@@ -99,6 +99,7 @@ export default function EventPage() {
   const fullLocationLabel = locationLabel(page);
   const detailCount = Number(Boolean(page.event_type)) + Number(Boolean(fullLocationLabel));
   const servicesClass = detailCount >= 2 ? "md:col-span-2" : detailCount === 1 ? "md:col-span-3" : "md:col-span-4";
+  const productionDetails = page.equipment_used || page.summary;
 
   return (
     <div className="min-h-screen bg-neutral-950 text-white">
@@ -183,10 +184,10 @@ export default function EventPage() {
         <section className="mx-auto max-w-7xl px-4 py-12 md:px-6">
           <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr]">
             <div>
-              {page.equipment_used && (
+              {productionDetails && (
                 <>
                   <h2 className="text-2xl font-semibold">Production Details</h2>
-                  <p className="mt-4 leading-8 text-white/72">{page.equipment_used}</p>
+                  <p className="mt-4 leading-8 text-white/72">{productionDetails}</p>
                 </>
               )}
               <Link to="/request-quote" className="mt-6 inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-white/90">

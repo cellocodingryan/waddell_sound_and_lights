@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Archive, ArrowLeft, Check, ChevronDown, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
+import { Archive, ArrowLeft, Check, ChevronDown, Clipboard, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
@@ -253,8 +253,18 @@ type EventPage = {
   summary: string | null;
   quote_cta: string;
   media_upload_ids: string[];
+  social_posts: SocialPost[];
   is_published: boolean;
   published_at: string | null;
+};
+
+type SocialPost = {
+  id?: string;
+  platform: string;
+  post_type: string;
+  text: string;
+  photo_ids: string[];
+  notes: string;
 };
 
 type EventPageForm = {
@@ -269,6 +279,7 @@ type EventPageForm = {
   summary: string;
   quote_cta: string;
   media_upload_ids: string[];
+  social_posts: SocialPost[];
   is_published: boolean;
 };
 
@@ -483,6 +494,7 @@ function eventPageFormFromPage(page: EventPage | null): EventPageForm {
     summary: page?.summary ?? "",
     quote_cta: page?.quote_cta ?? "Request a quote for your event",
     media_upload_ids: page?.media_upload_ids ?? [],
+    social_posts: page?.social_posts ?? [],
     is_published: Boolean(page?.is_published),
   };
 }
@@ -1282,6 +1294,8 @@ export default function ShowDetailPage() {
   const [eventPageFinalPreview, setEventPageFinalPreview] = useState(false);
   const [eventPageClearing, setEventPageClearing] = useState(false);
   const [eventPageClearConfirming, setEventPageClearConfirming] = useState(false);
+  const [socialPostRevisionRequests, setSocialPostRevisionRequests] = useState<Record<string, string>>({});
+  const [socialPostRevisingId, setSocialPostRevisingId] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<Record<ShowSection, boolean>>({
     overview: true,
     llm: false,
@@ -1396,11 +1410,13 @@ export default function ShowDetailPage() {
   const selectedEventPageMedia = eventPageForm.media_upload_ids
     .map((mediaId) => imageMediaUploads.find((media) => media.id === mediaId))
     .filter((media): media is MediaUpload => Boolean(media));
+  const eventPageSocialPosts = eventPageForm.social_posts ?? [];
   const eventPagePhotoCount = eventPageForm.media_upload_ids.length;
   const eventPageLocationLabel = [eventPageForm.venue_name, [eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ")].filter(Boolean).join(" in ");
   const eventPagePlaceLabel = [eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ");
   const eventPageDetailCount = Number(Boolean(eventPageForm.event_type)) + Number(Boolean(eventPageLocationLabel));
   const eventPageServicesClass = eventPageDetailCount >= 2 ? "md:col-span-2" : eventPageDetailCount === 1 ? "md:col-span-3" : "md:col-span-4";
+  const eventPageProductionDetails = eventPageForm.equipment_used || eventPageForm.summary;
   const eventPageSummary = eventPage?.is_published
     ? `Published at /events/${eventPage.slug} with ${eventPagePhotoCount} photo${eventPagePhotoCount === 1 ? "" : "s"}.`
     : eventPage
@@ -2191,6 +2207,159 @@ export default function ShowDetailPage() {
         : [...current.media_upload_ids, mediaId].slice(0, 10);
       return { ...current, media_upload_ids: nextMediaIds };
     });
+  }
+
+  async function copyEventPageText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSavedMessage(`${label} copied.`);
+    } catch {
+      setError("Could not copy text to clipboard.");
+    }
+  }
+
+  function socialPostKey(post: SocialPost, index: number) {
+    return post.id || `${post.platform}-${post.post_type}-${index}`;
+  }
+
+  function updateSocialPostRevisionRequest(key: string, value: string) {
+    setSocialPostRevisionRequests((current) => ({ ...current, [key]: value }));
+  }
+
+  async function reviseSocialPost(post: SocialPost, index: number) {
+    if (!id || !post.id) return;
+    const key = socialPostKey(post, index);
+    const revisionInstructions = (socialPostRevisionRequests[key] || "").trim();
+    if (!revisionInstructions) {
+      setError("Add revision notes for that social post first.");
+      return;
+    }
+
+    setSocialPostRevisingId(post.id);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/event-page/social-posts/${post.id}/revise`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ revision_instructions: revisionInstructions }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.event_page) {
+        setError(data.error ? `Could not revise social post: ${data.error}` : "Could not revise social post.");
+        return;
+      }
+
+      const page: EventPage = data.event_page;
+      setEventPage(page);
+      setEventPageForm(eventPageFormFromPage(page));
+      setSocialPostRevisionRequests((current) => ({ ...current, [key]: "" }));
+      setSavedMessage(`${post.platform} post revised.`);
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setSocialPostRevisingId(null);
+    }
+  }
+
+  function renderEventPageSocialPosts() {
+    return (
+      <div>
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white">Social media posts</h3>
+            <p className="mt-1 text-xs text-white/50">Copy the caption and use the event page photos for each platform.</p>
+          </div>
+        </div>
+
+        {eventPageSocialPosts.length === 0 ? (
+          <div className="mt-3 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
+            Generate or save the event page to create social posts.
+          </div>
+        ) : (
+          <div className="mt-3 space-y-3">
+            {eventPageSocialPosts.map((post, index) => {
+              const key = socialPostKey(post, index);
+              const postPhotos = selectedEventPageMedia;
+              const revising = Boolean(post.id && socialPostRevisingId === post.id);
+              return (
+                <details key={key} className="group rounded-xl border border-white/15 bg-black/25">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
+                    <div>
+                      <div className="font-semibold text-white">{post.platform}</div>
+                      <div className="mt-1 text-xs text-white/50">{post.post_type}</div>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-white/45">
+                      {postPhotos.length} photo{postPhotos.length === 1 ? "" : "s"}
+                      <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
+                    </div>
+                  </summary>
+                  <div className="border-t border-white/10 px-4 pb-4 pt-3">
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => void copyEventPageText(post.text, `${post.platform} post`)}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                      >
+                        <Clipboard className="h-4 w-4" />
+                        Copy
+                      </button>
+                    </div>
+                    <textarea
+                      value={post.text}
+                      readOnly
+                      rows={8}
+                      className="mt-3 w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-sm leading-6 text-white/80 outline-none"
+                    />
+                    {post.notes && <p className="mt-2 text-xs text-white/50">{post.notes}</p>}
+                    {postPhotos.length > 0 && (
+                      <>
+                        <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-6">
+                          {postPhotos.slice(0, 6).map((media) => (
+                            <img key={media.id} src={media.view_url} alt={media.original_filename} className="aspect-square rounded-lg object-cover" loading="lazy" />
+                          ))}
+                        </div>
+                        <div className="mt-2 text-xs text-white/45">
+                          Photos mirror the event page selection: {postPhotos.map((media) => media.original_filename).join(", ")}
+                        </div>
+                      </>
+                    )}
+                    <div className="mt-4 border-t border-white/10 pt-4">
+                      <label className="text-sm text-white/75">
+                        Revision notes
+                        <textarea
+                          value={socialPostRevisionRequests[key] || ""}
+                          onChange={(event) => updateSocialPostRevisionRequest(key, event.target.value)}
+                          rows={3}
+                          className={fieldClass()}
+                          placeholder={`Example: Make the ${post.platform} post warmer and shorter, with less sales language.`}
+                        />
+                      </label>
+                      <div className="mt-2 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => void reviseSocialPost(post, index)}
+                          disabled={!post.id || revising || eventPageSaving || eventPageGenerating || eventPageFinalizing}
+                          className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {revising ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                          Revise this post
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
   }
 
   async function generateEventPage() {
@@ -3768,10 +3937,10 @@ export default function ShowDetailPage() {
                           <section className="px-5 py-10 md:px-8">
                             <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr]">
                               <div>
-                                {eventPageForm.equipment_used && (
+                                {eventPageProductionDetails && (
                                   <>
                                     <h2 className="text-2xl font-semibold">Production Details</h2>
-                                    <p className="mt-4 leading-8 text-white/72">{eventPageForm.equipment_used}</p>
+                                    <p className="mt-4 leading-8 text-white/72">{eventPageProductionDetails}</p>
                                   </>
                                 )}
                                 <span className="mt-6 inline-flex items-center rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-black">
@@ -3807,6 +3976,7 @@ export default function ShowDetailPage() {
                             Approve and publish
                           </button>
                         </div>
+                        {renderEventPageSocialPosts()}
                       </>
                     ) : (
                       <>
@@ -3882,6 +4052,8 @@ export default function ShowDetailPage() {
                             </div>
                           )}
                         </div>
+
+                        {renderEventPageSocialPosts()}
 
                         <div className="flex flex-col gap-2 border-t border-white/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
                           <label className="inline-flex items-center gap-2 text-sm text-white/75">

@@ -41,6 +41,141 @@ function cleanUuidArray(value, maxItems = 10) {
   return value.map((item) => String(item ?? "").trim()).filter((item) => uuidPattern.test(item)).slice(0, maxItems);
 }
 
+function pagePublicUrl(slug) {
+  const baseUrl = (process.env.PUBLIC_SITE_URL || "https://waddellsoundandlights.com").replace(/\/$/, "");
+  return `${baseUrl}/events/${cleanSlug(slug)}`;
+}
+
+function socialPostHashtags(page) {
+  const services = cleanTextArray(page?.services_provided, 4)
+    .map((service) => service.replace(/[^a-z0-9]/gi, ""))
+    .filter(Boolean);
+  const city = cleanText(page?.city, 90).replace(/[^a-z0-9]/gi, "");
+  return [
+    "WaddellSoundAndLights",
+    "EventProduction",
+    ...services,
+    city && `${city}Events`,
+    "LiveSound",
+    "EventLighting",
+  ].filter(Boolean).slice(0, 8);
+}
+
+function buildSocialPostsFromPayload(page) {
+  const title = cleanText(page?.title, 180) || "Recent Event Production";
+  const eventType = cleanText(page?.event_type, 90);
+  const cityState = [cleanText(page?.city, 90), cleanText(page?.state, 20)].filter(Boolean).join(", ");
+  const venueLocation = [cleanText(page?.venue_name, 180), cityState].filter(Boolean).join(" in ");
+  const services = cleanTextArray(page?.services_provided);
+  const serviceText = services.length ? services.join(", ") : "event production";
+  const summary = cleanLongText(page?.summary, 900) || `I provided ${serviceText.toLowerCase()} for ${eventType || "this event"}${venueLocation ? ` at ${venueLocation}` : ""}.`;
+  const quoteCta = cleanText(page?.quote_cta, 160) || "Request a quote for your event";
+  const url = page?.slug ? pagePublicUrl(page.slug) : "";
+  const photoIds = cleanUuidArray(page?.media_upload_ids);
+  const hashtags = socialPostHashtags({ ...page, services_provided: services });
+  const hashtagText = hashtags.map((tag) => `#${tag}`).join(" ");
+  const locationLine = venueLocation || cityState;
+  const titleLine = `${title}${locationLine ? ` | ${locationLine}` : ""}`;
+  const shortSummary = summary.length > 320 ? `${summary.slice(0, 317).trim()}...` : summary;
+
+  return [
+    {
+      platform: "Instagram",
+      post_type: "Feed caption",
+      text: [titleLine, "", shortSummary, "", quoteCta, url, "", hashtagText].filter((line) => line !== "").join("\n"),
+      photo_ids: photoIds,
+      notes: "Use the selected event page photos. Put the strongest wide photo first.",
+    },
+    {
+      platform: "Facebook",
+      post_type: "Page post",
+      text: [titleLine, "", summary, "", `${quoteCta}: ${url}`].filter(Boolean).join("\n"),
+      photo_ids: photoIds,
+      notes: "Upload the selected photos as a carousel or album.",
+    },
+    {
+      platform: "Nextdoor",
+      post_type: "Local update",
+      text: [
+        `Recent local event support${cityState ? ` in ${cityState}` : ""}`,
+        "",
+        `${summary} If you are planning a wedding, corporate event, community event, or live show nearby, I can help with ${serviceText.toLowerCase()}.`,
+        "",
+        `${quoteCta}: ${url}`,
+      ].filter(Boolean).join("\n"),
+      photo_ids: photoIds,
+      notes: "Keep this local and neighborly; use fewer photos if the post feels crowded.",
+    },
+    {
+      platform: "LinkedIn",
+      post_type: "Company update",
+      text: [
+        `Recent production work: ${title}`,
+        "",
+        summary,
+        "",
+        services.length ? `Services: ${serviceText}` : "",
+        locationLine ? `Location: ${locationLine}` : "",
+        "",
+        url,
+      ].filter(Boolean).join("\n"),
+      photo_ids: photoIds,
+      notes: "Best for corporate, venue, production-partner, and polished portfolio posts.",
+    },
+    {
+      platform: "Google Business Profile",
+      post_type: "Update",
+      text: [
+        `${title}${cityState ? ` in ${cityState}` : ""}`,
+        "",
+        shortSummary,
+        "",
+        quoteCta,
+        url,
+      ].filter(Boolean).join("\n"),
+      photo_ids: photoIds,
+      notes: "Use one clear hero photo plus a few supporting images.",
+    },
+    {
+      platform: "Threads",
+      post_type: "Short post",
+      text: [`Recent event production work: ${title}.`, shortSummary, url, hashtagText].filter(Boolean).join("\n\n"),
+      photo_ids: photoIds,
+      notes: "Keep it quick and visual.",
+    },
+  ];
+}
+
+function cleanSocialPosts(value, page = {}) {
+  const pagePhotoIds = cleanUuidArray(page?.media_upload_ids);
+  const posts = Array.isArray(value) ? value : [];
+  const cleaned = posts.map((post) => ({
+    id: uuidPattern.test(String(post?.id ?? "")) ? String(post.id) : undefined,
+    platform: cleanText(post?.platform, 80),
+    post_type: cleanText(post?.post_type, 80),
+    text: cleanLongText(post?.text, 2200),
+    photo_ids: pagePhotoIds,
+    notes: cleanText(post?.notes, 240),
+  })).filter((post) => post.platform && post.text).slice(0, 12);
+  return cleaned.length ? cleaned : buildSocialPostsFromPayload(page);
+}
+
+function socialPostsPagePayload(page) {
+  return {
+    slug: page?.slug,
+    title: page?.title,
+    event_type: page?.event_type,
+    city: page?.city,
+    state: page?.state,
+    venue_name: page?.venue_name,
+    services_provided: page?.services_provided || [],
+    equipment_used: page?.equipment_used,
+    summary: page?.summary,
+    quote_cta: page?.quote_cta,
+    media_upload_ids: page?.media_upload_ids || [],
+  };
+}
+
 function extractJsonObject(content) {
   if (typeof content !== "string") return null;
   const trimmed = content.trim();
@@ -204,6 +339,31 @@ function buildPageSummary({ services, eventType, venue, location, equipmentUsed,
   return `I helped support ${clientText || eventText} with their production${placeText}${equipmentText}.`;
 }
 
+function buildProductionDetails({ services, eventType, venue, location, equipmentUsed, summary, clientLabel }) {
+  const equipmentText = cleanLongText(equipmentUsed, 900);
+  if (equipmentText) return sentenceCase(equipmentText);
+
+  const serviceText = services.length ? services.join(" and ").toLowerCase() : "production support";
+  const clientText = publicClientLabel(clientLabel);
+  const eventText = eventType ? `this ${eventType.toLowerCase()}` : "this event";
+  const placeText = venue
+    ? ` at ${venue}${location ? ` in ${location}` : ""}`
+    : location
+      ? ` in ${location}`
+      : "";
+  const summaryText = cleanLongText(summary, 420);
+
+  if (summaryText) {
+    return sentenceCase(summaryText);
+  }
+
+  if (clientText) {
+    return `I focused on dependable ${serviceText} for ${clientText}${placeText}, keeping the production support clear, organized, and matched to the needs of the event.`;
+  }
+
+  return `I focused on dependable ${serviceText} for ${eventText}${placeText}, keeping the production support clear, organized, and matched to the needs of the event.`;
+}
+
 function fallbackPolishEventPage(payload) {
   let services = normalizeServices(payload.services_provided);
   const city = normalizeCity(payload.city);
@@ -216,16 +376,22 @@ function fallbackPolishEventPage(payload) {
   if (services.length === 0) services = equipmentSource ? ["Event Production"] : ["Production Support"];
 
 
-  const equipmentUsed = equipmentSource
-    ? sentenceCase(equipmentSource)
-    : "";
   const draftSummary = cleanLongText(payload.summary, 1200);
   const summary = draftSummary || buildPageSummary({
     services,
     eventType,
     venue,
     location,
-    equipmentUsed,
+    equipmentUsed: equipmentSource,
+    clientLabel: payload.client_label,
+  });
+  const equipmentUsed = buildProductionDetails({
+    services,
+    eventType,
+    venue,
+    location,
+    equipmentUsed: equipmentSource,
+    summary,
     clientLabel: payload.client_label,
   });
 
@@ -327,7 +493,7 @@ async function draftEventPageFromContext(context) {
               "services_provided should be a clean array of services supported by the context.",
               "If context.has_rental_equipment is false, default services_provided to labor-only wording such as A1 Labor, Audio Labor, Lighting Labor, Video Labor, or Production Support. Do not imply equipment rental.",
               "If context.has_rental_equipment is true, services_provided may include sound, lighting, video, or event production based on the rented equipment/packages.",
-              "equipment_used should be a brief visitor-facing production details note when useful, not a full gear inventory. Summarize actual rented equipment/packages or concrete gear details from notes only when they help explain the role. If context.has_rental_equipment is false and no concrete gear details are provided, return an empty string.",
+              "equipment_used is required and appears under a Production Details heading above a quote button. Always return a polished paragraph for this field. If there is equipment, summarize the role/scale without listing every item. If there is no equipment or it is labor-only, write a brief production-support details paragraph about the role, service, execution, or onsite support using only known facts.",
               "summary must summarize services_provided and any known event_type or venue/location. If event_type is unknown, do not force one. Use equipment_used only as context for scale and role unless a specific gear detail is important to the story. Do not introduce new facts in summary.",
               "Write summary like a compact case-study blurb: what the event needed, what role Waddell Sound & Lights handled, and why that support mattered.",
               "quote_cta should be concise, action-oriented, and service-specific when possible.",
@@ -387,8 +553,8 @@ async function polishEventPageCopy(payload) {
             content: [
               "You are a marketing manager writing polished local SEO event-page copy for Waddell Sound & Lights, an event production company.",
               "Return only JSON. Do not include markdown or explanation.",
-              "Every public field in your JSON will be saved directly as the final approval draft. There is no hard-coded fallback copy in this finalize step.",
-              "You must return complete final text for title, services_provided, summary, and quote_cta. event_type may be empty when it cannot be figured out. City, state, and venue_name may be empty when no attached venue is available.",
+              "Every public field in your JSON will be saved directly as the final approval draft. There is a Production Details area above the quote button, so equipment_used must never be empty.",
+              "You must return complete final text for title, services_provided, equipment_used, summary, and quote_cta. event_type may be empty when it cannot be figured out. City, state, and venue_name may be empty when no attached venue is available.",
               "Treat the user's draft fields and rough event notes as factual inputs, not as copy to preserve.",
               "The user may provide rough facts, shorthand, fragments, or direct instructions. Use fact-style notes as source material. Follow command-style notes when they do not conflict with public safety, factuality, or the draft fields.",
               "The rough notes may sound like 'I did xyz and provided xyz'. Rewrite them into confident, polished, marketing-quality public copy that sounds like a professional wrote it.",
@@ -413,7 +579,7 @@ async function polishEventPageCopy(payload) {
               "venue_name should be the venue/place name only when provided. Do not include city, state, address, or ZIP in venue_name.",
               "services_provided should be a clean array of short title-case services such as Sound, Lighting, Video, Uplighting, Microphones, DJ Support, Live Sound, or Event Production.",
               "If equipment_used is empty and the draft does not clearly mention rentals or gear, default services_provided to labor-only wording such as A1 Labor, Audio Labor, Lighting Labor, Video Labor, or Production Support.",
-              "equipment_used should be a brief visitor-facing production details note, not a full gear inventory. Mention real equipment/services only when it helps explain the role or scale. Use first person when natural, such as 'I provided...'. If the draft does not provide equipment, gear, or concrete production details, return an empty string for equipment_used.",
+              "equipment_used is required and appears under a Production Details heading above a quote button. It should be a brief visitor-facing production details paragraph, not a full gear inventory. Mention real equipment/services only when it helps explain the role or scale. Use first person when natural, such as 'I provided...' or 'I handled...'. If the draft does not provide equipment or gear, write a materially useful paragraph about the labor, support, setup, operation, coordination, or production role using only known facts. It may overlap with the summary, but should feel like a useful detail block, not an empty placeholder.",
               "summary should be the polished public event-post copy. Build it from the user's draft summary and rough event notes when provided. Write it like a compact case-study blurb: what the event needed, what role Waddell Sound & Lights handled, and why that support mattered. It should remain consistent with any known event_type, venue/location, services_provided, and the scale implied by equipment_used.",
               "quote_cta should be concise, action-oriented, and service-specific when possible.",
               "Make the copy professional, specific, concise, confident, and visitor-facing. It should sound like a capable small production company, not like raw notes.",
@@ -452,17 +618,92 @@ async function polishEventPageCopy(payload) {
     const parsed = extractJsonObject(llmData.choices?.[0]?.message?.content);
     if (!parsed) return null;
 
+    const polished = fallbackPolishEventPage({
+      ...payload,
+      ...parsed,
+      client_label: payload.client_label,
+    });
+
     return {
-      title: cleanText(parsed.title, 180),
-      event_type: cleanText(parsed.event_type, 90),
-      city: cleanText(parsed.city, 90),
-      state: cleanText(parsed.state, 20),
-      venue_name: cleanText(parsed.venue_name, 180),
-      services_provided: cleanTextArray(parsed.services_provided),
-      equipment_used: cleanLongText(parsed.equipment_used, 900),
-      summary: cleanLongText(parsed.summary),
-      quote_cta: cleanText(parsed.quote_cta, 160),
+      title: cleanText(polished.title, 180),
+      event_type: cleanText(polished.event_type, 90),
+      city: cleanText(polished.city, 90),
+      state: cleanText(polished.state, 20),
+      venue_name: cleanText(polished.venue_name, 180),
+      services_provided: cleanTextArray(polished.services_provided),
+      equipment_used: cleanLongText(polished.equipment_used, 900),
+      summary: cleanLongText(polished.summary),
+      quote_cta: cleanText(polished.quote_cta, 160),
     };
+  } catch {
+    return null;
+  }
+}
+
+async function reviseSocialPostCopy({ page, post, revisionInstructions }) {
+  const template = {
+    text: "",
+  };
+
+  try {
+    const llmRes = await fetch(`${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: localLlmModel,
+        temperature: 0.35,
+        max_tokens: 650,
+        messages: [
+          {
+            role: "system",
+            content: [
+              "You are revising one social media caption for Waddell Sound & Lights.",
+              "Return only JSON. Do not include markdown or explanation.",
+              "Revise only the social post text for the requested platform. Do not change platform, post type, notes, photos, or event page fields.",
+              "Use only facts present in the event page and the current post. Do not invent clients, dates, guest counts, awards, equipment, or outcomes.",
+              "Follow the user's revision instructions unless they conflict with factuality, privacy, or the event page details.",
+              "Keep the copy suitable for the platform and ready to paste.",
+              "Use this exact JSON shape:",
+              JSON.stringify(template),
+            ].join(" "),
+          },
+          {
+            role: "user",
+            content: [
+              "Event page:",
+              JSON.stringify({
+                title: cleanText(page?.title, 180),
+                event_type: cleanText(page?.event_type, 90),
+                city: cleanText(page?.city, 90),
+                state: cleanText(page?.state, 20),
+                venue_name: cleanText(page?.venue_name, 180),
+                services_provided: cleanTextArray(page?.services_provided),
+                equipment_used: cleanLongText(page?.equipment_used, 900),
+                summary: cleanLongText(page?.summary, 1200),
+                quote_cta: cleanText(page?.quote_cta, 160),
+                url: page?.slug ? pagePublicUrl(page.slug) : "",
+              }),
+              "Social post:",
+              JSON.stringify({
+                platform: cleanText(post?.platform, 80),
+                post_type: cleanText(post?.post_type, 80),
+                text: cleanLongText(post?.text, 2200),
+              }),
+              "Revision request:",
+              cleanLongText(revisionInstructions, 800),
+              "Output JSON only.",
+            ].join("\n"),
+          },
+        ],
+      }),
+    });
+
+    const llmData = await llmRes.json().catch(() => ({}));
+    if (!llmRes.ok) return null;
+    const parsed = extractJsonObject(llmData.choices?.[0]?.message?.content);
+    if (!parsed) return null;
+    const text = cleanLongText(parsed.text, 2200);
+    return text || null;
   } catch {
     return null;
   }
@@ -479,7 +720,7 @@ function mediaShape(row, slug) {
   };
 }
 
-function eventPageShape(row, media = []) {
+function eventPageShape(row, media = [], socialPosts = null) {
   return {
     id: row.id,
     show_id: row.show_id,
@@ -494,6 +735,7 @@ function eventPageShape(row, media = []) {
     summary: row.summary,
     quote_cta: row.quote_cta,
     media_upload_ids: row.media_upload_ids || [],
+    social_posts: socialPosts ?? buildSocialPostsFromPayload(socialPostsPagePayload(row)),
     is_published: Boolean(row.is_published),
     published_at: row.published_at,
     created_at: row.created_at,
@@ -592,6 +834,103 @@ async function selectEventPageMedia(page) {
     [page.show_id, page.media_upload_ids]
   );
   return result.rows.map((row) => mediaShape(row, page.slug));
+}
+
+async function selectEventPageSocialPosts(page) {
+  if (!page?.id) return [];
+
+  const result = await pool.query(
+    `
+      select
+        esp.id,
+        esp.platform,
+        esp.post_type,
+        esp.body,
+        esp.notes,
+        esp.sort_order,
+        coalesce(
+          array_remove(array_agg(espm.media_upload_id order by espm.sort_order), null),
+          '{}'::uuid[]
+        ) as photo_ids
+      from event_page_social_posts esp
+      left join event_page_social_post_media espm on espm.social_post_id = esp.id
+      where esp.event_page_id = $1
+      group by esp.id
+      order by esp.sort_order, esp.created_at
+    `,
+    [page.id]
+  );
+
+  const posts = result.rows.map((row) => ({
+    id: row.id,
+    platform: cleanText(row.platform, 80),
+    post_type: cleanText(row.post_type, 80),
+    text: cleanLongText(row.body, 2200),
+    photo_ids: cleanUuidArray(row.photo_ids),
+    notes: cleanText(row.notes, 240),
+  })).filter((post) => post.platform && post.text);
+
+  return posts.length ? posts : buildSocialPostsFromPayload(socialPostsPagePayload(page));
+}
+
+async function eventPageShapeWithRelations(page) {
+  return eventPageShape(
+    page,
+    await selectEventPageMedia(page),
+    await selectEventPageSocialPosts(page)
+  );
+}
+
+async function replaceEventPageSocialPosts(page, posts) {
+  if (!page?.id) return;
+  const cleanedPosts = cleanSocialPosts(posts, socialPostsPagePayload(page));
+  const pageMediaIds = new Set(cleanUuidArray(page.media_upload_ids));
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+    await client.query(`delete from event_page_social_posts where event_page_id = $1`, [page.id]);
+
+    for (const [postIndex, post] of cleanedPosts.entries()) {
+      const postResult = await client.query(
+        `
+          insert into event_page_social_posts (id, event_page_id, platform, post_type, body, notes, sort_order)
+          values (coalesce($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7)
+          returning id
+        `,
+        [
+          post.id || null,
+          page.id,
+          post.platform,
+          post.post_type || null,
+          post.text,
+          post.notes || null,
+          postIndex,
+        ]
+      );
+      const postId = postResult.rows[0]?.id;
+      if (!postId) continue;
+
+      const photoIds = cleanUuidArray(post.photo_ids).filter((mediaId) => pageMediaIds.has(mediaId));
+      for (const [photoIndex, mediaId] of photoIds.entries()) {
+        await client.query(
+          `
+            insert into event_page_social_post_media (social_post_id, media_upload_id, sort_order)
+            values ($1, $2, $3)
+            on conflict (social_post_id, media_upload_id) do update set sort_order = excluded.sort_order
+          `,
+          [postId, mediaId, photoIndex]
+        );
+      }
+    }
+
+    await client.query("commit");
+  } catch (err) {
+    await client.query("rollback");
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 async function selectShowSeed(showId) {
@@ -844,6 +1183,7 @@ export async function ensureEventPageDraftForShow(showId) {
   if (!seed) return null;
 
   const slug = await uniqueSlug(`${seed.defaults.title} ${seed.defaults.city}`, showId);
+  const socialPosts = buildSocialPostsFromPayload({ ...seed.defaults, slug });
   const result = await pool.query(
     `
       insert into event_pages (
@@ -869,7 +1209,9 @@ export async function ensureEventPageDraftForShow(showId) {
       seed.defaults.media_upload_ids,
     ]
   );
-  return result.rows[0] ?? existingResult.rows[0] ?? null;
+  const page = result.rows[0] ?? existingResult.rows[0] ?? null;
+  if (page && result.rows[0]) await replaceEventPageSocialPosts(page, socialPosts);
+  return page;
 }
 
 export async function listPublishedEventPages(req, res) {
@@ -883,7 +1225,7 @@ export async function listPublishedEventPages(req, res) {
         limit 200
       `
     );
-    return res.json({ event_pages: result.rows.map((row) => eventPageShape(row)) });
+    return res.json({ event_pages: result.rows.map((row) => eventPageShape(row, [], [])) });
   } catch (err) {
     logRequestError(req, err, "Listing event pages failed");
     return res.status(500).json({ error: "server_error" });
@@ -897,7 +1239,7 @@ export async function getPublishedEventPage(req, res) {
   try {
     const page = await selectEventPageBySlug(slug);
     if (!page) return res.status(404).json({ error: "not_found" });
-    return res.json({ event_page: eventPageShape(page, await selectEventPageMedia(page)) });
+    return res.json({ event_page: eventPageShape(page, await selectEventPageMedia(page), []) });
   } catch (err) {
     logRequestError(req, err, "Fetching event page failed");
     return res.status(500).json({ error: "server_error" });
@@ -944,7 +1286,7 @@ export async function getShowEventPage(req, res) {
   try {
     const result = await pool.query(`select * from event_pages where show_id = $1 limit 1`, [showId]);
     const page = result.rows[0] ?? null;
-    return res.json({ event_page: page ? eventPageShape(page, await selectEventPageMedia(page)) : null });
+    return res.json({ event_page: page ? await eventPageShapeWithRelations(page) : null });
   } catch (err) {
     logRequestError(req, err, "Fetching show event page failed");
     return res.status(500).json({ error: "server_error" });
@@ -958,7 +1300,7 @@ export async function generateShowEventPage(req, res) {
   try {
     const page = await ensureEventPageDraftForShow(showId);
     if (!page) return res.status(404).json({ error: "show_not_found" });
-    return res.status(201).json({ event_page: eventPageShape(page, await selectEventPageMedia(page)) });
+    return res.status(201).json({ event_page: await eventPageShapeWithRelations(page) });
   } catch (err) {
     logRequestError(req, err, "Generating show event page failed");
     return res.status(500).json({ error: "server_error" });
@@ -992,6 +1334,31 @@ async function saveShowEventPageFromPayload(showId, payload) {
   const validMediaIds = mediaUploadIds.filter((id) => validMediaResult.rows.some((row) => row.id === id));
   const slug = await uniqueSlug(slugSource, showId);
   const isPublished = Boolean(payload?.is_published);
+  const servicesProvided = cleanTextArray(payload?.services_provided);
+  const summary = cleanLongText(payload?.summary) || null;
+  const quoteCta = cleanText(payload?.quote_cta, 160) || "Request a quote for your event";
+  const equipmentUsed = buildProductionDetails({
+    services: servicesProvided,
+    eventType,
+    venue: location.venue_name,
+    location: [location.city, location.state].filter(Boolean).join(", "),
+    equipmentUsed: cleanLongText(payload?.equipment_used, 900),
+    summary,
+  });
+  const pageForSocialPosts = {
+    slug,
+    title,
+    event_type: eventType || null,
+    city: location.city,
+    state: location.state || null,
+    venue_name: location.venue_name || null,
+    services_provided: servicesProvided,
+    equipment_used: equipmentUsed,
+    summary,
+    quote_cta: quoteCta,
+    media_upload_ids: validMediaIds,
+  };
+  const socialPosts = cleanSocialPosts(payload?.social_posts, pageForSocialPosts);
 
   const result = await pool.query(
     `
@@ -1030,16 +1397,17 @@ async function saveShowEventPageFromPayload(showId, payload) {
       location.city,
       location.state || null,
       location.venue_name || null,
-      cleanTextArray(payload?.services_provided),
-      cleanLongText(payload?.equipment_used, 900) || null,
-      cleanLongText(payload?.summary) || null,
-      cleanText(payload?.quote_cta, 160) || "Request a quote for your event",
+      servicesProvided,
+      equipmentUsed,
+      summary,
+      quoteCta,
       validMediaIds,
       isPublished,
     ]
   );
   const page = result.rows[0];
-  return { eventPage: eventPageShape(page, await selectEventPageMedia(page)) };
+  await replaceEventPageSocialPosts(page, socialPosts);
+  return { eventPage: await eventPageShapeWithRelations(page) };
 }
 
 export async function finalizeShowEventPage(req, res) {
@@ -1059,6 +1427,7 @@ export async function finalizeShowEventPage(req, res) {
     if (
       !polishedPayload.title
       || polishedPayload.services_provided.length === 0
+      || !polishedPayload.equipment_used
       || !polishedPayload.summary
       || !polishedPayload.quote_cta
     ) {
@@ -1089,6 +1458,83 @@ export async function updateShowEventPage(req, res) {
     return res.json({ event_page: result.eventPage });
   } catch (err) {
     logRequestError(req, err, "Updating show event page failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function reviseShowEventPageSocialPost(req, res) {
+  const showId = String(req.params.id || "");
+  const socialPostId = String(req.params.socialPostId || "");
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+  if (!uuidPattern.test(socialPostId)) return res.status(400).json({ error: "invalid_social_post_id" });
+
+  const revisionInstructions = cleanLongText(req.body?.revision_instructions, 800);
+  if (!revisionInstructions) return res.status(400).json({ error: "missing_revision_instructions" });
+
+  try {
+    const result = await pool.query(
+      `
+        select
+          ep.*,
+          esp.id as social_post_id,
+          esp.platform,
+          esp.post_type,
+          esp.body,
+          esp.notes
+        from event_pages ep
+        join event_page_social_posts esp on esp.event_page_id = ep.id
+        where ep.show_id = $1
+          and esp.id = $2
+        limit 1
+      `,
+      [showId, socialPostId]
+    );
+    const row = result.rows[0] ?? null;
+    if (!row) return res.status(404).json({ error: "social_post_not_found" });
+
+    const page = {
+      id: row.id,
+      show_id: row.show_id,
+      slug: row.slug,
+      title: row.title,
+      event_type: row.event_type,
+      city: row.city,
+      state: row.state,
+      venue_name: row.venue_name,
+      services_provided: row.services_provided || [],
+      equipment_used: row.equipment_used,
+      summary: row.summary,
+      quote_cta: row.quote_cta,
+      media_upload_ids: row.media_upload_ids || [],
+      is_published: row.is_published,
+      published_at: row.published_at,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+    const revisedText = await reviseSocialPostCopy({
+      page,
+      post: {
+        platform: row.platform,
+        post_type: row.post_type,
+        text: row.body,
+      },
+      revisionInstructions,
+    });
+    if (!revisedText) return res.status(502).json({ error: "llm_revision_failed" });
+
+    await pool.query(
+      `
+        update event_page_social_posts
+        set body = $1,
+            updated_at = now()
+        where id = $2
+      `,
+      [revisedText, socialPostId]
+    );
+
+    return res.json({ event_page: await eventPageShapeWithRelations(page) });
+  } catch (err) {
+    logRequestError(req, err, "Revising event page social post failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

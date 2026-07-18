@@ -625,6 +625,129 @@ create unique index if not exists event_pages_slug_idx
 create index if not exists event_pages_published_idx
   on event_pages(is_published, published_at desc);
 
+create table if not exists event_page_social_posts (
+  id uuid primary key default gen_random_uuid(),
+  event_page_id uuid not null references event_pages(id) on delete cascade,
+  platform text not null,
+  post_type text,
+  body text not null,
+  notes text,
+  sort_order int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table event_page_social_posts
+  add column if not exists event_page_id uuid references event_pages(id) on delete cascade;
+
+alter table event_page_social_posts
+  add column if not exists platform text;
+
+alter table event_page_social_posts
+  add column if not exists post_type text;
+
+alter table event_page_social_posts
+  add column if not exists body text;
+
+alter table event_page_social_posts
+  add column if not exists notes text;
+
+alter table event_page_social_posts
+  add column if not exists sort_order int not null default 0;
+
+alter table event_page_social_posts
+  add column if not exists created_at timestamptz not null default now();
+
+alter table event_page_social_posts
+  add column if not exists updated_at timestamptz not null default now();
+
+create index if not exists event_page_social_posts_event_page_idx
+  on event_page_social_posts(event_page_id, sort_order);
+
+create table if not exists event_page_social_post_media (
+  social_post_id uuid not null references event_page_social_posts(id) on delete cascade,
+  media_upload_id uuid not null references media_uploads(id) on delete cascade,
+  sort_order int not null default 0,
+  primary key (social_post_id, media_upload_id)
+);
+
+alter table event_page_social_post_media
+  add column if not exists social_post_id uuid references event_page_social_posts(id) on delete cascade;
+
+alter table event_page_social_post_media
+  add column if not exists media_upload_id uuid references media_uploads(id) on delete cascade;
+
+alter table event_page_social_post_media
+  add column if not exists sort_order int not null default 0;
+
+create index if not exists event_page_social_post_media_post_idx
+  on event_page_social_post_media(social_post_id, sort_order);
+
+do $$
+declare
+  page_record record;
+  post_record record;
+  media_record record;
+  inserted_social_post_id uuid;
+begin
+  if exists (
+    select 1
+    from information_schema.columns
+    where table_name = 'event_pages'
+      and column_name = 'social_posts'
+  ) then
+    for page_record in
+      execute 'select id, social_posts from event_pages where jsonb_typeof(social_posts) = ''array'''
+    loop
+      if exists (select 1 from event_page_social_posts where event_page_id = page_record.id) then
+        continue;
+      end if;
+
+      for post_record in
+        select value as post, ordinality - 1 as sort_order
+        from jsonb_array_elements(page_record.social_posts) with ordinality
+      loop
+        if coalesce(post_record.post->>'platform', '') = '' or coalesce(post_record.post->>'text', '') = '' then
+          continue;
+        end if;
+
+        insert into event_page_social_posts (event_page_id, platform, post_type, body, notes, sort_order)
+        values (
+          page_record.id,
+          post_record.post->>'platform',
+          nullif(post_record.post->>'post_type', ''),
+          post_record.post->>'text',
+          nullif(post_record.post->>'notes', ''),
+          post_record.sort_order
+        )
+        returning id into inserted_social_post_id;
+
+        if jsonb_typeof(post_record.post->'photo_ids') = 'array' then
+          for media_record in
+            select value as media_upload_id, ordinality - 1 as sort_order
+            from jsonb_array_elements_text(post_record.post->'photo_ids') with ordinality
+          loop
+            if media_record.media_upload_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' then
+              insert into event_page_social_post_media (social_post_id, media_upload_id, sort_order)
+              select inserted_social_post_id, media_record.media_upload_id::uuid, media_record.sort_order
+              where exists (
+                select 1
+                from media_uploads
+                where id = media_record.media_upload_id::uuid
+              )
+              on conflict (social_post_id, media_upload_id) do update set sort_order = excluded.sort_order;
+            end if;
+          end loop;
+        end if;
+      end loop;
+    end loop;
+  end if;
+end
+$$;
+
+alter table event_pages
+  drop column if exists social_posts;
+
 create table if not exists notes (
   id uuid primary key default gen_random_uuid(),
 

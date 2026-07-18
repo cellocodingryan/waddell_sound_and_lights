@@ -40,6 +40,7 @@ import {
   finalizeShowEventPage,
   generateShowEventPage,
   getShowEventPage,
+  reviseShowEventPageSocialPost,
   updateShowEventPage,
 } from "../event-pages/eventPages.controller.js";
 
@@ -66,6 +67,7 @@ showsRouter.post("/:id/document/send", requireAuth, sendShowDocument);
 showsRouter.get("/:id/event-page", requireAuth, getShowEventPage);
 showsRouter.post("/:id/event-page/generate", requireAuth, generateShowEventPage);
 showsRouter.post("/:id/event-page/finalize", requireAuth, finalizeShowEventPage);
+showsRouter.post("/:id/event-page/social-posts/:socialPostId/revise", requireAuth, reviseShowEventPageSocialPost);
 showsRouter.put("/:id/event-page", requireAuth, updateShowEventPage);
 showsRouter.delete("/:id/event-page", requireAuth, deleteShowEventPage);
 showsRouter.get("/:id/media", requireAuth, listShowMedia);
