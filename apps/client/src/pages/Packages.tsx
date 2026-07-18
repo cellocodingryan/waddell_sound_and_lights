@@ -24,13 +24,6 @@ export default function PackagesPage() {
         description="Browse sound engineering labor and event gear packages for live shows, corporate events, private events, and select weddings in Frederick, MD and the DC/MD/VA area."
         path="/packages"
       />
-      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm md:px-6">
-          <a href="/" className="text-sm text-gray-200 hover:text-white">← Home</a>
-          <span className="text-white/55">Gear and labor</span>
-        </div>
-      </header>
-
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
         <section className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl md:p-6">
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

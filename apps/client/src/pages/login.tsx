@@ -80,20 +80,10 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
-          <a href="/" className="text-sm text-gray-200 hover:text-white">
-            ← Home
-          </a>
-          <h1 className="text-lg font-semibold">Log in</h1>
-          <div className="w-16" />
-        </div>
-      </header>
-
       <main className="mx-auto flex max-w-7xl flex-1 items-center justify-center px-4 py-8 md:px-6">
         <section className="w-full max-w-md rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur-xl md:p-8">
           <div className="mb-6">
-            <h2 className="text-xl font-semibold">Welcome back</h2>
+            <h1 className="text-xl font-semibold">Welcome back</h1>
             <p className="mt-1 text-sm text-white/80">
               Log in to manage bookings, view quotes, and update your event details.
             </p>

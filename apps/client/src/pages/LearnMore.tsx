@@ -44,13 +44,6 @@ export default function LearnMorePage() {
         }}
       />
 
-      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm md:px-6">
-          <Link to="/learn" className="text-sm text-gray-200 hover:text-white">← Learn</Link>
-          <span className="text-white/55">Guide</span>
-        </div>
-      </header>
-
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
         <section className="grid gap-6 lg:grid-cols-[1.45fr,0.55fr]">
           <div className="rounded-lg border border-white/15 bg-white/12 p-6 backdrop-blur-xl md:p-8">
@@ -128,13 +121,6 @@ function LearnMoreIndex() {
         description="Client education guides about professional event sound, concert audio, corporate AV clarity, and choosing the right system for your event."
         path="/learn"
       />
-      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm md:px-6">
-          <Link to="/" className="text-sm text-gray-200 hover:text-white">← Home</Link>
-          <span className="text-white/55">Client guides</span>
-        </div>
-      </header>
-
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
         <section className="rounded-lg border border-white/15 bg-white/10 p-6 backdrop-blur-xl">
           <p className="text-sm uppercase tracking-[0.2em] text-white/60">Client guides</p>
