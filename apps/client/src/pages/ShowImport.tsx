@@ -917,7 +917,7 @@ export default function ShowImportPage() {
   }
 
   return (
-    <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
+    <div className="min-h-screen bg-black px-4 pb-12 pt-8 text-white md:px-6">
       <main className="mx-auto max-w-7xl">
         <SavedToast message={savedMessage} />
 

@@ -21,39 +21,35 @@ export default function PackagesPage() {
     <div className="min-h-screen bg-black text-white">
       <SEO
         title="Sound & Lighting Packages in Frederick, MD | Waddell Sound & Lights"
-        description="Browse event sound and lighting packages for weddings, corporate events, and live shows in Frederick, MD and the DC/MD/VA area."
+        description="Browse sound engineering labor and event gear packages for live shows, corporate events, private events, and select weddings in Frederick, MD and the DC/MD/VA area."
         path="/packages"
       />
-      {/* Header to match ContactPage */}
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
+      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm md:px-6">
           <a href="/" className="text-sm text-gray-200 hover:text-white">← Home</a>
-          <h1 className="text-lg font-semibold">Packages</h1>
-          <div className="w-16" />
+          <span className="text-white/55">Gear and labor</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
-        {/* Glass panel wrapper like ContactPage */}
         <section className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl md:p-6">
-          {/* Title row */}
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-xl font-semibold">Gear & Bundles</h2>
-              <p className="mt-1 text-sm text-white/80">
-                Curated rigs for small shows, showcases, and corporate events. Custom builds on request.
+              <p className="text-sm uppercase tracking-[0.2em] text-white/55">Packages</p>
+              <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-5xl">Gear and labor that fit the room.</h1>
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-white/80 sm:text-base">
+                Curated rigs for small shows, showcases, and corporate events, with the engineering plan coming first. Custom builds available when the room or schedule needs something different.
               </p>
             </div>
             <Link
               to="/request-quote"
-              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-sm text-white hover:bg-white/20"
+              className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/20"
             >
               Request a quote
             </Link>
           </div>
 
-          {/* Gear showcase */}
-          <h3 className="mb-3 text-lg font-medium text-white/90">Featured Gear</h3>
+          <h2 className="mb-3 text-lg font-medium text-white/90">Featured gear</h2>
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             <GearCard
               imgSrc="/images/equipment/yamaha-ls9-32-console.webp"
@@ -107,7 +103,7 @@ export default function PackagesPage() {
 
           {/* Bundles */}
           <div className="mt-8 mb-3 flex items-center justify-between">
-            <h3 className="text-lg font-medium text-white/90">Popular Bundles</h3>
+            <h2 className="text-lg font-medium text-white/90">Popular bundles</h2>
             <span className="text-xs text-white/60">Need something else? Ask for a custom kit.</span>
           </div>
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

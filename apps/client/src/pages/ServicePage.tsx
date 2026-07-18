@@ -59,11 +59,10 @@ export default function ServicePage() {
         }}
       />
 
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
+      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm md:px-6">
           <Link to="/" className="text-sm text-gray-200 hover:text-white">← Home</Link>
-          <h1 className="text-lg font-semibold">{service.name}</h1>
-          <div className="w-16" />
+          <span className="text-white/55">{service.name}</span>
         </div>
       </header>
 
@@ -71,7 +70,7 @@ export default function ServicePage() {
         <section className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur-xl">
           <div className="max-w-3xl">
             <p className="text-sm uppercase tracking-[0.2em] text-white/60">Service</p>
-            <h2 className="mt-2 text-3xl font-semibold sm:text-4xl">{service.seoTitle}</h2>
+            <h1 className="mt-2 text-3xl font-semibold sm:text-4xl">{service.seoTitle}</h1>
             <p className="mt-4 text-white/80">{service.intro}</p>
             <div className="mt-6 flex flex-wrap gap-3">
               <Link

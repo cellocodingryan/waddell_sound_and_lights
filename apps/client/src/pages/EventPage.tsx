@@ -79,12 +79,12 @@ export default function EventPage() {
   }, [page]);
 
   if (loading) {
-    return <div className="min-h-screen bg-black px-4 pt-28 text-center text-white/70">Loading event page...</div>;
+    return <div className="min-h-screen bg-black px-4 pt-8 text-center text-white/70">Loading event page...</div>;
   }
 
   if (error || !page) {
     return (
-      <div className="min-h-screen bg-black px-4 pt-28 text-center text-white">
+      <div className="min-h-screen bg-black px-4 pt-8 text-center text-white">
         <h1 className="text-2xl font-semibold">{error || "Event page not found."}</h1>
         <Link to="/pastwork" className="mt-4 inline-flex items-center gap-2 text-white/70 hover:text-white">
           View past work <ArrowRight className="h-4 w-4" />
@@ -127,7 +127,7 @@ export default function EventPage() {
           <div className="absolute inset-0 bg-neutral-900" />
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/45 to-black/30" />
-        <div className="relative mx-auto flex min-h-[82vh] max-w-7xl flex-col justify-end px-4 pb-12 pt-28 md:px-6">
+        <div className="relative mx-auto flex min-h-[82vh] max-w-7xl flex-col justify-end px-4 pb-12 pt-8 md:px-6">
           <div className="mb-4 flex flex-wrap gap-2 text-sm text-white/85">
             {placeLabel && (
               <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/45 px-3 py-1 backdrop-blur">

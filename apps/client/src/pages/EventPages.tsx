@@ -40,7 +40,7 @@ export default function EventPages() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
+    <div className="min-h-screen bg-black px-4 pb-12 pt-8 text-white md:px-6">
       <SEO
         title="Event Production Work | Waddell Sound & Lights"
         description="Browse local sound, lighting, and event production work by Waddell Sound & Lights."

@@ -5,7 +5,7 @@ export default function About() {
     <div className="min-h-screen bg-black text-white">
       <SEO
         title="About Waddell Sound & Lights | Audio Engineer in Frederick, MD"
-        description="Learn about Waddell Sound & Lights, a Frederick, MD-based audio engineer and event production company serving weddings, corporate events, and live shows."
+        description="Learn about XXXXX, a Frederick, MD-based audio engineer serving live shows, corporate events, private events, and select weddings."
         path="/about"
       />
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
@@ -27,8 +27,10 @@ export default function About() {
             <div>
               <h1 className="mb-2 text-3xl font-semibold">About Waddell Sound & Lights</h1>
               <p className="mb-5 text-white/80">
-                I’m XXXXX. I provide live sound and lighting for MD/DC/VA. Weddings,
-                showcases, corporate, and more. I handle design, load-in, mixing, and strike.
+                I’m XXXXX. I provide live sound engineering and practical event lighting for
+                Washington, DC, Frederick, MD, and the wider MD/DC/VA region. I handle design,
+                load-in, mixing, show operation, and strike for concerts, corporate events, showcases,
+                private events, and select weddings.
               </p>
 
               <div className="grid gap-4 md:grid-cols-2 mb-6">
@@ -54,7 +56,7 @@ export default function About() {
               </div>
 
               <div className="mb-6 text-sm text-white/60">
-                Based near Frederick, MD and regularly serving Gaithersburg, Bethesda, Washington, DC, and the broader DC/MD/VA region. Travel available.
+                Based near Frederick, MD and regularly serving Washington, DC, Gaithersburg, Bethesda, and the broader MD/DC/VA region. Travel available.
               </div>
 
               <div className="flex flex-wrap gap-3">
@@ -80,7 +82,7 @@ export default function About() {
           <div className="grid grid-cols-2 gap-4 text-center sm:grid-cols-4">
             <Stat k="10+" v="Years in events" />
             <Stat k="100+" v="Shows supported" />
-            <Stat k="DC/MD/VA" v="Primary region" />
+            <Stat k="DC / MD / VA" v="Primary region" />
             <Stat k="Mobile" v="On-site capable" />
           </div>
         </section>

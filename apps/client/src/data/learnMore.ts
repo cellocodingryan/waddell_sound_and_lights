@@ -79,8 +79,8 @@ export const LEARN_MORE_ARTICLES: LearnMoreArticle[] = [
       "Learn why meetings, panels, ceremonies, and presentations need clear speech coverage, proper microphones, and reliable audio operation.",
     intro:
       "At a corporate event, audio is not background decoration. It is how people receive the message. If guests cannot understand the speaker, the room immediately feels less organized, less professional, and more tiring to sit through.",
-    image: "/images/portfolio/howard-university-graduation.webp",
-    imageAlt: "Corporate-style ceremony with professional audio support",
+    image: "/images/gallery/20250914_182135.webp",
+    imageAlt: "Corporate event room with professional audio and production support",
     audience: "Best for meetings, panels, awards, ceremonies, presentations, and campus events.",
     comparisonTitle: "Why a small portable speaker is risky",
     comparison: [

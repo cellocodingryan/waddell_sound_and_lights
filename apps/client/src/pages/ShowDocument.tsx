@@ -610,7 +610,7 @@ export default function ShowDocumentPage() {
   }
 
   return (
-    <div className="min-h-screen bg-neutral-950 px-4 pb-12 pt-28 text-white md:px-6 print:bg-white print:p-0">
+    <div className="min-h-screen bg-neutral-950 px-4 pb-12 pt-8 text-white md:px-6 print:bg-white print:p-0">
       <main className="mx-auto max-w-6xl print:mx-0 print:max-w-none">
         <div className="no-print mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <Link to={showPath} className="inline-flex items-center gap-2 text-sm text-white/65 hover:text-white">

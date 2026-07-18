@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, ArrowUpRight, X } from "lucide-react";
 import { PACKAGES } from "../data/packages";
@@ -12,46 +12,91 @@ const HERO_IMG = "/images/site/hero.webp";
 
 import { ROLES, WORK_ITEMS } from "../data/past_work";
 
-const Hero = () => (
-  <section id="top" className="relative flex min-h-screen items-center overflow-hidden">
-    <img src={HERO_IMG} alt="Live event crowd with stage lighting and concert sound production" className="absolute inset-0 h-full w-full object-cover" />
-    <div className="absolute inset-0 bg-gradient-to-br from-black/70 via-black/50 to-transparent" />
+const SERVICE_LOCATIONS = ["Washington, DC", "Frederick, MD", "Maryland", "Northern Virginia"];
 
-    <div className="relative z-10 mx-auto flex w-full max-w-7xl justify-start px-4 md:px-6">
-      <div className="mt-24 max-w-xl rounded-3xl border border-white/15 bg-white/10 p-6 shadow-2xl backdrop-blur-xl sm:p-8">
-        <motion.h1
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-          className="text-left text-4xl font-semibold tracking-tight text-white sm:text-5xl md:text-6xl"
-        >
-          Live Sound, Audio, and Event Lighting in Frederick, MD
-        </motion.h1>
-        <motion.p
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.05 }}
-          className="mt-4 max-w-prose text-left text-base text-white/90 sm:text-lg"
-        >
-          Reliable production for weddings, corporate events, and live shows, with clear communication, clean setup, and smooth execution across Frederick, DC, Maryland, and Virginia.
-        </motion.p>
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.1 }}
-          className="mt-6 flex flex-col items-stretch gap-3 sm:flex-row"
-        >
-          <a href="#contact" className="rounded-2xl border border-white/20 bg-white px-6 py-3 text-center font-medium text-black shadow-lg">
-            Get a fast quote
-          </a>
-          <a href="#work" className="rounded-2xl border border-white/20 bg-white/10 px-6 py-3 text-center font-medium text-white backdrop-blur-lg hover:bg-white/20">
-            See past work
-          </a>
-        </motion.div>
+const Hero = () => {
+  const [locationIndex, setLocationIndex] = useState(0);
+  const activeLocation = SERVICE_LOCATIONS[locationIndex];
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setLocationIndex((current) => (current + 1) % SERVICE_LOCATIONS.length);
+    }, 2400);
+
+    return () => window.clearInterval(interval);
+  }, []);
+
+  return (
+    <section
+      id="top"
+      className="relative flex items-center overflow-hidden"
+      style={{
+        minHeight: 'calc(100vh + var(--site-nav-height, 4rem))',
+        paddingTop: 'var(--site-nav-height, 4rem)',
+      }}
+    >
+      <img src={HERO_IMG} alt="Live event crowd with stage lighting and concert sound production" className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-0 bg-gradient-to-br from-black/70 via-black/50 to-transparent" />
+
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl justify-start px-4 md:px-6">
+        <div className="mt-24 max-w-xl rounded-3xl border border-white/15 bg-white/10 p-6 shadow-2xl backdrop-blur-xl sm:p-8">
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.5 }}
+            className="mb-4 inline-flex min-h-10 items-center rounded-full border border-white/20 bg-black/45 px-3 text-sm font-medium text-white/90"
+            aria-live="polite"
+          >
+            Serving&nbsp;
+            <span className="relative inline-flex min-w-32 overflow-hidden align-bottom">
+              <AnimatePresence mode="wait">
+                <motion.span
+                  key={activeLocation}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -12 }}
+                  transition={{ duration: 0.28 }}
+                  className="inline-block"
+                >
+                  {activeLocation}
+                </motion.span>
+              </AnimatePresence>
+            </span>
+          </motion.div>
+          <motion.h1
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6 }}
+            className="text-left text-4xl font-semibold tracking-tight text-white sm:text-5xl md:text-6xl"
+          >
+            Sound engineering for events that need to feel controlled, clear, and ready.
+          </motion.h1>
+          <motion.p
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, delay: 0.05 }}
+            className="mt-4 max-w-prose text-left text-base text-white/90 sm:text-lg"
+          >
+            I’m XXXXX, a live audio engineer providing practical production support for concerts, corporate events, showcases, private events, and select weddings across the DC/MD/VA region.
+          </motion.p>
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, delay: 0.1 }}
+            className="mt-6 flex flex-col items-stretch gap-3 sm:flex-row"
+          >
+            <a href="#contact" className="rounded-2xl border border-white/20 bg-white px-6 py-3 text-center font-medium text-black shadow-lg">
+              Get a fast quote
+            </a>
+            <a href="#about" className="rounded-2xl border border-white/20 bg-white/10 px-6 py-3 text-center font-medium text-white backdrop-blur-lg hover:bg-white/20">
+              Meet the engineer
+            </a>
+          </motion.div>
+        </div>
       </div>
-    </div>
-  </section>
-);
+    </section>
+  );
+};
 
 const WorkGrid = () => {
   const recentWork = WORK_ITEMS.slice(0, 6);
@@ -185,7 +230,7 @@ const Services = () => (
       <div className="mb-8">
         <h2 className="text-2xl font-semibold sm:text-3xl">Services</h2>
         <p className="mt-2 max-w-2xl text-sm text-gray-300">
-          Coverage for weddings, corporate events, showcases, and live productions across Frederick and the broader DC/MD/VA region.
+          Audio-first support for live productions, corporate events, showcases, private events, and select wedding work across Frederick, Washington, DC, Maryland, and Northern Virginia.
         </p>
       </div>
 
@@ -214,13 +259,13 @@ const Packages = () => (
   <section id="packages" className="bg-neutral-950 py-16 text-white">
     <div className="mx-auto max-w-7xl px-4 md:px-6">
       <div className="mb-8 flex items-end justify-between">
-        <h2 className="text-2xl font-semibold sm:text-3xl">Packages</h2>
+        <h2 className="text-2xl font-semibold sm:text-3xl">Gear and labor</h2>
         <a href="/packages" className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex">
           See More <ArrowRight className="h-4 w-4" />
         </a>
       </div>
       
-      <p className="mt-2 max-w-2xl text-sm text-gray-300">Transparent pricing for common scenarios. Custom quotes available for anything bigger.</p>
+      <p className="mt-2 max-w-2xl text-sm text-gray-300">Useful gear comes after the engineering plan: the system, setup, and operator are matched to the room, schedule, and show flow.</p>
       <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-3">
         {PACKAGES.map((p) => (
           <div
@@ -302,11 +347,11 @@ const About = () => (
   <section id="about" className="bg-black py-16 text-white">
     <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-10 px-4 md:grid-cols-2 md:px-6">
       <div className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur-xl">
-        <h2 className="text-2xl font-semibold sm:text-3xl">About</h2>
+        <h2 className="text-2xl font-semibold sm:text-3xl">Experience first</h2>
         <p className="mt-3 text-gray-200">
-          I’m XXXXX, a one‑man production company. I design, deliver, and operate sound and light
-          for weddings, corporate events, and concerts across DC/MD/VA. You get responsive communication,
-          tidy cabling, and reliable execution.
+          I’m XXXXX, a working sound engineer who designs, delivers, and operates event audio and lighting.
+          My job is to make the system make sense before showtime: clear patching, stable gain, practical coverage,
+          tidy cabling, fast problem solving, and calm operation once people are in the room.
         </p>
         <div className="mt-6 grid grid-cols-2 gap-4 text-sm text-gray-200">
           <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
@@ -314,7 +359,7 @@ const About = () => (
             <div>shows delivered</div>
           </div>
           <div className="rounded-2xl border border-white/15 bg-white/10 p-4">
-            <div className="text-2xl font-semibold text-white">DC/MD/VA</div>
+            <div className="text-2xl font-semibold text-white">DC / MD / VA</div>
             <div>local coverage</div>
           </div>
         </div>
@@ -325,9 +370,6 @@ const About = () => (
     </div>
   </section>
 );
-
-<Contact />
-
 
 const Footer = () => (
   <footer className="bg-black/90 py-10 text-sm text-gray-300">
@@ -361,28 +403,28 @@ export default function Home() {
       "Northern Virginia",
     ],
     serviceType: [
-      "Wedding audio",
-      "Corporate event AV",
       "Live sound",
+      "Corporate event AV",
       "Event lighting",
+      "Wedding audio",
     ],
   };
 
   return (
-    <div className="bg-black text-white">
+    <div className="bg-black text-white" style={{ marginTop: 'calc(var(--site-nav-height, 4rem) * -1)' }}>
       <SEO
-        title="Wedding Audio, Live Sound & Event Lighting in Frederick, MD | Waddell Sound & Lights"
-        description="Wedding audio, corporate AV, live sound, and event lighting in Frederick, MD and across DC, Maryland, and Virginia."
+        title="Sound Engineer for Live Events in Frederick, MD and Washington, DC | Waddell Sound & Lights"
+        description="Live sound engineering, corporate AV, event lighting, and select wedding audio in Frederick, MD, Washington, DC, Maryland, and Northern Virginia."
         path="/"
       />
       <StructuredData id="home-local-business" data={localBusinessSchema} />
       <main>
         <Hero />
-        <Services />
-        <WorkGrid />
-        <Packages />
-        <LearnMore />
         <About />
+        <Packages />
+        <WorkGrid />
+        <Services />
+        <LearnMore />
         <Contact />
       </main>
       <Footer />

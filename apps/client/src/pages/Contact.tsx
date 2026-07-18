@@ -76,7 +76,7 @@ export default function ContactPage() {
     <div className="min-h-screen bg-black text-white">
       <SEO
         title="Contact Waddell Sound & Lights | Event Audio in Frederick, MD"
-        description="Contact Waddell Sound & Lights for wedding audio, live sound, and event lighting in Frederick, MD and across DC, Maryland, and Virginia."
+        description="Contact Waddell Sound & Lights for live sound engineering, corporate AV, event lighting, and select wedding audio in Frederick, MD, Washington, DC, Maryland, and Virginia."
         path="/contact"
       />
       <StructuredData
@@ -91,16 +91,19 @@ export default function ContactPage() {
           areaServed: ["Frederick, MD", "DC", "Maryland", "Virginia"],
         }}
       />
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
+      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm md:px-6">
           <a href="/" className="text-sm text-gray-200 hover:text-white">← Home</a>
-          <h1 className="text-lg font-semibold">Contact</h1>
-          <div className="w-16" />
+          <span className="text-white/55">Contact</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
         <section className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl md:p-6">
+          <div className="mb-5">
+            <p className="text-sm uppercase tracking-[0.2em] text-white/55">Contact</p>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Let’s talk through the setup.</h1>
+          </div>
           {/* STATUS BANNER AT THE TOP */}
           <AnimatePresence>
             {status.state === "success" && (

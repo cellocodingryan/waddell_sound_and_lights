@@ -2238,7 +2238,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-black px-4 pb-12 pt-28 text-white md:px-6">
+    <div className="min-h-screen bg-black px-4 pb-12 pt-8 text-white md:px-6">
       <main className="mx-auto max-w-5xl">
         <div className="mb-6">
           <Link to="/upcoming-shows" className="mb-4 inline-flex items-center gap-2 text-sm text-white/65 hover:text-white">

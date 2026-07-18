@@ -267,20 +267,23 @@ export default function RequestQuote() {
   return (
     <div className="min-h-screen bg-black text-white">
       <SEO
-        title="Request a Quote | Wedding Audio & Event Sound in Frederick, MD"
-        description="Request a quote for wedding audio, live sound, corporate AV, and event lighting in Frederick, MD and the DC/MD/VA area."
+        title="Request a Quote | Live Sound Engineer in Frederick, MD and Washington, DC"
+        description="Request a quote for live sound engineering, corporate AV, event lighting, and select wedding audio in Frederick, MD and the DC/MD/VA area."
         path="/request-quote"
       />
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
+      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm md:px-6">
           <a href="/" className="text-sm text-gray-200 hover:text-white">← Home</a>
-          <h1 className="text-lg font-semibold">Request a Quote</h1>
-          <div className="w-16" />
+          <span className="text-white/55">Quote request</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
         <section className="rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl md:p-6">
+          <div className="mb-5">
+            <p className="text-sm uppercase tracking-[0.2em] text-white/55">Request a quote</p>
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Tell me what the event needs.</h1>
+          </div>
           <AnimatePresence>
             {status.state === "success" && (
               <motion.div

@@ -133,16 +133,23 @@ export default function WorkPage() {
 
   return (
     <div className="min-h-screen bg-black text-white">
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/30 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
+      <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm md:px-6">
           <a href="/" className="text-sm text-gray-200 hover:text-white">← Home</a>
-          <h1 className="text-lg font-semibold">Past Work</h1>
-          <div className="w-16" />
+          <span className="text-white/55">Past work</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
-        <section className="rounded-3xl border border-white/15 bg-white/10 p-4 backdrop-blur-xl">
+        <section className="mb-6 rounded-3xl border border-white/15 bg-white/10 p-5 backdrop-blur-xl md:p-6">
+          <p className="text-sm uppercase tracking-[0.2em] text-white/55">Recent projects</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-5xl">Past work</h1>
+          <p className="mt-3 max-w-3xl text-sm leading-6 text-white/80 sm:text-base">
+            A look at live sound, lighting, technical setup, and production work from recent events.
+          </p>
+        </section>
+
+        <section className="rounded-2xl border border-white/15 bg-white/5 p-4 backdrop-blur-xl">
           <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2 rounded-2xl border border-white/15 bg-black/30 px-3 py-2 backdrop-blur">
               <Search className="h-4 w-4" />

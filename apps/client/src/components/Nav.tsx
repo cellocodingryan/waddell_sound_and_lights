@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NavLink, Link } from 'react-router-dom';
 import { Menu, X, ArrowRight, Mic } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -8,7 +8,28 @@ type Item = { type: 'route' | 'link'; to: any; label: string; end?: boolean };
 
 export default function Nav() {
   const [open, setOpen] = useState(false);
+  const navRef = useRef<HTMLElement | null>(null);
   const { user } = useAuth();
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+
+    const updateNavHeight = () => {
+      document.documentElement.style.setProperty('--site-nav-height', `${nav.offsetHeight}px`);
+    };
+
+    updateNavHeight();
+    const resizeObserver = new ResizeObserver(updateNavHeight);
+    resizeObserver.observe(nav);
+    window.addEventListener('resize', updateNavHeight);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', updateNavHeight);
+      document.documentElement.style.removeProperty('--site-nav-height');
+    };
+  }, [open, user]);
 
   const items: Item[] = [
     { type: 'route', to: '/', label: 'Home', end: true },
@@ -44,7 +65,7 @@ export default function Nav() {
     );
 
   return (
-    <header className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-black/30 backdrop-blur supports-[backdrop-filter]:bg-black/30">
+    <header ref={navRef} className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-black/65 shadow-[0_1rem_3rem_rgba(0,0,0,0.32)] backdrop-blur-xl supports-[backdrop-filter]:bg-black/65">
       <nav className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 md:px-6">
         <NavLink to="/" end className="flex items-center gap-2 text-white">
           <Mic className="h-6 w-6" aria-hidden />

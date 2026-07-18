@@ -8,7 +8,7 @@ export default function App() {
     <CompressionJobsProvider>
       <div className="min-h-screen flex flex-col">
         <Nav />
-        <main>
+        <main className="site-main flex-1 print:pt-0" style={{ paddingTop: 'var(--site-nav-height, 4rem)' }}>
           <Outlet />
         </main>
         <CompressionQueue />
