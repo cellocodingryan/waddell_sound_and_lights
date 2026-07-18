@@ -3287,7 +3287,7 @@ export default function ShowDetailPage() {
 	                        </button>
 	                      </div>
 	                      <div className="mt-1 text-white">
-		                        {pendingVenueMatch ? `${pendingVenueMatch.name} based on what we found` : "Not found"}
+		                        {pendingVenueMatch ? `${pendingVenueMatch.name} (based on what we found)` : "Not found"}
 		                      </div>
 		                    </div>
 
