@@ -503,6 +503,51 @@ function parseCommaList(value: string) {
   return value.split(",").map((item) => item.trim()).filter(Boolean);
 }
 
+function socialPostDestinationLinks(platform: string) {
+  const normalized = platform.toLowerCase();
+
+  if (normalized.includes("instagram")) {
+    return [
+      { label: "Meta composer", url: "https://business.facebook.com/latest/composer" },
+      { label: "Instagram", url: "https://www.instagram.com/" },
+    ];
+  }
+
+  if (normalized.includes("facebook")) {
+    return [
+      { label: "Meta composer", url: "https://business.facebook.com/latest/composer" },
+      { label: "Facebook pages", url: "https://www.facebook.com/pages/?category=your_pages" },
+    ];
+  }
+
+  if (normalized.includes("nextdoor")) {
+    return [
+      { label: "Nextdoor", url: "https://nextdoor.com/news_feed/" },
+    ];
+  }
+
+  if (normalized.includes("linkedin")) {
+    return [
+      { label: "LinkedIn feed", url: "https://www.linkedin.com/feed/" },
+      { label: "Company admin", url: "https://www.linkedin.com/company/admin/" },
+    ];
+  }
+
+  if (normalized.includes("google")) {
+    return [
+      { label: "Business Profile", url: "https://business.google.com/" },
+    ];
+  }
+
+  if (normalized.includes("threads")) {
+    return [
+      { label: "Threads", url: "https://www.threads.net/" },
+    ];
+  }
+
+  return [];
+}
+
 function monthDayFromDatePart(value: string) {
   const match = value.match(/^\d{4}-(\d{2})-(\d{2})$/);
   return match ? `${match[1]}/${match[2]}` : "";
@@ -2287,6 +2332,7 @@ export default function ShowDetailPage() {
               const key = socialPostKey(post, index);
               const postPhotos = selectedEventPageMedia;
               const revising = Boolean(post.id && socialPostRevisingId === post.id);
+              const destinationLinks = socialPostDestinationLinks(post.platform);
               return (
                 <details key={key} className="group rounded-xl border border-white/15 bg-black/25">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
@@ -2300,7 +2346,19 @@ export default function ShowDetailPage() {
                     </div>
                   </summary>
                   <div className="border-t border-white/10 px-4 pb-4 pt-3">
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {destinationLinks.map((link) => (
+                        <a
+                          key={link.url}
+                          href={link.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                          {link.label}
+                        </a>
+                      ))}
                       <button
                         type="button"
                         onClick={() => void copyEventPageText(post.text, `${post.platform} post`)}
