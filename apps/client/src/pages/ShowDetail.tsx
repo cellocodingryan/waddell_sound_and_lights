@@ -254,6 +254,7 @@ type EventPage = {
   quote_cta: string;
   media_upload_ids: string[];
   social_posts: SocialPost[];
+  ai_writing_notes?: string;
   is_published: boolean;
   published_at: string | null;
 };
@@ -2443,6 +2444,7 @@ export default function ShowDetailPage() {
       const page: EventPage = data.event_page;
       setEventPage(page);
       setEventPageForm(eventPageFormFromPage(page));
+      setEventPageLlmInstructions(page.ai_writing_notes || data.ai_writing_notes || "");
       setEventPageFinalPreview(false);
       setExpandedSections((current) => ({ ...current, eventPage: true }));
       setSavedMessage("Event page draft generated.");

@@ -26,6 +26,7 @@ const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "prep"]
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const localLlmBaseUrl = process.env.LOCAL_LLM_BASE_URL || "http://localhost:8080";
 const localLlmModel = process.env.LOCAL_LLM_MODEL || "Qwen2.5-14B-Instruct-Q4_K_M";
+const llmLogPreviewChars = 800;
 const quoteParseTemplate = {
   title: null,
   location_text: null,
@@ -61,6 +62,36 @@ const venueMatchTemplate = {
 export function cleanText(v) {
   if (v == null) return "";
   return String(v).trim();
+}
+
+function previewForLog(value, maxLength = llmLogPreviewChars) {
+  const text = cleanText(value).replace(/\s+/g, " ");
+  if (!text) return "";
+  return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
+}
+
+function requestContextForLog(req) {
+  return {
+    method: req.method,
+    path: req.originalUrl,
+    ip: req.ip,
+    userId: req.session?.user?.id ?? null,
+  };
+}
+
+function logLlmParseIssue(req, context, details = {}) {
+  console.error(`[${new Date().toISOString()}] ${context}`, {
+    request: requestContextForLog(req),
+    llm: {
+      baseUrl: localLlmBaseUrl,
+      model: localLlmModel,
+      ...details,
+    },
+  });
+}
+
+function parseLlmResponseBody(bodyText) {
+  return extractJsonObject(bodyText) || {};
 }
 
 function normalizeTimestamp(value) {
@@ -3392,8 +3423,11 @@ export async function parseQuoteDescription(req, res) {
     "Use null for unknown fields. Do not invent missing information.",
   ].join(" ");
 
+  const llmUrl = `${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`;
+  const llmStartedAt = Date.now();
+
   try {
-    const llmRes = await fetch(`${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+    const llmRes = await fetch(llmUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -3419,8 +3453,27 @@ export async function parseQuoteDescription(req, res) {
       }),
     });
 
-    const llmData = await llmRes.json().catch(() => ({}));
+    const llmDurationMs = Date.now() - llmStartedAt;
+    const llmBodyText = await llmRes.text().catch((bodyErr) => {
+      logLlmParseIssue(req, "Reading quote parse LLM response body failed", {
+        durationMs: llmDurationMs,
+        status: llmRes.status,
+        statusText: llmRes.statusText,
+        error: bodyErr?.message,
+      });
+      return "";
+    });
+    const llmData = parseLlmResponseBody(llmBodyText);
     if (!llmRes.ok) {
+      logLlmParseIssue(req, "Quote parse LLM request failed", {
+        durationMs: llmDurationMs,
+        status: llmRes.status,
+        statusText: llmRes.statusText,
+        detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
+        responsePreview: previewForLog(llmBodyText),
+        descriptionChars: description.length,
+        possibleVenueCount: possibleVenues.length,
+      });
       return res.status(502).json({
         error: "llm_request_failed",
         detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
@@ -3428,14 +3481,54 @@ export async function parseQuoteDescription(req, res) {
     }
 
     const content = llmData.choices?.[0]?.message?.content;
-    const parsed = await applyLlmVenueMatch(
-      normalizeParsedQuotePayload(extractJsonObject(content), description, possibleVenues),
-      possibleVenues
-    );
-    if (!parsed) return res.status(502).json({ error: "llm_parse_failed" });
+    if (!cleanText(content)) {
+      logLlmParseIssue(req, "Quote parse LLM response had no message content", {
+        durationMs: llmDurationMs,
+        responsePreview: previewForLog(llmBodyText),
+        responseKeys: llmData && typeof llmData === "object" ? Object.keys(llmData) : [],
+        descriptionChars: description.length,
+        possibleVenueCount: possibleVenues.length,
+      });
+      return res.status(502).json({ error: "llm_parse_failed", detail: "missing_message_content" });
+    }
+
+    const extracted = extractJsonObject(content);
+    if (!extracted) {
+      logLlmParseIssue(req, "Quote parse LLM content was not valid JSON", {
+        durationMs: llmDurationMs,
+        contentPreview: previewForLog(content),
+        responsePreview: previewForLog(llmBodyText),
+        descriptionChars: description.length,
+        possibleVenueCount: possibleVenues.length,
+      });
+      return res.status(502).json({ error: "llm_parse_failed", detail: "invalid_json" });
+    }
+
+    const normalized = normalizeParsedQuotePayload(extracted, description, possibleVenues);
+    if (!normalized) {
+      logLlmParseIssue(req, "Quote parse LLM JSON did not match expected payload shape", {
+        durationMs: llmDurationMs,
+        parsedType: Array.isArray(extracted) ? "array" : typeof extracted,
+        parsedKeys: extracted && typeof extracted === "object" && !Array.isArray(extracted) ? Object.keys(extracted) : [],
+        contentPreview: previewForLog(content),
+        descriptionChars: description.length,
+        possibleVenueCount: possibleVenues.length,
+      });
+      return res.status(502).json({ error: "llm_parse_failed", detail: "invalid_payload_shape" });
+    }
+
+    const parsed = await applyLlmVenueMatch(normalized, possibleVenues);
 
     return res.json({ quote: parsed });
   } catch (err) {
+    logLlmParseIssue(req, "Parsing quote description with local LLM failed", {
+      durationMs: Date.now() - llmStartedAt,
+      errorName: err?.name,
+      errorMessage: err?.message,
+      errorCode: err?.code,
+      descriptionChars: description.length,
+      possibleVenueCount: possibleVenues.length,
+    });
     logRequestError(req, err, "Parsing quote description with local LLM failed");
     return res.status(502).json({ error: "llm_unavailable" });
   }
@@ -3512,8 +3605,11 @@ export async function parseShowUpdateDescription(req, res) {
     "Use null for unknown fields. Do not invent missing information.",
   ].join(" ");
 
+  const llmUrl = `${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`;
+  const llmStartedAt = Date.now();
+
   try {
-    const llmRes = await fetch(`${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+    const llmRes = await fetch(llmUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -3539,8 +3635,28 @@ export async function parseShowUpdateDescription(req, res) {
       }),
     });
 
-    const llmData = await llmRes.json().catch(() => ({}));
+    const llmDurationMs = Date.now() - llmStartedAt;
+    const llmBodyText = await llmRes.text().catch((bodyErr) => {
+      logLlmParseIssue(req, "Reading show update LLM response body failed", {
+        durationMs: llmDurationMs,
+        status: llmRes.status,
+        statusText: llmRes.statusText,
+        error: bodyErr?.message,
+      });
+      return "";
+    });
+    const llmData = parseLlmResponseBody(llmBodyText);
     if (!llmRes.ok) {
+      logLlmParseIssue(req, "Show update LLM request failed", {
+        durationMs: llmDurationMs,
+        status: llmRes.status,
+        statusText: llmRes.statusText,
+        detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
+        responsePreview: previewForLog(llmBodyText),
+        descriptionChars: description.length,
+        scheduleItemCount: scheduleItems.length,
+        possibleVenueCount: possibleVenues.length,
+      });
       return res.status(502).json({
         error: "llm_request_failed",
         detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
@@ -3548,14 +3664,58 @@ export async function parseShowUpdateDescription(req, res) {
     }
 
     const content = llmData.choices?.[0]?.message?.content;
-    const parsed = await applyLlmVenueMatch(
-      normalizeParsedShowUpdatePayload(extractJsonObject(content), description, scheduleItems, possibleVenues),
-      possibleVenues
-    );
-    if (!parsed) return res.status(502).json({ error: "llm_parse_failed" });
+    if (!cleanText(content)) {
+      logLlmParseIssue(req, "Show update LLM response had no message content", {
+        durationMs: llmDurationMs,
+        responsePreview: previewForLog(llmBodyText),
+        responseKeys: llmData && typeof llmData === "object" ? Object.keys(llmData) : [],
+        descriptionChars: description.length,
+        scheduleItemCount: scheduleItems.length,
+        possibleVenueCount: possibleVenues.length,
+      });
+      return res.status(502).json({ error: "llm_parse_failed", detail: "missing_message_content" });
+    }
+
+    const extracted = extractJsonObject(content);
+    if (!extracted) {
+      logLlmParseIssue(req, "Show update LLM content was not valid JSON", {
+        durationMs: llmDurationMs,
+        contentPreview: previewForLog(content),
+        responsePreview: previewForLog(llmBodyText),
+        descriptionChars: description.length,
+        scheduleItemCount: scheduleItems.length,
+        possibleVenueCount: possibleVenues.length,
+      });
+      return res.status(502).json({ error: "llm_parse_failed", detail: "invalid_json" });
+    }
+
+    const normalized = normalizeParsedShowUpdatePayload(extracted, description, scheduleItems, possibleVenues);
+    if (!normalized) {
+      logLlmParseIssue(req, "Show update LLM JSON did not match expected payload shape", {
+        durationMs: llmDurationMs,
+        parsedType: Array.isArray(extracted) ? "array" : typeof extracted,
+        parsedKeys: extracted && typeof extracted === "object" && !Array.isArray(extracted) ? Object.keys(extracted) : [],
+        contentPreview: previewForLog(content),
+        descriptionChars: description.length,
+        scheduleItemCount: scheduleItems.length,
+        possibleVenueCount: possibleVenues.length,
+      });
+      return res.status(502).json({ error: "llm_parse_failed", detail: "invalid_payload_shape" });
+    }
+
+    const parsed = await applyLlmVenueMatch(normalized, possibleVenues);
 
     return res.json({ update: parsed });
   } catch (err) {
+    logLlmParseIssue(req, "Parsing show update with local LLM failed", {
+      durationMs: Date.now() - llmStartedAt,
+      errorName: err?.name,
+      errorMessage: err?.message,
+      errorCode: err?.code,
+      descriptionChars: description.length,
+      scheduleItemCount: scheduleItems.length,
+      possibleVenueCount: possibleVenues.length,
+    });
     logRequestError(req, err, "Parsing show update with local LLM failed");
     return res.status(502).json({ error: "llm_unavailable" });
   }

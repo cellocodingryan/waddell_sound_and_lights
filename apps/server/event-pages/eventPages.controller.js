@@ -176,6 +176,16 @@ function socialPostsPagePayload(page) {
   };
 }
 
+function cleanSocialPostDrafts(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map((post) => ({
+    platform: cleanText(post?.platform, 80),
+    post_type: cleanText(post?.post_type, 80),
+    text: cleanLongText(post?.text || post?.body, 2200),
+    notes: cleanText(post?.notes, 240),
+  })).filter((post) => post.platform && post.text).slice(0, 12);
+}
+
 function extractJsonObject(content) {
   if (typeof content !== "string") return null;
   const trimmed = content.trim();
@@ -442,6 +452,7 @@ function buildSeedPayloadFromContext(context) {
     summary: "",
     client_label: clientLabel,
     quote_cta: `Request a quote for your ${eventType ? eventType.toLowerCase() : "event"}`,
+    ai_writing_notes: draftWritingNotesFromContext(context),
   });
 }
 
@@ -458,6 +469,7 @@ async function draftEventPageFromContext(context) {
     summary: "",
     quote_cta: "",
     client_label: "",
+    ai_writing_notes: "",
   };
 
   try {
@@ -497,6 +509,7 @@ async function draftEventPageFromContext(context) {
               "summary must summarize services_provided and any known event_type or venue/location. If event_type is unknown, do not force one. Use equipment_used only as context for scale and role unless a specific gear detail is important to the story. Do not introduce new facts in summary.",
               "Write summary like a compact case-study blurb: what the event needed, what role Waddell Sound & Lights handled, and why that support mattered.",
               "quote_cta should be concise, action-oriented, and service-specific when possible.",
+              "ai_writing_notes should be a concise plain-text fact sheet for the editable 'Event facts for AI writing' box. Fill it with useful public-safe guesses and source facts from context: role, services, client/company label when safe, venue/city, schedule role clues, equipment/labor-only notes, and anything the user may want the final AI pass to remember. Do not include private contact details, prices, internal-only venue instructions, or unsupported claims.",
               "Use this exact JSON shape:",
               JSON.stringify(template),
             ].join(" "),
@@ -519,9 +532,98 @@ async function draftEventPageFromContext(context) {
     if (!llmRes.ok) return fallback;
     const parsed = extractJsonObject(llmData.choices?.[0]?.message?.content);
     if (!parsed) return fallback;
-    return fallbackPolishEventPage({ ...parsed, client_label: fallback.client_label });
+    const polished = fallbackPolishEventPage({ ...parsed, client_label: fallback.client_label });
+    return {
+      ...polished,
+      ai_writing_notes: cleanLongText(parsed.ai_writing_notes, 1000) || fallback.ai_writing_notes,
+    };
   } catch {
     return fallback;
+  }
+}
+
+async function draftSocialPostsWithAi({ page, context }) {
+  const fallbackPosts = buildSocialPostsFromPayload(page);
+  const template = {
+    social_posts: fallbackPosts.map((post) => ({
+      platform: post.platform,
+      post_type: post.post_type,
+      text: "",
+      notes: "",
+    })),
+  };
+
+  try {
+    const llmRes = await fetch(`${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: localLlmModel,
+        temperature: 0.4,
+        max_tokens: 1800,
+        messages: [
+          {
+            role: "system",
+            content: [
+              "You are writing ready-to-use social captions for Waddell Sound & Lights from an AI-generated event page draft.",
+              "Return only JSON. Do not include markdown or explanation.",
+              "Every text field will be placed directly in a textarea in the admin event-page editor.",
+              "Use only facts present in the event page and show context. Do not invent clients, dates, guest counts, awards, equipment, staffing, or outcomes.",
+              "Do not mention private client contact details, emails, phone numbers, internal notes, prices, payments, labor rates, load-in notes, parking notes, or power notes.",
+              "Write platform-specific copy for each requested platform. Make it polished, public-safe, and ready to paste.",
+              "Keep Instagram visual and concise with hashtags. Keep Facebook fuller and local. Keep Nextdoor neighborly. Keep LinkedIn professional. Keep Google Business Profile direct. Keep Threads short.",
+              "Use first person singular unless the context clearly says multiple people were involved.",
+              "Preserve the requested platform and post_type values exactly.",
+              "Use this exact JSON shape:",
+              JSON.stringify(template),
+            ].join(" "),
+          },
+          {
+            role: "user",
+            content: [
+              "Event page:",
+              JSON.stringify({
+                title: cleanText(page?.title, 180),
+                event_type: cleanText(page?.event_type, 90),
+                city: cleanText(page?.city, 90),
+                state: cleanText(page?.state, 20),
+                venue_name: cleanText(page?.venue_name, 180),
+                services_provided: cleanTextArray(page?.services_provided),
+                equipment_used: cleanLongText(page?.equipment_used, 900),
+                summary: cleanLongText(page?.summary, 1200),
+                quote_cta: cleanText(page?.quote_cta, 160),
+                url: page?.slug ? pagePublicUrl(page.slug) : "",
+              }),
+              "Show context:",
+              JSON.stringify(context),
+              "Requested social post shells:",
+              JSON.stringify(template.social_posts),
+              "Fallback examples:",
+              JSON.stringify(fallbackPosts),
+              "Output JSON only.",
+            ].join("\n"),
+          },
+        ],
+      }),
+    });
+
+    const llmData = await llmRes.json().catch(() => ({}));
+    if (!llmRes.ok) return fallbackPosts;
+    const parsed = extractJsonObject(llmData.choices?.[0]?.message?.content);
+    const posts = cleanSocialPostDrafts(parsed?.social_posts);
+    if (posts.length === 0) return fallbackPosts;
+    const postsByPlatform = new Map(posts.map((post) => [post.platform.toLowerCase(), post]));
+    return fallbackPosts.map((fallbackPost, index) => {
+      const aiPost = postsByPlatform.get(fallbackPost.platform.toLowerCase()) || posts[index];
+      return {
+        ...fallbackPost,
+        text: aiPost?.text || fallbackPost.text,
+        notes: aiPost?.notes || fallbackPost.notes,
+        photo_ids: cleanUuidArray(page?.media_upload_ids),
+      };
+    });
+  } catch {
+    return fallbackPosts;
   }
 }
 
@@ -736,6 +838,7 @@ function eventPageShape(row, media = [], socialPosts = null) {
     quote_cta: row.quote_cta,
     media_upload_ids: row.media_upload_ids || [],
     social_posts: socialPosts ?? buildSocialPostsFromPayload(socialPostsPagePayload(row)),
+    ai_writing_notes: cleanLongText(row.ai_writing_notes, 1000),
     is_published: Boolean(row.is_published),
     published_at: row.published_at,
     created_at: row.created_at,
@@ -803,6 +906,33 @@ function describeEquipment(equipmentRows = []) {
 
   if (names.length === 0) return "";
   return names.join(", ");
+}
+
+function draftWritingNotesFromContext(context) {
+  const show = context.show || {};
+  const services = [
+    context.parameters?.requested_service,
+    context.parameters?.requested_package,
+    ...(context.all_parameters || [])
+      .filter((parameter) => !/^notes$/i.test(parameter.key || ""))
+      .map((parameter) => parameter.value),
+  ].filter(Boolean).slice(0, 8).join("; ");
+  const scheduleNotes = (context.schedule_items || [])
+    .map((item) => [item.item_type, item.notes].filter(Boolean).join(": "))
+    .filter(Boolean)
+    .slice(0, 4)
+    .join("; ");
+  const notes = [
+    context.parameters?.notes,
+    ...(context.notes || []),
+  ].filter(Boolean).slice(0, 4).join("; ");
+  return cleanLongText([
+    show.title ? `Draft based on show title: ${show.title}.` : "",
+    show.venue_name ? `Attached venue: ${show.venue_name}${show.city ? ` in ${show.city}${show.state ? `, ${show.state}` : ""}` : ""}.` : "",
+    services ? `Service clues: ${services}.` : "",
+    scheduleNotes ? `Schedule/role clues: ${scheduleNotes}.` : "",
+    notes ? `Notes to consider: ${notes}.` : "",
+  ].filter(Boolean).join("\n"), 1000);
 }
 
 async function selectEventPageBySlug(slug, { publishedOnly = true } = {}) {
@@ -1104,6 +1234,7 @@ async function selectShowSeed(showId) {
       equipment_used: defaults.equipment_used,
       summary: defaults.summary,
       quote_cta: defaults.quote_cta,
+      ai_writing_notes: defaults.ai_writing_notes,
       media_upload_ids: mediaResult.rows.map((row) => row.id),
     },
   };
@@ -1175,15 +1306,19 @@ async function uniqueSlug(base, showId) {
   }
 }
 
-export async function ensureEventPageDraftForShow(showId) {
+export async function ensureEventPageDraftForShow(showId, options = {}) {
+  const regenerate = Boolean(options.regenerate);
   const existingResult = await pool.query(`select * from event_pages where show_id = $1 limit 1`, [showId]);
-  if (existingResult.rows[0]) return existingResult.rows[0];
+  const existingPage = existingResult.rows[0] ?? null;
+  if (existingPage && !regenerate) return existingPage;
 
   const seed = await selectShowSeed(showId);
   if (!seed) return null;
 
-  const slug = await uniqueSlug(`${seed.defaults.title} ${seed.defaults.city}`, showId);
-  const socialPosts = buildSocialPostsFromPayload({ ...seed.defaults, slug });
+  const existingMediaIds = cleanUuidArray(existingPage?.media_upload_ids);
+  const mediaUploadIds = existingMediaIds.length ? existingMediaIds : seed.defaults.media_upload_ids;
+  const slug = existingPage?.slug || await uniqueSlug(`${seed.defaults.title} ${seed.defaults.city}`, showId);
+  const draftPagePayload = { ...seed.defaults, slug, media_upload_ids: mediaUploadIds };
   const result = await pool.query(
     `
       insert into event_pages (
@@ -1191,7 +1326,19 @@ export async function ensureEventPageDraftForShow(showId) {
         services_provided, equipment_used, summary, quote_cta, media_upload_ids
       )
       values ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10, $11, $12::uuid[])
-      on conflict (show_id) do nothing
+      on conflict (show_id) do update set
+        slug = excluded.slug,
+        title = excluded.title,
+        event_type = excluded.event_type,
+        city = excluded.city,
+        state = excluded.state,
+        venue_name = excluded.venue_name,
+        services_provided = excluded.services_provided,
+        equipment_used = excluded.equipment_used,
+        summary = excluded.summary,
+        quote_cta = excluded.quote_cta,
+        media_upload_ids = excluded.media_upload_ids,
+        updated_at = now()
       returning *
     `,
     [
@@ -1206,11 +1353,18 @@ export async function ensureEventPageDraftForShow(showId) {
       seed.defaults.equipment_used,
       seed.defaults.summary,
       seed.defaults.quote_cta,
-      seed.defaults.media_upload_ids,
+      mediaUploadIds,
     ]
   );
-  const page = result.rows[0] ?? existingResult.rows[0] ?? null;
-  if (page && result.rows[0]) await replaceEventPageSocialPosts(page, socialPosts);
+  const page = result.rows[0] ?? existingPage;
+  if (page) {
+    const socialPosts = await draftSocialPostsWithAi({
+      page: socialPostsPagePayload(page),
+      context: seed.context,
+    });
+    await replaceEventPageSocialPosts(page, socialPosts);
+  }
+  if (page) page.ai_writing_notes = seed.defaults.ai_writing_notes || draftPagePayload.ai_writing_notes || "";
   return page;
 }
 
@@ -1298,7 +1452,7 @@ export async function generateShowEventPage(req, res) {
   if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
 
   try {
-    const page = await ensureEventPageDraftForShow(showId);
+    const page = await ensureEventPageDraftForShow(showId, { regenerate: true });
     if (!page) return res.status(404).json({ error: "show_not_found" });
     return res.status(201).json({ event_page: await eventPageShapeWithRelations(page) });
   } catch (err) {
