@@ -11,9 +11,6 @@ export async function messagesInbox(req, res) {
     const user = req.session?.user;
     const includeFiltered = req.query.includeFiltered === "true";
 
-    console.log(user);
-
-
     if (!user?.id) {
       return res.status(401).json({ error: "unauthorized" });
     }
@@ -26,13 +23,16 @@ export async function messagesInbox(req, res) {
         m.is_filtered,
         m.filter_reasons,
         m.created_at,
-        u.email AS from_email,
-        u.first_name as first_name,
-        u.last_name as last_name
+        from_user.email AS from_email,
+        from_user.first_name as first_name,
+        from_user.last_name as last_name,
+        to_user.email AS to_email,
+        case when m.from_user_id = $1 then 'sent' else 'received' end as direction
       FROM messages m
-      JOIN users u ON u.id = m.from_user_id
-      WHERE m.to_user_id = $1
-      ${includeFiltered ? "" : "AND m.is_filtered = false"}
+      JOIN users from_user ON from_user.id = m.from_user_id
+      JOIN users to_user ON to_user.id = m.to_user_id
+      WHERE (m.to_user_id = $1 OR m.from_user_id = $1)
+      ${includeFiltered ? "" : "AND (m.from_user_id = $1 OR m.is_filtered = false)"}
       ORDER BY m.created_at DESC
     `;
 

@@ -155,6 +155,7 @@ async function forwardInboundEmail(message) {
   const from = parseAddress(headerValue(message.headers, "from") || message.from);
   const to = parseAddress(headerValue(message.headers, "to") || message.to);
   const subject = headerValue(message.headers, "subject");
+  const messageId = headerValue(message.headers, "message-id");
   const contentType = headerValue(message.headers, "content-type");
   const body = extractTextBody(rawEmail, contentType);
 
@@ -170,6 +171,7 @@ async function forwardInboundEmail(message) {
       to_email: to.email,
       subject,
       body,
+      message_id: messageId || null,
     }),
   });
 

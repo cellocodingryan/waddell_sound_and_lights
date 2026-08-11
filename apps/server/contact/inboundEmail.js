@@ -17,6 +17,7 @@ export async function inboundEmail(req, res) {
       to_email,
       subject,
       body,
+      message_id,
     } = req.body ?? {};
     console.log("got inbound email");
     if (!secret || secret !== process.env.INBOUND_EMAIL_SECRET) {
@@ -47,6 +48,7 @@ export async function inboundEmail(req, res) {
       {
         isFiltered: spamAssessment.blocked,
         filterReasons: spamAssessment.reasons,
+        emailMessageId: message_id || null,
       }
     );
 

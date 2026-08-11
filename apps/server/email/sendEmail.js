@@ -21,6 +21,9 @@ export async function sendEmail({
   attachments,
   category,
   from = defaultSender,
+  messageId,
+  inReplyTo,
+  references,
 }) {
   if (!subject || typeof subject !== "string") {
     throw new Error("Email subject is required.");
@@ -39,5 +42,8 @@ export async function sendEmail({
     html,
     attachments,
     category,
+    messageId,
+    inReplyTo,
+    references,
   });
 }

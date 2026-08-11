@@ -4,6 +4,7 @@ export default {
       const from = message.from;
       const to = message.to;
       const subject = message.headers.get("subject") || "";
+      const messageId = message.headers.get("message-id") || null;
 
       const rawText = await streamToString(message.raw);
       const body = extractBody(rawText);
@@ -18,6 +19,7 @@ export default {
           to_email: to,
           subject,
           body,
+          message_id: messageId,
         }),
       });
 

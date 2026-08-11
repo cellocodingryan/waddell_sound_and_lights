@@ -21,11 +21,11 @@ export async function createMessage(from_user_id, to_user_id, subject, body, opt
     throw new Error("to_user_id is required.");
   }
 
-  const { isFiltered = false, filterReasons = [] } = options;
+  const { isFiltered = false, filterReasons = [], emailMessageId = null } = options;
 
   const { rows } = await pool.query(
-    `insert into messages (from_user_id, to_user_id, subject, body, is_filtered, filter_reasons)
-     values ($1, $2, $3, $4, $5, $6::text[])
+    `insert into messages (from_user_id, to_user_id, subject, body, is_filtered, filter_reasons, email_message_id)
+     values ($1, $2, $3, $4, $5, $6::text[], $7)
      returning id, created_at`,
     [
       from_user_id || null,
@@ -34,6 +34,7 @@ export async function createMessage(from_user_id, to_user_id, subject, body, opt
       body,
       isFiltered,
       filterReasons,
+      emailMessageId,
     ]
   );
 

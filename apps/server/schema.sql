@@ -43,6 +43,13 @@ alter table messages
 alter table messages
   add column if not exists filter_reasons text[] not null default '{}';
 
+alter table messages
+  add column if not exists email_message_id text;
+
+create index if not exists messages_email_message_id_idx
+  on messages(email_message_id)
+  where email_message_id is not null;
+
 create table if not exists venues (
   id uuid primary key default gen_random_uuid(),
 
