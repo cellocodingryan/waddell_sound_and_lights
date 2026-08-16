@@ -41,6 +41,19 @@ type VenueOption = {
   postal_code: string | null;
 };
 
+type LlmJob = {
+  id: string;
+  job_type: string;
+  status: "queued" | "running" | "completed" | "failed";
+  result: {
+    quote?: Partial<ParsedQuote>;
+  } | null;
+  error: string | null;
+  created_at: string;
+};
+
+const quoteParseJobStorageKey = "wsl:quote-parse-job:v1";
+
 function fieldClass() {
   return "mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45";
 }
@@ -68,6 +81,10 @@ function getReturnTo(state: unknown) {
   return typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/quotes";
 }
 
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 export default function AddQuotePage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -81,6 +98,7 @@ export default function AddQuotePage() {
   const [pendingParsedQuote, setPendingParsedQuote] = useState<ParsedQuote | null>(null);
   const [parsedSchedule, setParsedSchedule] = useState<ParsedSchedule | null>(null);
   const [parsing, setParsing] = useState(false);
+  const [parseMessage, setParseMessage] = useState<string | null>(null);
   const [creatingSuggestedVenue, setCreatingSuggestedVenue] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +137,93 @@ export default function AddQuotePage() {
     };
   }, [user, authLoading]);
 
+  function applyParsedQuote(quote: Partial<ParsedQuote>) {
+    setPendingParsedQuote({
+      title: quote.title ?? "",
+      location_text: quote.location_text ?? "",
+      venue_id: quote.venue_id ?? null,
+      venue_name: quote.venue_name ?? "",
+      suggested_new_venue: quote.suggested_new_venue ?? null,
+      status: quote.status || "QUOTE",
+      starts_at: quote.starts_at ?? null,
+      ends_at: quote.ends_at ?? null,
+      notes: quote.notes ?? "",
+    });
+  }
+
+  async function fetchQuoteParseJob(jobId: string) {
+    const res = await fetch(`/api/shows/parse-quote/jobs/${jobId}`, { credentials: "include" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.llm_job) return null;
+    return data.llm_job as LlmJob;
+  }
+
+  async function pollQuoteParseJob(initialJob: LlmJob) {
+    let job = initialJob;
+    setParsing(job.status !== "completed" && job.status !== "failed");
+    setParseMessage("Quote parsing started on the server. You can leave this page and come back.");
+    window.localStorage.setItem(quoteParseJobStorageKey, job.id);
+
+    try {
+      while (job.status !== "completed" && job.status !== "failed") {
+        await wait(1500);
+        const nextJob = await fetchQuoteParseJob(job.id);
+        if (!nextJob) throw new Error("job_unavailable");
+        job = nextJob;
+      }
+
+      if (job.status === "failed") {
+        setError(job.error ? `Could not parse description: ${job.error}` : "Could not parse description.");
+        return;
+      }
+
+      if (job.result?.quote) {
+        applyParsedQuote(job.result.quote);
+        setParseMessage("Quote parsed. Review the fields before applying them.");
+      }
+    } catch {
+      setParseMessage("Quote parsing is still running on the server. You can come back to this page.");
+    } finally {
+      if (job.status === "completed" || job.status === "failed") {
+        window.localStorage.removeItem(quoteParseJobStorageKey);
+      }
+      setParsing(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!user || authLoading) return;
+    const jobId = window.localStorage.getItem(quoteParseJobStorageKey);
+    if (!jobId) return;
+    const storedJobId = jobId;
+
+    let cancelled = false;
+
+    async function recoverQuoteParseJob() {
+      const job = await fetchQuoteParseJob(storedJobId);
+      if (cancelled) return;
+      if (!job) {
+        window.localStorage.removeItem(quoteParseJobStorageKey);
+        return;
+      }
+      if (job.status === "completed" && job.result?.quote) {
+        applyParsedQuote(job.result.quote);
+        window.localStorage.removeItem(quoteParseJobStorageKey);
+        setParseMessage("Quote parsing finished while you were away.");
+      } else if (job.status !== "failed") {
+        void pollQuoteParseJob(job);
+      } else {
+        window.localStorage.removeItem(quoteParseJobStorageKey);
+      }
+    }
+
+    void recoverQuoteParseJob();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
+
   async function parseDescription() {
     if (!description.trim()) {
       setError("Paste a text, email, or show description first.");
@@ -127,6 +232,8 @@ export default function AddQuotePage() {
 
     setParsing(true);
     setError(null);
+    setParseMessage(null);
+    let startedJob = false;
 
     try {
       const res = await fetch("/api/shows/parse-quote", {
@@ -150,38 +257,23 @@ export default function AddQuotePage() {
       });
 
       const data = await res.json().catch(() => ({}));
+
+      if (res.status === 202 && data.llm_job) {
+        startedJob = true;
+        void pollQuoteParseJob(data.llm_job as LlmJob);
+        return;
+      }
+
       if (!res.ok || !data.quote) {
         setError(data.error ? `Could not parse description: ${data.error}` : "Could not parse description.");
         return;
       }
 
-      const quote = data.quote as {
-        title?: string;
-        location_text?: string;
-        venue_id?: string | null;
-        venue_name?: string | null;
-        suggested_new_venue?: SuggestedVenue | null;
-        status?: ShowStatus;
-        starts_at?: string | null;
-        ends_at?: string | null;
-        notes?: string | null;
-      };
-
-      setPendingParsedQuote({
-        title: quote.title ?? "",
-        location_text: quote.location_text ?? "",
-        venue_id: quote.venue_id ?? null,
-        venue_name: quote.venue_name ?? "",
-        suggested_new_venue: quote.suggested_new_venue ?? null,
-        status: quote.status ?? "QUOTE",
-        starts_at: quote.starts_at ?? null,
-        ends_at: quote.ends_at ?? null,
-        notes: quote.notes ?? "",
-      });
+      applyParsedQuote(data.quote as Partial<ParsedQuote>);
     } catch {
       setError("Unable to reach the server.");
     } finally {
-      setParsing(false);
+      if (!startedJob) setParsing(false);
     }
   }
 
@@ -345,6 +437,11 @@ export default function AddQuotePage() {
               {error}
             </div>
           )}
+          {parseMessage && !error && (
+            <div className="mb-4 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75">
+              {parseMessage}
+            </div>
+          )}
 
           <div className="mb-5 rounded-xl border border-white/15 bg-black/25 p-4">
             <label className="text-sm text-white/75">
@@ -354,6 +451,7 @@ export default function AddQuotePage() {
                 onChange={(event) => {
                   setDescription(event.target.value);
                   setPendingParsedQuote(null);
+                  setParseMessage(null);
                 }}
                 className={`${fieldClass()} min-h-32 resize-y`}
                 placeholder="Example: Can you quote audio for the Johnson gala at Union Mills on Sept 14 from 6-10pm?"

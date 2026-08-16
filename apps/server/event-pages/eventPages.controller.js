@@ -2,6 +2,7 @@ import path from "path";
 import fsp from "fs/promises";
 import { fileURLToPath } from "url";
 import { pool } from "../db/pool.js";
+import { createLlmJob, selectLatestLlmJob, selectLlmJob } from "../llm/llmJobs.js";
 import { logRequestError } from "../utils/logging.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -275,9 +276,25 @@ function hasRentalEquipment(equipmentRows = []) {
   return equipmentRows.some((item) => item?.package_name || item?.equipment_name);
 }
 
+function cleanEquipmentProvidedText(value = "") {
+  const text = cleanLongText(value, 900);
+  if (!text) return "";
+
+  const laborPattern = /\b(a1|a2|l1|l2|stage\s*hand|stagehand|labor|operator|tech|technician|support|setup|strike|load\s*in|load\s*out|foh|front.of.house)\b/i;
+  const gearLines = text
+    .split(/\n+/)
+    .map((line) => cleanText(line, 240))
+    .filter(Boolean)
+    .filter((line) => !laborPattern.test(line));
+
+  if (gearLines.length === 0) return "";
+  return cleanLongText(gearLines.join("\n"), 900);
+}
+
 function inferLaborOnlyServices(text = "") {
   const lower = text.toLowerCase();
   const services = [];
+  if (/\bstage\s*hand\b|\bstagehand\b|stage labor|deck hand|hands?\b/.test(lower)) services.push("Production Support");
   if (/\b(a1|foh|front.of.house|audio engineer)\b/.test(lower)) services.push("A1 Labor");
   if (/\b(a2|stage audio|patch|rf)\b/.test(lower)) services.push("A2 Labor");
   if (/\b(audio tech|sound tech|live sound|sound|audio)\b/.test(lower) && services.length === 0) services.push("Audio Labor");
@@ -285,6 +302,12 @@ function inferLaborOnlyServices(text = "") {
   if (/\b(video|projection|led wall|screen)\b/.test(lower)) services.push("Video Labor");
   if (services.length === 0) services.push("Production Support");
   return services;
+}
+
+function recognizedLaborTitle(value = "") {
+  const lower = cleanText(value, 120).toLowerCase();
+  if (!lower) return true;
+  return /\bstage\s*hand\b|\bstagehand\b|stage labor|deck hand|hands?\b|\b(a1|foh|front.of.house|audio engineer)\b|\b(a2|stage audio|patch|rf)\b|audio tech|sound tech|live sound|sound|audio|\b(l1|lighting operator|lighting tech|lighting|lights)\b|video|projection|led wall|screen|operator|setup|load|strike|prep|support|tech|technician/.test(lower);
 }
 
 function clientDisplayName(client) {
@@ -313,8 +336,8 @@ function publicClientLabel(value) {
 
 function serviceActionPhrase(services = []) {
   const text = services.join(" ").toLowerCase();
-  if (/\ba1\b|front.of.house/.test(text)) return "handled A1 audio labor";
-  if (/\ba2\b|stage audio/.test(text)) return "handled A2 audio support";
+  if (/\ba1\b|front.of.house/.test(text)) return "handled A1 audio labor, serving as the primary audio operator";
+  if (/\ba2\b|stage audio/.test(text)) return "handled A2 audio support, assisting with stage audio needs";
   if (/audio|sound|live sound/.test(text)) return "handled audio support";
   if (/lighting|lights/.test(text)) return "handled lighting support";
   if (/video|projection|led/.test(text)) return "handled video support";
@@ -329,6 +352,63 @@ function isLaborOnlyServiceSet(services = [], equipmentUsed = "") {
   );
 }
 
+const ROLE_INTERPRETATIONS = [
+  {
+    key: "A1",
+    pattern: /\ba1\b|front.of.house|\bfoh\b/,
+    note: "AI role interpretation: A1 means primary/front-of-house audio operator.",
+  },
+  {
+    key: "A2",
+    pattern: /\ba2\b|stage audio|patch|rf\b/,
+    note: "AI role interpretation: A2 means stage audio support, usually helping with mics, patching, RF, stage lines, or monitor support.",
+  },
+  {
+    key: "L1",
+    pattern: /\bl1\b|lighting operator|lighting designer/,
+    note: "AI role interpretation: L1 means lead lighting operator or lighting designer.",
+  },
+  {
+    key: "L2",
+    pattern: /\bl2\b|lighting assistant|lighting support/,
+    note: "AI role interpretation: L2 means lighting support or assistant lighting labor.",
+  },
+];
+
+function roleInterpretationNotesFromText(text = "") {
+  const lower = cleanLongText(text, 5000).toLowerCase();
+  if (!lower) return "";
+  return ROLE_INTERPRETATIONS
+    .filter((role) => role.pattern.test(lower))
+    .map((role) => role.note)
+    .join("\n");
+}
+
+function roleInterpretationNotesFromContext(context, extraText = "") {
+  const text = [
+    extraText,
+    context.show?.title,
+    context.parameters?.requested_service,
+    context.parameters?.requested_package,
+    context.parameters?.notes,
+    ...(context.all_parameters || []).map((parameter) => `${parameter.label || parameter.key}: ${parameter.value}`),
+    ...(context.schedule_items || []).map((item) => `${item.item_type || ""} ${item.labor_title || ""} ${item.notes || ""}`),
+    ...(context.notes || []),
+  ].filter(Boolean).join(" ");
+  return roleInterpretationNotesFromText(text);
+}
+
+function mergeWritingNotes(...values) {
+  const lines = values
+    .flatMap((value) => cleanLongText(value, 1000).split(/\n+/))
+    .map((line) => cleanText(line, 260))
+    .filter(Boolean);
+  const uniqueLines = lines.filter((line, index, array) => (
+    array.findIndex((item) => item.toLowerCase() === line.toLowerCase()) === index
+  ));
+  return cleanLongText(uniqueLines.join("\n"), 1000);
+}
+
 function buildPageSummary({ services, eventType, venue, location, equipmentUsed, clientLabel }) {
   const serviceText = services.length ? services.join(" and ").toLowerCase() : "production support";
   const actionPhrase = serviceActionPhrase(services);
@@ -339,7 +419,7 @@ function buildPageSummary({ services, eventType, venue, location, equipmentUsed,
     : location
       ? ` in ${location}`
       : "";
-  const equipmentText = equipmentUsed ? " with the equipment details noted below" : "";
+  const equipmentText = equipmentUsed ? " with the equipment provided noted below" : "";
   if (actionPhrase) {
     if (clientText && isLaborOnlyServiceSet(services, equipmentUsed)) {
       return `I did this work for ${clientText}${placeText}, handling ${serviceText}.`;
@@ -351,9 +431,18 @@ function buildPageSummary({ services, eventType, venue, location, equipmentUsed,
 
 function buildProductionDetails({ services, eventType, venue, location, equipmentUsed, summary, clientLabel }) {
   const equipmentText = cleanLongText(equipmentUsed, 900);
-  if (equipmentText) return sentenceCase(equipmentText);
+  if (equipmentText) {
+    const isDetailedDescription = /[.!?]\s*$/.test(equipmentText) || equipmentText.length > 180;
+    if (isDetailedDescription) return sentenceCase(equipmentText);
+
+    const equipmentItems = equipmentText.split(",").map((item) => cleanText(item, 120)).filter(Boolean);
+    const roleText = services.length ? ` for ${services.join(" and ").toLowerCase()}` : "";
+    if (equipmentItems.length <= 2) return `I provided ${equipmentItems.join(" and ")}${roleText}, with setup and operation matched to the needs of the event.`;
+    return `I provided ${equipmentItems.join(", ")}${roleText}, with setup and operation matched to the needs of the event.`;
+  }
 
   const serviceText = services.length ? services.join(" and ").toLowerCase() : "production support";
+  const actionPhrase = serviceActionPhrase(services);
   const clientText = publicClientLabel(clientLabel);
   const eventText = eventType ? `this ${eventType.toLowerCase()}` : "this event";
   const placeText = venue
@@ -361,10 +450,9 @@ function buildProductionDetails({ services, eventType, venue, location, equipmen
     : location
       ? ` in ${location}`
       : "";
-  const summaryText = cleanLongText(summary, 420);
 
-  if (summaryText) {
-    return sentenceCase(summaryText);
+  if (actionPhrase) {
+    return `I ${actionPhrase}${clientText ? ` for ${clientText}` : ` for ${eventText}`}${placeText}, focusing on clear communication, organized onsite support, and a role that fit the actual production needs.`;
   }
 
   if (clientText) {
@@ -374,13 +462,13 @@ function buildProductionDetails({ services, eventType, venue, location, equipmen
   return `I focused on dependable ${serviceText} for ${eventText}${placeText}, keeping the production support clear, organized, and matched to the needs of the event.`;
 }
 
-function fallbackPolishEventPage(payload) {
+function fallbackPolishEventPage(payload, options = {}) {
   let services = normalizeServices(payload.services_provided);
   const city = normalizeCity(payload.city);
   const state = normalizeState(payload.state);
   const location = [city, state].filter(Boolean).join(", ");
   const eventType = titleCase(payload.event_type, 90);
-  const title = titleCase(payload.title, 180) || (eventType ? `${eventType}${city ? ` in ${city}` : ""}` : "Event Production");
+  const title = conciseEventPageTitle(payload.title, eventType, city);
   const venue = normalizeVenue(payload.venue_name);
   const equipmentSource = cleanLongText(payload.equipment_used, 900);
   if (services.length === 0) services = equipmentSource ? ["Event Production"] : ["Production Support"];
@@ -395,15 +483,17 @@ function fallbackPolishEventPage(payload) {
     equipmentUsed: equipmentSource,
     clientLabel: payload.client_label,
   });
-  const equipmentUsed = buildProductionDetails({
-    services,
-    eventType,
-    venue,
-    location,
-    equipmentUsed: equipmentSource,
-    summary,
-    clientLabel: payload.client_label,
-  });
+  const equipmentUsed = options.equipmentMode === "provided"
+    ? cleanEquipmentProvidedText(equipmentSource)
+    : buildProductionDetails({
+      services,
+      eventType,
+      venue,
+      location,
+      equipmentUsed: equipmentSource,
+      summary,
+      clientLabel: payload.client_label,
+    });
 
   return {
     ...payload,
@@ -417,6 +507,13 @@ function fallbackPolishEventPage(payload) {
     summary,
     quote_cta: cleanText(payload.quote_cta, 160) || `Request a quote for your ${eventType ? eventType.toLowerCase() : "event"}`,
   };
+}
+
+function conciseEventPageTitle(value, eventType = "", city = "") {
+  const title = titleCase(value, 72);
+  if (title) return title.split(/\s+/).slice(0, 8).join(" ");
+  if (eventType) return city ? `${eventType} in ${city}` : eventType;
+  return "Event Production";
 }
 
 function buildSeedPayloadFromContext(context) {
@@ -433,7 +530,7 @@ function buildSeedPayloadFromContext(context) {
     context.parameters.requested_package,
     context.parameters.notes,
     ...(context.all_parameters || []).map((parameter) => `${parameter.label || parameter.key}: ${parameter.value}`),
-    ...(context.schedule_items || []).map((item) => `${item.item_type || ""} ${item.notes || ""}`),
+    ...(context.schedule_items || []).map((item) => `${item.item_type || ""} ${item.labor_title || ""} ${item.notes || ""}`),
     ...(context.notes || []),
   ].filter(Boolean).join(" ");
   const eventType = inferEventType(contextText);
@@ -453,11 +550,12 @@ function buildSeedPayloadFromContext(context) {
     client_label: clientLabel,
     quote_cta: `Request a quote for your ${eventType ? eventType.toLowerCase() : "event"}`,
     ai_writing_notes: draftWritingNotesFromContext(context),
-  });
+  }, { equipmentMode: "provided" });
 }
 
 async function draftEventPageFromContext(context) {
   const fallback = buildSeedPayloadFromContext(context);
+  const equipmentProvided = describeEquipment(context.equipment);
   const template = {
     title: "",
     event_type: "",
@@ -488,28 +586,30 @@ async function draftEventPageFromContext(context) {
               "Return only JSON. Do not include markdown or explanation.",
               "Use only facts present in the show context. Do not invent equipment, guest counts, staffing, client names for public display, awards, or outcomes.",
               "Write confident, polished, visitor-facing copy. Do not sound like a database summary or raw notes.",
-              "Use context.all_parameters, including Notes and any custom show parameters, when determining event type, labor/service defaults, location, equipment details, and summary.",
+              "Use context.all_parameters, including Notes and any custom show parameters, when determining event type, labor/service defaults, location, equipment provided, and summary.",
               "event_type is optional. Only return an event_type when the context clearly identifies what the event was. If it cannot be figured out, return an empty string for event_type.",
-              "Use context.schedule_items as a role signal. If there is at least one item_type of show, frame the work as the live event role: mixing, A1/audio operation, lighting operation, lighting design, video operation, or production operation depending on the services and notes. If there are only setup, prep, load in, or load out items and no show item, frame the work as support, setup, strike, prep, or production support rather than the lead show operator/designer.",
+              "Use context.schedule_items as a role signal, including labor_title from scheduled labor. If labor_title says stagehand, call the role production support rather than stagehand in public copy. If there is at least one item_type of show, frame the work as the live event role: mixing, A1/audio operation, lighting operation, lighting design, video operation, or production operation depending on the labor title, services, and notes. If there are only setup, prep, load in, or load out items and no show item, frame the work as support, setup, strike, prep, or production support rather than the lead show operator/designer.",
+              "If a labor_title is unfamiliar or ambiguous, make your best public-safe guess about what role it implies. Put that guess in ai_writing_notes with wording like 'Best guess from labor title: ...' so the user can change it before finalizing.",
               "A show call usually means the business had an important operator role during the event. Setup, prep, load in, or load out without a show call usually means a support/setup role.",
-              "Use equipment as a reference point for the size and role of the business, not as the main selling copy. Lots of provided gear usually means a larger production role. A small gear list may mean a smaller role or a labor-heavy role. Do not over-focus on gear names because customers usually care more about the outcome and the support provided.",
-              "The business is usually a one-person operation. Unless the context clearly says multiple people were involved, write summary and equipment copy in first person singular.",
-              "Default summary voice should be 'I handled/provided X for [client or event context]...' when X can be inferred from labor, services, schedule notes, or title.",
+              "Use context.equipment as the source of truth for equipment provided. Lots of provided gear usually means a larger production role. A small gear list may mean a smaller role or a labor-heavy role. Do not invent equipment.",
+              "The business is usually a one-person operation. Unless the context clearly says multiple people were involved, write public copy in first person singular.",
+              "Default summary voice should be 'I handled/provided X for [client or event context]...' when X can be inferred from labor, scheduled labor title, services, schedule notes, or title.",
               "When a safe public client/company label is available and the job is labor-only, prefer saying who the work was for, for example 'I did this work for [production company], handling A1 audio labor.'",
+              "When using production shorthand such as A1 or A2, explain what it means in the summary or detailed copy. A1 means the primary/front-of-house audio operator. A2 means stage audio support such as helping with mics, patching, RF, stage lines, or monitor support when those details are supported by context. Do not leave A1 or A2 unexplained for public visitors.",
               "If X cannot be inferred, use wording like 'I helped support [client or event context] with their production.'",
               "Do not mention private client contact details, emails, phone numbers, internal notes, prices, payments, or labor rates.",
               "You may use a safe public-facing client or company label when it is available, especially another production company for labor-only work, but never expose email addresses or phone numbers.",
-              "title should be a polished public page title. Use Event Type at Venue or Event Type in City when attached venue/location data exists; otherwise use a natural title without location.",
+              "title is the short hero headline above the picture. Keep it direct, factual, and usually 3 to 8 words. Use Event Type at Venue or Event Type in City only when it stays short; otherwise use a concise service/event headline.",
               "event_type should be concise when known, such as Wedding Ceremony, Corporate Meeting, Live Music, Graduation Party, Festival, or Private Event. If unknown, return an empty string.",
               "city, state, and venue_name must come from the attached venue in the show context. If the attached venue is missing or incomplete, return empty strings for the missing location fields. Do not infer or invent a city, state, or venue from notes.",
               "services_provided should be a clean array of services supported by the context.",
               "If context.has_rental_equipment is false, default services_provided to labor-only wording such as A1 Labor, Audio Labor, Lighting Labor, Video Labor, or Production Support. Do not imply equipment rental.",
               "If context.has_rental_equipment is true, services_provided may include sound, lighting, video, or event production based on the rented equipment/packages.",
-              "equipment_used is required and appears under a Production Details heading above a quote button. Always return a polished paragraph for this field. If there is equipment, summarize the role/scale without listing every item. If there is no equipment or it is labor-only, write a brief production-support details paragraph about the role, service, execution, or onsite support using only known facts.",
-              "summary must summarize services_provided and any known event_type or venue/location. If event_type is unknown, do not force one. Use equipment_used only as context for scale and role unless a specific gear detail is important to the story. Do not introduce new facts in summary.",
-              "Write summary like a compact case-study blurb: what the event needed, what role Waddell Sound & Lights handled, and why that support mattered.",
+              "For this draft only, equipment_used means Equipment Provided. Put only actual gear, packages, microphones, speakers, lighting, video equipment, or other physical equipment provided by Waddell Sound & Lights in this field. Do not put labor, A1, A2, stagehand, operator, setup, support, or production-role explanation here. If no equipment was provided, return an empty string.",
+              "summary is the small text below the hero headline. Keep it short and brief: one compact sentence about what the work was, usually 12 to 24 words. It should identify the event/service/role and location or client when known. Labor details belong in ai_writing_notes for the final AI pass, not in equipment_used.",
+              "Write summary as a brief intro, not a full case-study paragraph.",
               "quote_cta should be concise, action-oriented, and service-specific when possible.",
-              "ai_writing_notes should be a concise plain-text fact sheet for the editable 'Event facts for AI writing' box. Fill it with useful public-safe guesses and source facts from context: role, services, client/company label when safe, venue/city, schedule role clues, equipment/labor-only notes, and anything the user may want the final AI pass to remember. Do not include private contact details, prices, internal-only venue instructions, or unsupported claims.",
+              "ai_writing_notes should be a concise plain-text fact sheet for the editable 'Event facts for AI writing' box. Fill it with useful public-safe guesses and source facts from context: role, services, client/company label when safe, venue/city, schedule role clues, equipment/labor-only notes, and anything the user may want the final AI pass to remember. When role shorthand such as A1, A2, L1, or L2 appears, include what you think it means in ai_writing_notes with wording like 'AI role interpretation: A1 means primary/front-of-house audio operator' so the user can correct it before publishing. If you guessed from an unfamiliar labor_title, include that guess clearly so the user can edit it if needed. Do not include private contact details, prices, internal-only venue instructions, or unsupported claims.",
               "Use this exact JSON shape:",
               JSON.stringify(template),
             ].join(" "),
@@ -532,10 +632,16 @@ async function draftEventPageFromContext(context) {
     if (!llmRes.ok) return fallback;
     const parsed = extractJsonObject(llmData.choices?.[0]?.message?.content);
     if (!parsed) return fallback;
-    const polished = fallbackPolishEventPage({ ...parsed, client_label: fallback.client_label });
+    const polished = fallbackPolishEventPage({ ...parsed, client_label: fallback.client_label }, { equipmentMode: "provided" });
+    const roleInterpretations = roleInterpretationNotesFromContext(context, [
+      ...(polished.services_provided || []),
+      polished.summary,
+      polished.equipment_used,
+    ].filter(Boolean).join(" "));
     return {
       ...polished,
-      ai_writing_notes: cleanLongText(parsed.ai_writing_notes, 1000) || fallback.ai_writing_notes,
+      equipment_used: cleanEquipmentProvidedText(polished.equipment_used || equipmentProvided || fallback.equipment_used),
+      ai_writing_notes: mergeWritingNotes(parsed.ai_writing_notes, roleInterpretations, fallback.ai_writing_notes),
     };
   } catch {
     return fallback;
@@ -655,7 +761,7 @@ async function polishEventPageCopy(payload) {
             content: [
               "You are a marketing manager writing polished local SEO event-page copy for Waddell Sound & Lights, an event production company.",
               "Return only JSON. Do not include markdown or explanation.",
-              "Every public field in your JSON will be saved directly as the final approval draft. There is a Production Details area above the quote button, so equipment_used must never be empty.",
+              "Every public field in your JSON will be saved directly as the final approval draft. The Production Details area is the detailed public description area.",
               "You must return complete final text for title, services_provided, equipment_used, summary, and quote_cta. event_type may be empty when it cannot be figured out. City, state, and venue_name may be empty when no attached venue is available.",
               "Treat the user's draft fields and rough event notes as factual inputs, not as copy to preserve.",
               "The user may provide rough facts, shorthand, fragments, or direct instructions. Use fact-style notes as source material. Follow command-style notes when they do not conflict with public safety, factuality, or the draft fields.",
@@ -664,25 +770,26 @@ async function polishEventPageCopy(payload) {
               "You may reorganize, combine, and elevate the user's points into stronger positioning. Keep specific public-safe details, but improve the language around them.",
               "Avoid generic filler. Make the copy specific to this event, this role, and the services provided.",
               "Keep factual details from the user's draft. Do not invent dates, clients, awards, guest counts, brands, or equipment not provided.",
-              "Use schedule language when the user provides it. A show call means the public copy can frame the role as mixing, A1/audio operation, lighting operation, lighting design, video operation, or production operation depending on the event and services. Setup, prep, load in, or load out without a show call should be framed as support, setup, strike, prep, or production support rather than the lead show operator/designer.",
+              "Use schedule and labor-title language when the user provides it. If the title or notes say stagehand, call the public role production support rather than stagehand. A show call means the public copy can frame the role as mixing, A1/audio operation, lighting operation, lighting design, video operation, or production operation depending on the event and services. Setup, prep, load in, or load out without a show call should be framed as support, setup, strike, prep, or production support rather than the lead show operator/designer.",
               "Use equipment as a reference point for role and scale, not as the main public message. Lots of provided gear usually means a larger production role. A small amount of gear may mean a smaller role or a labor-heavy role. Customers usually care more about what support was provided and how the event was handled than the exact gear list.",
               "The business is usually a one-person operation. Unless the draft clearly says multiple people were involved, write in first person singular.",
               "Prefer phrasing like 'I provided sound support' or 'I handled lighting setup'. Do not say 'our team', 'we', or 'we provided' unless the draft explicitly mentions a team.",
-              "Default summary voice should be 'I handled/provided X for [client or event context]...' when X can be inferred from labor, services, schedule notes, or title.",
+              "Default summary voice should be 'I handled/provided X for [client or event context]...' when X can be inferred from labor, labor title, services, schedule notes, or title.",
               "When a safe public client/company label is available and the job is labor-only, prefer saying who the work was for, for example 'I did this work for [production company], handling A1 audio labor.'",
+              "When using production shorthand such as A1 or A2, explain what it means in the summary or detailed copy. A1 means the primary/front-of-house audio operator. A2 means stage audio support such as helping with mics, patching, RF, stage lines, or monitor support when those details are supported by the draft or notes. Do not leave A1 or A2 unexplained for public visitors.",
               "If X cannot be inferred, use wording like 'I helped support [client or event context] with their production.'",
               "Clean and normalize every field, not only the summary.",
               "Move facts into the right fields when the draft puts them in the wrong place, but preserve factual meaning rather than the user's wording.",
-              "title should be a polished public page title. Use Event Type at Venue or Event Type in City when attached venue/location data exists; otherwise use a natural title without location. Keep it factual and natural.",
+              "title is the short hero headline above the picture. Keep it direct, factual, and usually 3 to 8 words. Use Event Type at Venue or Event Type in City only when it stays short; otherwise use a concise service/event headline.",
               "event_type should be a concise human category like Wedding Ceremony, Corporate Meeting, Live Music, Graduation Party, Festival, or Private Event when the draft or notes clearly identify it. If the event type cannot be figured out, return an empty string.",
               "city, state, and venue_name are system-owned location fields from the attached venue. Keep them clean when provided, but return empty strings for missing location fields. Do not infer or invent location from notes.",
               "city must be only the city name. Do not include venue names, street addresses, ZIP codes, or state abbreviations in city.",
               "state should be a two-letter abbreviation when provided, such as MD, VA, DC, PA, or WV.",
               "venue_name should be the venue/place name only when provided. Do not include city, state, address, or ZIP in venue_name.",
               "services_provided should be a clean array of short title-case services such as Sound, Lighting, Video, Uplighting, Microphones, DJ Support, Live Sound, or Event Production.",
-              "If equipment_used is empty and the draft does not clearly mention rentals or gear, default services_provided to labor-only wording such as A1 Labor, Audio Labor, Lighting Labor, Video Labor, or Production Support.",
-              "equipment_used is required and appears under a Production Details heading above a quote button. It should be a brief visitor-facing production details paragraph, not a full gear inventory. Mention real equipment/services only when it helps explain the role or scale. Use first person when natural, such as 'I provided...' or 'I handled...'. If the draft does not provide equipment or gear, write a materially useful paragraph about the labor, support, setup, operation, coordination, or production role using only known facts. It may overlap with the summary, but should feel like a useful detail block, not an empty placeholder.",
-              "summary should be the polished public event-post copy. Build it from the user's draft summary and rough event notes when provided. Write it like a compact case-study blurb: what the event needed, what role Waddell Sound & Lights handled, and why that support mattered. It should remain consistent with any known event_type, venue/location, services_provided, and the scale implied by equipment_used.",
+              "If equipment_used is empty and the draft does not clearly mention rentals or gear, default services_provided to labor-only wording such as Stagehand Labor, A1 Labor, Audio Labor, Lighting Labor, Video Labor, or Production Support.",
+              "equipment_used is a legacy JSON field name. Treat it as the detailed public description under the Production Details heading, not as an equipment-used list. It should have more detail than the hero text. Explain the real services, equipment when relevant, labor role, setup, operation, onsite support, and production responsibilities supported by the draft and notes without becoming a dry inventory. If there was no provided equipment, such as a stagehand, A1, A2, operator, setup, or labor-only role, still write a useful detailed description of the labor role and what was handled; do not invent rental gear.",
+              "summary is the small text below the hero headline. Keep it short and brief: one compact sentence about what the work was, usually 12 to 24 words. It should identify the event/service/role and location or client when known, but save detailed explanation for the detailed description field.",
               "quote_cta should be concise, action-oriented, and service-specific when possible.",
               "Make the copy professional, specific, concise, confident, and visitor-facing. It should sound like a capable small production company, not like raw notes.",
               "Use this exact JSON shape:",
@@ -900,7 +1007,12 @@ function inferServices(equipmentRows = [], showTitle = "") {
 
 function describeEquipment(equipmentRows = []) {
   const names = equipmentRows
-    .map((item) => item.package_name || item.equipment_name)
+    .map((item) => {
+      const name = item.package_name || item.equipment_name;
+      if (!name) return "";
+      const quantity = Number(item.quantity) || 1;
+      return quantity > 1 ? `${quantity} x ${name}` : name;
+    })
     .filter(Boolean)
     .slice(0, 8);
 
@@ -918,8 +1030,14 @@ function draftWritingNotesFromContext(context) {
       .map((parameter) => parameter.value),
   ].filter(Boolean).slice(0, 8).join("; ");
   const scheduleNotes = (context.schedule_items || [])
-    .map((item) => [item.item_type, item.notes].filter(Boolean).join(": "))
+    .map((item) => [item.item_type, item.labor_title, item.notes].filter(Boolean).join(": "))
     .filter(Boolean)
+    .slice(0, 4)
+    .join("; ");
+  const unknownLaborTitles = (context.schedule_items || [])
+    .map((item) => cleanText(item.labor_title, 120))
+    .filter((title) => title && !recognizedLaborTitle(title))
+    .filter((title, index, array) => array.findIndex((item) => item.toLowerCase() === title.toLowerCase()) === index)
     .slice(0, 4)
     .join("; ");
   const notes = [
@@ -931,6 +1049,8 @@ function draftWritingNotesFromContext(context) {
     show.venue_name ? `Attached venue: ${show.venue_name}${show.city ? ` in ${show.city}${show.state ? `, ${show.state}` : ""}` : ""}.` : "",
     services ? `Service clues: ${services}.` : "",
     scheduleNotes ? `Schedule/role clues: ${scheduleNotes}.` : "",
+    roleInterpretationNotesFromContext(context),
+    unknownLaborTitles ? `AI should make a best public-safe guess for these unfamiliar labor title(s), then I can edit it if needed: ${unknownLaborTitles}.` : "",
     notes ? `Notes to consider: ${notes}.` : "",
   ].filter(Boolean).join("\n"), 1000);
 }
@@ -954,16 +1074,69 @@ async function selectEventPageMedia(page) {
 
   const result = await pool.query(
     `
-      select id, filename, original_filename, mime_type, taken_at, uploaded_at
-      from media_uploads
-      where show_id = $1
-        and id = any($2::uuid[])
-        and coalesce(mime_type, '') like 'image/%'
-      order by array_position($2::uuid[], id)
+      select
+        compressed.id,
+        compressed.filename,
+        compressed.original_filename,
+        compressed.mime_type,
+        compressed.taken_at,
+        compressed.uploaded_at
+      from unnest($2::uuid[]) with ordinality as requested(id, sort_order)
+      join media_uploads source
+        on source.show_id = $1
+        and source.id = requested.id
+        and coalesce(source.mime_type, '') like 'image/%'
+      join media_uploads compressed
+        on compressed.show_id = $1
+        and coalesce(compressed.mime_type, '') like 'image/%'
+        and (
+          compressed.id = source.id
+          or compressed.compressed_from_media_upload_id = source.id
+        )
+        and compressed.compressed_from_media_upload_id is not null
+      order by requested.sort_order
     `,
     [page.show_id, page.media_upload_ids]
   );
-  return result.rows.map((row) => mediaShape(row, page.slug));
+  const seen = new Set();
+  return result.rows
+    .filter((row) => {
+      if (seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    })
+    .map((row) => mediaShape(row, page.slug));
+}
+
+async function selectCompressedEventPageImageIds(showId, mediaUploadIds) {
+  const requestedIds = cleanUuidArray(mediaUploadIds);
+  if (requestedIds.length === 0) return [];
+
+  const result = await pool.query(
+    `
+      select
+        requested.id as requested_id,
+        compressed.id as compressed_id,
+        requested.sort_order
+      from unnest($2::uuid[]) with ordinality as requested(id, sort_order)
+      join media_uploads source
+        on source.show_id = $1
+        and source.id = requested.id
+        and coalesce(source.mime_type, '') like 'image/%'
+      join media_uploads compressed
+        on compressed.show_id = $1
+        and coalesce(compressed.mime_type, '') like 'image/%'
+        and (
+          compressed.id = source.id
+          or compressed.compressed_from_media_upload_id = source.id
+        )
+        and compressed.compressed_from_media_upload_id is not null
+      order by requested.sort_order
+    `,
+    [showId, requestedIds]
+  );
+
+  return Array.from(new Set(result.rows.map((row) => row.compressed_id))).slice(0, 10);
 }
 
 async function selectEventPageSocialPosts(page) {
@@ -1004,10 +1177,11 @@ async function selectEventPageSocialPosts(page) {
 }
 
 async function eventPageShapeWithRelations(page) {
+  const media = await selectEventPageMedia(page);
   return eventPageShape(
-    page,
-    await selectEventPageMedia(page),
-    await selectEventPageSocialPosts(page)
+    { ...page, media_upload_ids: media.map((item) => item.id) },
+    media,
+    await selectEventPageSocialPosts({ ...page, media_upload_ids: media.map((item) => item.id) })
   );
 }
 
@@ -1094,6 +1268,7 @@ async function selectShowSeed(showId) {
         from media_uploads
         where show_id = $1
           and coalesce(mime_type, '') like 'image/%'
+          and compressed_from_media_upload_id is not null
         order by coalesce(taken_at, uploaded_at) desc, uploaded_at desc
         limit 10
       `,
@@ -1115,10 +1290,17 @@ async function selectShowSeed(showId) {
     ),
     pool.query(
       `
-        select item_type, starts_at, ends_at, notes, sort_order
-        from show_schedule_items
-        where show_id = $1
-        order by sort_order, starts_at nulls last, created_at
+        select
+          ssi.item_type,
+          ssi.starts_at,
+          ssi.ends_at,
+          ssi.notes,
+          ssi.sort_order,
+          lr.name as labor_title
+        from show_schedule_items ssi
+        left join labor_rates lr on lr.id = ssi.labor_rate_id
+        where ssi.show_id = $1
+        order by ssi.sort_order, ssi.starts_at nulls last, ssi.created_at
       `,
       [showId]
     ),
@@ -1197,6 +1379,7 @@ async function selectShowSeed(showId) {
     })),
     schedule_items: scheduleResult.rows.map((item) => compactObject({
       item_type: cleanText(item.item_type, 40),
+      labor_title: cleanText(item.labor_title, 120),
       starts_at: item.starts_at,
       ends_at: item.ends_at,
       notes: cleanLongText(item.notes, 500),
@@ -1316,7 +1499,8 @@ export async function ensureEventPageDraftForShow(showId, options = {}) {
   if (!seed) return null;
 
   const existingMediaIds = cleanUuidArray(existingPage?.media_upload_ids);
-  const mediaUploadIds = existingMediaIds.length ? existingMediaIds : seed.defaults.media_upload_ids;
+  const existingCompressedMediaIds = await selectCompressedEventPageImageIds(showId, existingMediaIds);
+  const mediaUploadIds = existingCompressedMediaIds.length ? existingCompressedMediaIds : seed.defaults.media_upload_ids;
   const slug = existingPage?.slug || await uniqueSlug(`${seed.defaults.title} ${seed.defaults.city}`, showId);
   const draftPagePayload = { ...seed.defaults, slug, media_upload_ids: mediaUploadIds };
   const result = await pool.query(
@@ -1379,7 +1563,11 @@ export async function listPublishedEventPages(req, res) {
         limit 200
       `
     );
-    return res.json({ event_pages: result.rows.map((row) => eventPageShape(row, [], [])) });
+    const eventPages = await Promise.all(result.rows.map(async (row) => {
+      const media = await selectEventPageMedia(row);
+      return eventPageShape({ ...row, media_upload_ids: media.map((item) => item.id) }, [], []);
+    }));
+    return res.json({ event_pages: eventPages });
   } catch (err) {
     logRequestError(req, err, "Listing event pages failed");
     return res.status(500).json({ error: "server_error" });
@@ -1393,7 +1581,8 @@ export async function getPublishedEventPage(req, res) {
   try {
     const page = await selectEventPageBySlug(slug);
     if (!page) return res.status(404).json({ error: "not_found" });
-    return res.json({ event_page: eventPageShape(page, await selectEventPageMedia(page), []) });
+    const media = await selectEventPageMedia(page);
+    return res.json({ event_page: eventPageShape({ ...page, media_upload_ids: media.map((item) => item.id) }, media, []) });
   } catch (err) {
     logRequestError(req, err, "Fetching event page failed");
     return res.status(500).json({ error: "server_error" });
@@ -1407,7 +1596,8 @@ export async function serveEventPageMedia(req, res) {
 
   try {
     const page = await selectEventPageBySlug(slug);
-    if (!page || !page.media_upload_ids?.includes(mediaId)) return res.status(404).json({ error: "not_found" });
+    const validMediaIds = page ? await selectCompressedEventPageImageIds(page.show_id, page.media_upload_ids) : [];
+    if (!page || !validMediaIds.includes(mediaId)) return res.status(404).json({ error: "not_found" });
 
     const result = await pool.query(
       `
@@ -1416,6 +1606,7 @@ export async function serveEventPageMedia(req, res) {
         where id = $1
           and show_id = $2
           and coalesce(mime_type, '') like 'image/%'
+          and compressed_from_media_upload_id is not null
         limit 1
       `,
       [mediaId, page.show_id]
@@ -1452,11 +1643,19 @@ export async function generateShowEventPage(req, res) {
   if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
 
   try {
-    const page = await ensureEventPageDraftForShow(showId, { regenerate: true });
-    if (!page) return res.status(404).json({ error: "show_not_found" });
-    return res.status(201).json({ event_page: await eventPageShapeWithRelations(page) });
+    const job = await createLlmJob({
+      jobType: "event_page_generate",
+      showId,
+      input: { regenerate: true },
+      run: async () => {
+        const page = await ensureEventPageDraftForShow(showId, { regenerate: true });
+        if (!page) throw new Error("show_not_found");
+        return { event_page: await eventPageShapeWithRelations(page) };
+      },
+    });
+    return res.status(202).json({ llm_job: job });
   } catch (err) {
-    logRequestError(req, err, "Generating show event page failed");
+    logRequestError(req, err, "Queueing show event page generation job failed");
     return res.status(500).json({ error: "server_error" });
   }
 }
@@ -1464,7 +1663,6 @@ export async function generateShowEventPage(req, res) {
 async function saveShowEventPageFromPayload(showId, payload) {
   const title = cleanText(payload?.title, 180);
   const eventType = cleanText(payload?.event_type, 90);
-  const mediaUploadIds = cleanUuidArray(payload?.media_upload_ids);
   const location = await selectShowEventPageLocation(showId);
 
   if (!location) return { error: "show_not_found", status: 404 };
@@ -1475,30 +1673,22 @@ async function saveShowEventPageFromPayload(showId, payload) {
     return { error: "missing_required_event_page_fields", status: 400 };
   }
 
-  const validMediaResult = await pool.query(
-    `
-      select id
-      from media_uploads
-      where show_id = $1
-        and id = any($2::uuid[])
-        and coalesce(mime_type, '') like 'image/%'
-    `,
-    [showId, mediaUploadIds]
-  );
-  const validMediaIds = mediaUploadIds.filter((id) => validMediaResult.rows.some((row) => row.id === id));
+  const validMediaIds = await selectCompressedEventPageImageIds(showId, payload?.media_upload_ids);
   const slug = await uniqueSlug(slugSource, showId);
   const isPublished = Boolean(payload?.is_published);
   const servicesProvided = cleanTextArray(payload?.services_provided);
   const summary = cleanLongText(payload?.summary) || null;
   const quoteCta = cleanText(payload?.quote_cta, 160) || "Request a quote for your event";
-  const equipmentUsed = buildProductionDetails({
-    services: servicesProvided,
-    eventType,
-    venue: location.venue_name,
-    location: [location.city, location.state].filter(Boolean).join(", "),
-    equipmentUsed: cleanLongText(payload?.equipment_used, 900),
-    summary,
-  });
+  const equipmentUsed = payload?.equipment_used_is_description
+    ? buildProductionDetails({
+      services: servicesProvided,
+      eventType,
+      venue: location.venue_name,
+      location: [location.city, location.state].filter(Boolean).join(", "),
+      equipmentUsed: cleanLongText(payload?.equipment_used, 900),
+      summary,
+    })
+    : cleanEquipmentProvidedText(payload?.equipment_used);
   const pageForSocialPosts = {
     slug,
     title,
@@ -1569,35 +1759,87 @@ export async function finalizeShowEventPage(req, res) {
   if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
 
   try {
-    const clientLabel = await selectPublicClientLabelForShow(showId);
-    const polishedPayload = await polishEventPageCopy({
+    const input = {
       ...req.body,
-      client_label: clientLabel,
       is_published: false,
+    };
+    const job = await createLlmJob({
+      jobType: "event_page_finalize",
+      showId,
+      input,
+      run: async () => {
+        const clientLabel = await selectPublicClientLabelForShow(showId);
+        const polishedPayload = await polishEventPageCopy({
+          ...input,
+          client_label: clientLabel,
+          is_published: false,
+        });
+        if (!polishedPayload) {
+          throw new Error("llm_finalize_failed");
+        }
+        if (
+          !polishedPayload.title
+          || polishedPayload.services_provided.length === 0
+          || !polishedPayload.equipment_used
+          || !polishedPayload.summary
+          || !polishedPayload.quote_cta
+        ) {
+          throw new Error("llm_finalize_incomplete");
+        }
+        const result = await saveShowEventPageFromPayload(showId, {
+          ...input,
+          ...polishedPayload,
+          slug: input?.slug,
+          media_upload_ids: input?.media_upload_ids,
+          equipment_used_is_description: true,
+          is_published: false,
+        });
+        if (result.error) throw new Error(result.error);
+        return { event_page: result.eventPage };
+      },
     });
-    if (!polishedPayload) {
-      return res.status(502).json({ error: "llm_finalize_failed" });
-    }
-    if (
-      !polishedPayload.title
-      || polishedPayload.services_provided.length === 0
-      || !polishedPayload.equipment_used
-      || !polishedPayload.summary
-      || !polishedPayload.quote_cta
-    ) {
-      return res.status(502).json({ error: "llm_finalize_incomplete" });
-    }
-    const result = await saveShowEventPageFromPayload(showId, {
-      ...req.body,
-      ...polishedPayload,
-      slug: req.body?.slug,
-      media_upload_ids: req.body?.media_upload_ids,
-      is_published: false,
-    });
-    if (result.error) return res.status(result.status || 400).json({ error: result.error });
-    return res.json({ event_page: result.eventPage });
+    return res.status(202).json({ llm_job: job });
   } catch (err) {
-    logRequestError(req, err, "Finalizing show event page failed");
+    logRequestError(req, err, "Queueing show event page finalize job failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function getShowEventPageLlmJob(req, res) {
+  const showId = String(req.params.id || "");
+  const jobId = String(req.params.jobId || "");
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+  if (!uuidPattern.test(jobId)) return res.status(400).json({ error: "invalid_job_id" });
+
+  try {
+    const job = await selectLlmJob(jobId);
+    if (!job || job.show_id !== showId) return res.status(404).json({ error: "not_found" });
+    return res.json({ llm_job: job });
+  } catch (err) {
+    logRequestError(req, err, "Fetching event page LLM job failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function getLatestShowEventPageLlmJob(req, res) {
+  const showId = String(req.params.id || "");
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  const allowedTypes = new Set(["event_page_generate", "event_page_finalize", "event_page_social_post_revise"]);
+  const jobType = cleanText(req.query?.type, 80);
+  const targetId = cleanText(req.query?.target_id, 80);
+  if (!allowedTypes.has(jobType)) return res.status(400).json({ error: "invalid_job_type" });
+  if (targetId && !uuidPattern.test(targetId)) return res.status(400).json({ error: "invalid_target_id" });
+
+  try {
+    const job = await selectLatestLlmJob({
+      showId,
+      jobType,
+      targetId: targetId || null,
+    });
+    return res.json({ llm_job: job });
+  } catch (err) {
+    logRequestError(req, err, "Fetching latest event page LLM job failed");
     return res.status(500).json({ error: "server_error" });
   }
 }
@@ -1665,30 +1907,49 @@ export async function reviseShowEventPageSocialPost(req, res) {
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
-    const revisedText = await reviseSocialPostCopy({
-      page,
-      post: {
-        platform: row.platform,
-        post_type: row.post_type,
-        text: row.body,
+    const post = {
+      platform: row.platform,
+      post_type: row.post_type,
+      text: row.body,
+    };
+
+    const job = await createLlmJob({
+      jobType: "event_page_social_post_revise",
+      showId,
+      targetId: socialPostId,
+      input: { revision_instructions: revisionInstructions },
+      run: async () => {
+        const revisedText = await reviseSocialPostCopy({
+          page,
+          post,
+          revisionInstructions,
+        });
+        if (!revisedText) throw new Error("llm_revision_failed");
+
+        await pool.query(
+          `
+            update event_page_social_posts
+            set body = $1,
+                updated_at = now()
+            where id = $2
+          `,
+          [revisedText, socialPostId]
+        );
+
+        return {
+          event_page: await eventPageShapeWithRelations(page),
+          social_post: {
+            id: socialPostId,
+            platform: row.platform,
+            post_type: row.post_type,
+            text: revisedText,
+          },
+        };
       },
-      revisionInstructions,
     });
-    if (!revisedText) return res.status(502).json({ error: "llm_revision_failed" });
-
-    await pool.query(
-      `
-        update event_page_social_posts
-        set body = $1,
-            updated_at = now()
-        where id = $2
-      `,
-      [revisedText, socialPostId]
-    );
-
-    return res.json({ event_page: await eventPageShapeWithRelations(page) });
+    return res.status(202).json({ llm_job: job });
   } catch (err) {
-    logRequestError(req, err, "Revising event page social post failed");
+    logRequestError(req, err, "Queueing event page social post revision job failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

@@ -4,6 +4,8 @@ import {
   deleteShow as deleteShowFromLegacyController,
   getShow as getShowFromLegacyController,
   getShowDocument as getShowDocumentFromLegacyController,
+  getLatestQuoteParseLlmJob as getLatestQuoteParseLlmJobFromLegacyController,
+  getQuoteParseLlmJob as getQuoteParseLlmJobFromLegacyController,
   listShows as listShowsFromLegacyController,
   parseQuoteDescription as parseQuoteDescriptionFromLegacyController,
   parseShowUpdateDescription as parseShowUpdateDescriptionFromLegacyController,
@@ -19,6 +21,14 @@ export async function listShows(req, res) {
 
 export async function parseQuoteDescription(req, res) {
   return parseQuoteDescriptionFromLegacyController(req, res);
+}
+
+export async function getQuoteParseLlmJob(req, res) {
+  return getQuoteParseLlmJobFromLegacyController(req, res);
+}
+
+export async function getLatestQuoteParseLlmJob(req, res) {
+  return getLatestQuoteParseLlmJobFromLegacyController(req, res);
 }
 
 export async function parseShowUpdateDescription(req, res) {

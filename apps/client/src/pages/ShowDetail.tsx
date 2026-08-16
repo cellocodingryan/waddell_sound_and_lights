@@ -268,6 +268,22 @@ type SocialPost = {
   notes: string;
 };
 
+type LlmJob = {
+  id: string;
+  job_type: string;
+  status: "queued" | "running" | "completed" | "failed";
+  show_id: string | null;
+  target_id: string | null;
+  result: {
+    event_page?: EventPage;
+    social_post?: SocialPost & { id?: string };
+  } | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
 type EventPageForm = {
   slug: string;
   title: string;
@@ -480,6 +496,10 @@ function isPdf(media: MediaUpload) {
 
 function canCompressMedia(media: MediaUpload) {
   return isImage(media) || isVideo(media);
+}
+
+function isCompressedImage(media: MediaUpload) {
+  return isImage(media) && Boolean(media.compressed_from_media_upload_id);
 }
 
 function eventPageFormFromPage(page: EventPage | null): EventPageForm {
@@ -1338,10 +1358,13 @@ export default function ShowDetailPage() {
   const [eventPageGenerating, setEventPageGenerating] = useState(false);
   const [eventPageFinalizing, setEventPageFinalizing] = useState(false);
   const [eventPageFinalPreview, setEventPageFinalPreview] = useState(false);
+  const [eventPageFinalizedForApproval, setEventPageFinalizedForApproval] = useState(false);
+  const [eventPageFinalizeJob, setEventPageFinalizeJob] = useState<LlmJob | null>(null);
   const [eventPageClearing, setEventPageClearing] = useState(false);
   const [eventPageClearConfirming, setEventPageClearConfirming] = useState(false);
   const [socialPostRevisionRequests, setSocialPostRevisionRequests] = useState<Record<string, string>>({});
   const [socialPostRevisingId, setSocialPostRevisingId] = useState<string | null>(null);
+  const [socialPostRevisionJobs, setSocialPostRevisionJobs] = useState<Record<string, LlmJob>>({});
   const [expandedSections, setExpandedSections] = useState<Record<ShowSection, boolean>>({
     overview: true,
     llm: false,
@@ -1452,9 +1475,9 @@ export default function ShowDetailPage() {
       .filter((media) => !media.compressed_from_media_upload_id)
       .map((media) => compressedByOriginalId.get(media.id) ?? media);
   }, [applyMediaStatuses, mediaUploads, showOriginalAndCompressedMedia]);
-  const imageMediaUploads = mediaUploads.filter(isImage);
+  const eventPageImageMediaUploads = mediaUploads.filter(isCompressedImage);
   const selectedEventPageMedia = eventPageForm.media_upload_ids
-    .map((mediaId) => imageMediaUploads.find((media) => media.id === mediaId))
+    .map((mediaId) => eventPageImageMediaUploads.find((media) => media.id === mediaId))
     .filter((media): media is MediaUpload => Boolean(media));
   const eventPageSocialPosts = eventPageForm.social_posts ?? [];
   const eventPagePhotoCount = eventPageForm.media_upload_ids.length;
@@ -1462,7 +1485,8 @@ export default function ShowDetailPage() {
   const eventPagePlaceLabel = [eventPageForm.city, eventPageForm.state].filter(Boolean).join(", ");
   const eventPageDetailCount = Number(Boolean(eventPageForm.event_type)) + Number(Boolean(eventPageLocationLabel));
   const eventPageServicesClass = eventPageDetailCount >= 2 ? "md:col-span-2" : eventPageDetailCount === 1 ? "md:col-span-3" : "md:col-span-4";
-  const eventPageProductionDetails = eventPageForm.equipment_used || eventPageForm.summary;
+  const eventPageProductionDetails = eventPageForm.equipment_used;
+  const eventPageFinalizeJobRunning = eventPageFinalizeJob?.status === "queued" || eventPageFinalizeJob?.status === "running";
   const eventPageSummary = eventPage?.is_published
     ? `Published at /events/${eventPage.slug} with ${eventPagePhotoCount} photo${eventPagePhotoCount === 1 ? "" : "s"}.`
     : eventPage
@@ -1556,6 +1580,49 @@ export default function ShowDetailPage() {
           if (!cancelled) {
             setEventPage(loadedEventPage);
             setEventPageForm(eventPageFormFromPage(loadedEventPage));
+          }
+        }
+
+        const latestGenerateJobRes = await fetch(`/api/shows/${id}/event-page/llm-jobs/latest?type=event_page_generate`, {
+          credentials: "include",
+        });
+        if (latestGenerateJobRes.ok && !cancelled) {
+          const latestGenerateJobData = await latestGenerateJobRes.json().catch(() => ({}));
+          const latestGenerateJob = latestGenerateJobData.llm_job as LlmJob | null;
+          const createdAt = latestGenerateJob?.created_at ? new Date(latestGenerateJob.created_at).getTime() : 0;
+          const recent = createdAt > 0 && Date.now() - createdAt < 6 * 60 * 60 * 1000;
+          if (latestGenerateJob && recent) {
+            if (latestGenerateJob.status === "completed") {
+              applyCompletedEventPageJob(latestGenerateJob, "AI finished the event page draft while you were away.");
+            } else if (latestGenerateJob.status !== "failed") {
+              setSavedMessage("AI is still drafting on the server. You can leave this page and come back.");
+              void pollEventPageLlmJob(latestGenerateJob, {
+                successMessage: "Event page draft generated.",
+                failureMessage: "Could not generate event page",
+              });
+            }
+          }
+        }
+
+        const latestFinalizeJobRes = await fetch(`/api/shows/${id}/event-page/llm-jobs/latest?type=event_page_finalize`, {
+          credentials: "include",
+        });
+        if (latestFinalizeJobRes.ok && !cancelled) {
+          const latestFinalizeJobData = await latestFinalizeJobRes.json().catch(() => ({}));
+          const latestFinalizeJob = latestFinalizeJobData.llm_job as LlmJob | null;
+          const createdAt = latestFinalizeJob?.created_at ? new Date(latestFinalizeJob.created_at).getTime() : 0;
+          const recent = createdAt > 0 && Date.now() - createdAt < 6 * 60 * 60 * 1000;
+          if (latestFinalizeJob && recent) {
+            setEventPageFinalizeJob(latestFinalizeJob);
+            if (latestFinalizeJob.status === "completed") {
+              applyCompletedEventPageJob(latestFinalizeJob, "AI finished the event page while you were away.");
+            } else if (latestFinalizeJob.status !== "failed") {
+              setSavedMessage("AI is still writing on the server. You can leave this page and come back.");
+              void pollEventPageLlmJob(latestFinalizeJob, {
+                successMessage: "Event page finalized for approval.",
+                failureMessage: "Could not finalize event page",
+              });
+            }
           }
         }
       } catch {
@@ -2272,6 +2339,72 @@ export default function ShowDetailPage() {
     setSocialPostRevisionRequests((current) => ({ ...current, [key]: value }));
   }
 
+  function applyCompletedEventPageJob(job: LlmJob, message?: string) {
+    const page = job.result?.event_page;
+    if (!page) return false;
+    setEventPage(page);
+    setEventPageForm(eventPageFormFromPage(page));
+    setEventPageLlmInstructions(page.ai_writing_notes || "");
+    setEventPageFinalPreview(job.job_type === "event_page_finalize");
+    if (job.job_type === "event_page_finalize") setEventPageFinalizedForApproval(true);
+    if (job.job_type === "event_page_generate") setEventPageFinalizedForApproval(false);
+    if (message) setSavedMessage(message);
+    return true;
+  }
+
+  async function fetchEventPageLlmJob(jobId: string) {
+    if (!id) return null;
+    const res = await fetch(`/api/shows/${id}/event-page/llm-jobs/${jobId}`, { credentials: "include" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.llm_job) return null;
+    return data.llm_job as LlmJob;
+  }
+
+  async function pollEventPageLlmJob(initialJob: LlmJob, options: { socialPostKey?: string; successMessage: string; failureMessage: string }) {
+    let job = initialJob;
+    if (job.job_type === "event_page_finalize") {
+      setEventPageFinalizeJob(job);
+      setEventPageFinalizing(job.status !== "completed" && job.status !== "failed");
+    }
+    if (job.job_type === "event_page_generate") {
+      setEventPageGenerating(job.status !== "completed" && job.status !== "failed");
+    }
+    if (options.socialPostKey) {
+      setSocialPostRevisionJobs((current) => ({ ...current, [options.socialPostKey!]: job }));
+      setSocialPostRevisingId(job.target_id);
+    }
+
+    try {
+      while (job.status !== "completed" && job.status !== "failed") {
+        await wait(2000);
+        const nextJob = await fetchEventPageLlmJob(job.id);
+        if (!nextJob) throw new Error("job_unavailable");
+        job = nextJob;
+        if (job.job_type === "event_page_finalize") setEventPageFinalizeJob(job);
+        if (job.job_type === "event_page_generate") setEventPageGenerating(job.status !== "completed" && job.status !== "failed");
+        if (options.socialPostKey) {
+          setSocialPostRevisionJobs((current) => ({ ...current, [options.socialPostKey!]: job }));
+        }
+      }
+
+      if (job.status === "failed") {
+        setError(job.error ? `${options.failureMessage}: ${job.error}` : options.failureMessage);
+        return;
+      }
+
+      applyCompletedEventPageJob(job, options.successMessage);
+      if (options.socialPostKey) {
+        setSocialPostRevisionRequests((current) => ({ ...current, [options.socialPostKey!]: "" }));
+      }
+    } catch {
+      setSavedMessage("AI job is still running on the server. You can leave this page and come back.");
+    } finally {
+      if (job.job_type === "event_page_finalize") setEventPageFinalizing(false);
+      if (job.job_type === "event_page_generate") setEventPageGenerating(false);
+      if (options.socialPostKey) setSocialPostRevisingId(null);
+    }
+  }
+
   async function reviseSocialPost(post: SocialPost, index: number) {
     if (!id || !post.id) return;
     const key = socialPostKey(post, index);
@@ -2295,6 +2428,17 @@ export default function ShowDetailPage() {
         body: JSON.stringify({ revision_instructions: revisionInstructions }),
       });
       const data = await res.json().catch(() => ({}));
+
+      if (res.status === 202 && data.llm_job) {
+        const job = data.llm_job as LlmJob;
+        setSavedMessage(`${post.platform} revision started. You can leave this page while AI works.`);
+        void pollEventPageLlmJob(job, {
+          socialPostKey: key,
+          successMessage: `${post.platform} post revised.`,
+          failureMessage: `Could not revise ${post.platform} post`,
+        });
+        return;
+      }
 
       if (!res.ok || !data.event_page) {
         setError(data.error ? `Could not revise social post: ${data.error}` : "Could not revise social post.");
@@ -2332,7 +2476,15 @@ export default function ShowDetailPage() {
             {eventPageSocialPosts.map((post, index) => {
               const key = socialPostKey(post, index);
               const postPhotos = selectedEventPageMedia;
-              const revising = Boolean(post.id && socialPostRevisingId === post.id);
+              const revisionJob = socialPostRevisionJobs[key];
+              const revising = Boolean(
+                post.id
+                && (
+                  socialPostRevisingId === post.id
+                  || revisionJob?.status === "queued"
+                  || revisionJob?.status === "running"
+                )
+              );
               const destinationLinks = socialPostDestinationLinks(post.platform);
               return (
                 <details key={key} className="group rounded-xl border border-white/15 bg-black/25">
@@ -2436,6 +2588,16 @@ export default function ShowDetailPage() {
       });
       const data = await res.json().catch(() => ({}));
 
+      if (res.status === 202 && data.llm_job) {
+        const job = data.llm_job as LlmJob;
+        setSavedMessage("Event page draft generation started on the server. You can leave this page and come back.");
+        void pollEventPageLlmJob(job, {
+          successMessage: "Event page draft generated.",
+          failureMessage: "Could not generate event page",
+        });
+        return;
+      }
+
       if (!res.ok || !data.event_page) {
         setError(data.error ? `Could not generate event page: ${data.error}` : "Could not generate event page.");
         return;
@@ -2446,6 +2608,7 @@ export default function ShowDetailPage() {
       setEventPageForm(eventPageFormFromPage(page));
       setEventPageLlmInstructions(page.ai_writing_notes || data.ai_writing_notes || "");
       setEventPageFinalPreview(false);
+      setEventPageFinalizedForApproval(false);
       setExpandedSections((current) => ({ ...current, eventPage: true }));
       setSavedMessage("Event page draft generated.");
     } catch {
@@ -2483,6 +2646,7 @@ export default function ShowDetailPage() {
       setEventPage(null);
       setEventPageForm(eventPageFormFromPage(null));
       setEventPageFinalPreview(false);
+      setEventPageFinalizedForApproval(false);
       setEventPageClearConfirming(false);
       setSavedMessage("Event page cleared. You can start from scratch.");
     } catch {
@@ -2511,6 +2675,7 @@ export default function ShowDetailPage() {
         body: JSON.stringify({
           ...eventPageForm,
           services_provided: parseCommaList(eventPageForm.services_provided),
+          equipment_used_is_description: eventPageFinalizedForApproval,
           is_published: nextIsPublished,
         }),
       });
@@ -2555,6 +2720,17 @@ export default function ShowDetailPage() {
       });
       const data = await res.json().catch(() => ({}));
 
+      if (res.status === 202 && data.llm_job) {
+        const job = data.llm_job as LlmJob;
+        setEventPageFinalizeJob(job);
+        setSavedMessage("AI writing started on the server. You can leave this page and come back.");
+        void pollEventPageLlmJob(job, {
+          successMessage: "Event page finalized for approval.",
+          failureMessage: "Could not finalize event page",
+        });
+        return;
+      }
+
       if (!res.ok || !data.event_page) {
         setError(data.error ? `Could not finalize event page: ${data.error}` : "Could not finalize event page.");
         return;
@@ -2564,6 +2740,7 @@ export default function ShowDetailPage() {
       setEventPage(page);
       setEventPageForm(eventPageFormFromPage(page));
       setEventPageFinalPreview(true);
+      setEventPageFinalizedForApproval(true);
       setSavedMessage("Event page finalized for approval.");
     } catch {
       setError("Unable to reach the server.");
@@ -4024,7 +4201,7 @@ export default function ShowDetailPage() {
                             onClick={() => setEventPageFinalPreview(false)}
                             className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
                           >
-                            Edit draft
+                            Edit finalized text
                           </button>
                           <button
                             type="button"
@@ -4049,17 +4226,25 @@ export default function ShowDetailPage() {
                             URL slug
                             <input value={eventPageForm.slug} onChange={(event) => updateEventPageField("slug", event.target.value)} className={fieldClass()} />
                           </label>
+                          <label className="text-sm text-white/75">
+                            Event type
+                            <input value={eventPageForm.event_type} onChange={(event) => updateEventPageField("event_type", event.target.value)} className={fieldClass()} placeholder="Wedding, corporate event, concert" />
+                          </label>
+                          <label className="text-sm text-white/75">
+                            Quote button text
+                            <input value={eventPageForm.quote_cta} onChange={(event) => updateEventPageField("quote_cta", event.target.value)} className={fieldClass()} />
+                          </label>
                           <label className="text-sm text-white/75 md:col-span-2">
                             Services provided
                             <input value={eventPageForm.services_provided} onChange={(event) => updateEventPageField("services_provided", event.target.value)} className={fieldClass()} placeholder="Sound, Lighting, Video" />
                           </label>
                           <label className="text-sm text-white/75 md:col-span-2">
-                            Equipment used
-                            <textarea value={eventPageForm.equipment_used} onChange={(event) => updateEventPageField("equipment_used", event.target.value)} rows={3} className={fieldClass()} />
+                            {eventPageFinalizedForApproval ? "Detailed event description" : "Equipment provided"}
+                            <textarea value={eventPageForm.equipment_used} onChange={(event) => updateEventPageField("equipment_used", event.target.value)} rows={5} className={fieldClass()} />
                           </label>
                           <label className="text-sm text-white/75 md:col-span-2">
-                            Page summary draft
-                            <textarea value={eventPageForm.summary} onChange={(event) => updateEventPageField("summary", event.target.value)} rows={4} className={fieldClass()} />
+                            Brief text below headline
+                            <textarea value={eventPageForm.summary} onChange={(event) => updateEventPageField("summary", event.target.value)} rows={2} className={fieldClass()} />
                           </label>
                           <label className="text-sm text-white/75 md:col-span-2">
                             Event facts for AI writing
@@ -4077,20 +4262,20 @@ export default function ShowDetailPage() {
                           <div className="flex items-center justify-between gap-3">
                             <div>
                               <h3 className="text-sm font-semibold text-white">Photos</h3>
-                              <p className="mt-1 text-xs text-white/50">Select up to 10 images from show media for the public page.</p>
+                              <p className="mt-1 text-xs text-white/50">Select up to 10 compressed images from show media for the public page.</p>
                             </div>
                             <div className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs text-white/75">
                               {eventPagePhotoCount}/10 selected
                             </div>
                           </div>
 
-                          {imageMediaUploads.length === 0 ? (
+                          {eventPageImageMediaUploads.length === 0 ? (
                             <div className="mt-3 rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
-                              Upload images in Media before publishing this page.
+                              Compress show images in Media before publishing this page.
                             </div>
                           ) : (
                             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                              {imageMediaUploads.map((media) => {
+                              {eventPageImageMediaUploads.map((media) => {
                                 const selected = eventPageForm.media_upload_ids.includes(media.id);
                                 return (
                                   <button
@@ -4133,11 +4318,11 @@ export default function ShowDetailPage() {
                             <button
                               type="button"
                               onClick={() => void finalizeEventPage()}
-                              disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing}
+                              disabled={eventPageSaving || eventPageGenerating || eventPageFinalizing || eventPageFinalizeJobRunning}
                               className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                             >
-                              {eventPageFinalizing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                              Write with AI
+                              {eventPageFinalizing || eventPageFinalizeJobRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                              {eventPageFinalizeJobRunning ? "AI writing..." : "Write with AI"}
                             </button>
                           </div>
                         </div>

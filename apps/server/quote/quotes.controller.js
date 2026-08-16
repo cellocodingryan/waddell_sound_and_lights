@@ -7,6 +7,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { promisify } from "util";
 import { pool } from "../db/pool.js"; // adjust to your pool export
+import { createLlmJob, selectLatestLlmJob, selectLlmJob } from "../llm/llmJobs.js";
 import { logRequestError } from "../utils/logging.js";
 import { createMessageFromEmail } from "../contact/createMessage.js";
 import { assessGarbageSpam } from "../contact/spamFilter.js";
@@ -92,6 +93,22 @@ function logLlmParseIssue(req, context, details = {}) {
 
 function parseLlmResponseBody(bodyText) {
   return extractJsonObject(bodyText) || {};
+}
+
+function normalizePossibleVenues(value) {
+  return Array.isArray(value)
+    ? value
+        .map((venue) => ({
+          id: cleanText(venue?.id),
+          venue_id: cleanText(venue?.id),
+          name: cleanText(venue?.name),
+          address_line1: cleanText(venue?.address_line1) || null,
+          city: cleanText(venue?.city) || null,
+          state: cleanText(venue?.state) || null,
+          postal_code: cleanText(venue?.postal_code) || null,
+        }))
+        .filter((venue) => uuidPattern.test(venue.id) && venue.name)
+    : [];
 }
 
 function normalizeTimestamp(value) {
@@ -3386,19 +3403,28 @@ export async function parseQuoteDescription(req, res) {
   const description = cleanText(req.body?.description);
   if (!description) return res.status(400).json({ error: "missing_description" });
 
-  const possibleVenues = Array.isArray(req.body?.venues)
-    ? req.body.venues
-        .map((venue) => ({
-          id: cleanText(venue?.id),
-          venue_id: cleanText(venue?.id),
-          name: cleanText(venue?.name),
-          address_line1: cleanText(venue?.address_line1) || null,
-          city: cleanText(venue?.city) || null,
-          state: cleanText(venue?.state) || null,
-          postal_code: cleanText(venue?.postal_code) || null,
-        }))
-        .filter((venue) => uuidPattern.test(venue.id) && venue.name)
-    : [];
+  const possibleVenues = normalizePossibleVenues(req.body?.venues);
+
+  try {
+    const job = await createLlmJob({
+      jobType: "quote_parse",
+      input: {
+        description,
+        possible_venue_count: possibleVenues.length,
+      },
+      createdBy: cleanText(req.session?.user?.id) || null,
+      run: async () => ({
+        quote: await parseQuoteDescriptionWithLlm(req, description, possibleVenues),
+      }),
+    });
+    return res.status(202).json({ llm_job: job });
+  } catch (err) {
+    logRequestError(req, err, "Queueing quote parse LLM job failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
   const now = new Date();
   const systemPrompt = [
     "You extract event show quote details for an AV production company.",
@@ -3474,10 +3500,7 @@ export async function parseQuoteDescription(req, res) {
         descriptionChars: description.length,
         possibleVenueCount: possibleVenues.length,
       });
-      return res.status(502).json({
-        error: "llm_request_failed",
-        detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
-      });
+      throw new Error("llm_request_failed");
     }
 
     const content = llmData.choices?.[0]?.message?.content;
@@ -3489,7 +3512,7 @@ export async function parseQuoteDescription(req, res) {
         descriptionChars: description.length,
         possibleVenueCount: possibleVenues.length,
       });
-      return res.status(502).json({ error: "llm_parse_failed", detail: "missing_message_content" });
+      throw new Error("llm_parse_failed_missing_message_content");
     }
 
     const extracted = extractJsonObject(content);
@@ -3501,7 +3524,7 @@ export async function parseQuoteDescription(req, res) {
         descriptionChars: description.length,
         possibleVenueCount: possibleVenues.length,
       });
-      return res.status(502).json({ error: "llm_parse_failed", detail: "invalid_json" });
+      throw new Error("llm_parse_failed_invalid_json");
     }
 
     const normalized = normalizeParsedQuotePayload(extracted, description, possibleVenues);
@@ -3514,12 +3537,12 @@ export async function parseQuoteDescription(req, res) {
         descriptionChars: description.length,
         possibleVenueCount: possibleVenues.length,
       });
-      return res.status(502).json({ error: "llm_parse_failed", detail: "invalid_payload_shape" });
+      throw new Error("llm_parse_failed_invalid_payload_shape");
     }
 
     const parsed = await applyLlmVenueMatch(normalized, possibleVenues);
 
-    return res.json({ quote: parsed });
+    return parsed;
   } catch (err) {
     logLlmParseIssue(req, "Parsing quote description with local LLM failed", {
       durationMs: Date.now() - llmStartedAt,
@@ -3530,7 +3553,37 @@ export async function parseQuoteDescription(req, res) {
       possibleVenueCount: possibleVenues.length,
     });
     logRequestError(req, err, "Parsing quote description with local LLM failed");
-    return res.status(502).json({ error: "llm_unavailable" });
+    throw err;
+  }
+}
+
+export async function getQuoteParseLlmJob(req, res) {
+  const jobId = cleanText(req.params.jobId);
+  if (!uuidPattern.test(jobId)) return res.status(400).json({ error: "invalid_job_id" });
+
+  try {
+    const job = await selectLlmJob(jobId);
+    const userId = cleanText(req.session?.user?.id) || null;
+    if (!job || job.job_type !== "quote_parse" || (job.created_by && job.created_by !== userId)) {
+      return res.status(404).json({ error: "not_found" });
+    }
+    return res.json({ llm_job: job });
+  } catch (err) {
+    logRequestError(req, err, "Fetching quote parse LLM job failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function getLatestQuoteParseLlmJob(req, res) {
+  try {
+    const job = await selectLatestLlmJob({
+      jobType: "quote_parse",
+      createdBy: cleanText(req.session?.user?.id) || null,
+    });
+    return res.json({ llm_job: job });
+  } catch (err) {
+    logRequestError(req, err, "Fetching latest quote parse LLM job failed");
+    return res.status(500).json({ error: "server_error" });
   }
 }
 

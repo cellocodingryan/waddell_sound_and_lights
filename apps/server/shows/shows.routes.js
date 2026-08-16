@@ -6,6 +6,8 @@ import {
   deleteShow,
   getShow,
   getShowDocument,
+  getLatestQuoteParseLlmJob,
+  getQuoteParseLlmJob,
   listShows,
   parseQuoteDescription,
   parseShowUpdateDescription,
@@ -39,6 +41,8 @@ import {
   deleteShowEventPage,
   finalizeShowEventPage,
   generateShowEventPage,
+  getLatestShowEventPageLlmJob,
+  getShowEventPageLlmJob,
   getShowEventPage,
   reviseShowEventPageSocialPost,
   updateShowEventPage,
@@ -48,6 +52,8 @@ export const showsRouter = Router();
 
 showsRouter.get("/", requireAuth, listShows);
 showsRouter.post("/parse-quote", requireAuth, parseQuoteDescription);
+showsRouter.get("/parse-quote/jobs/latest", requireAuth, getLatestQuoteParseLlmJob);
+showsRouter.get("/parse-quote/jobs/:jobId", requireAuth, getQuoteParseLlmJob);
 showsRouter.post("/parse-update", requireAuth, parseShowUpdateDescription);
 showsRouter.post("/", requireAuth, createShow);
 showsRouter.post("/media/auto-match/check-duplicates", requireAuth, checkAutoMatchMediaDuplicates);
@@ -65,6 +71,8 @@ showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
 showsRouter.post("/:id/document/send", requireAuth, sendShowDocument);
 showsRouter.get("/:id/event-page", requireAuth, getShowEventPage);
+showsRouter.get("/:id/event-page/llm-jobs/latest", requireAuth, getLatestShowEventPageLlmJob);
+showsRouter.get("/:id/event-page/llm-jobs/:jobId", requireAuth, getShowEventPageLlmJob);
 showsRouter.post("/:id/event-page/generate", requireAuth, generateShowEventPage);
 showsRouter.post("/:id/event-page/finalize", requireAuth, finalizeShowEventPage);
 showsRouter.post("/:id/event-page/social-posts/:socialPostId/revise", requireAuth, reviseShowEventPageSocialPost);
