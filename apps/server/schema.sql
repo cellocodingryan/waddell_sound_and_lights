@@ -632,6 +632,12 @@ create unique index if not exists event_pages_slug_idx
 create index if not exists event_pages_published_idx
   on event_pages(is_published, published_at desc);
 
+create table if not exists app_settings (
+  key text primary key,
+  value jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists event_page_social_posts (
   id uuid primary key default gen_random_uuid(),
   event_page_id uuid not null references event_pages(id) on delete cascade,

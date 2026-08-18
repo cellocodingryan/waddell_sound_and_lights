@@ -36,7 +36,13 @@ type CalendarStatus = {
   calendar_summary?: string;
 };
 
-type SettingsTab = "integrations" | "show-parameters" | "labor-rates" | "inventory" | "packages" | "venues" | "clients";
+type LlmWorkflowSetting = {
+  key: "event_pages" | "quote_creation" | "event_editing";
+  label: string;
+  model: string;
+};
+
+type SettingsTab = "integrations" | "llm" | "show-parameters" | "labor-rates" | "inventory" | "packages" | "venues" | "clients";
 
 type LaborRate = {
   id: string;
@@ -685,6 +691,12 @@ export default function SettingsPage() {
   const [disconnecting, setDisconnecting] = useState(false);
   const [syncingShows, setSyncingShows] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTab>("integrations");
+  const [llmWorkflows, setLlmWorkflows] = useState<LlmWorkflowSetting[]>([]);
+  const [llmAvailableModels, setLlmAvailableModels] = useState<string[]>([]);
+  const [llmModelsBaseUrl, setLlmModelsBaseUrl] = useState("");
+  const [llmLoading, setLlmLoading] = useState(false);
+  const [llmSaving, setLlmSaving] = useState(false);
+  const [llmMessage, setLlmMessage] = useState<string | null>(null);
   const [showParameters, setShowParameters] = useState<ShowParameterForm[]>([]);
   const [showParametersLoading, setShowParametersLoading] = useState(false);
   const [showParametersSavingId, setShowParametersSavingId] = useState<string | null>(null);
@@ -743,6 +755,51 @@ export default function SettingsPage() {
       navigate("/login", { replace: true });
     }
   }, [user, authLoading, navigate]);
+
+  useEffect(() => {
+    if (!user || authLoading) return;
+
+    let cancelled = false;
+
+    async function loadSettings() {
+      setLlmLoading(true);
+      setLlmMessage(null);
+
+      try {
+        const [settingsRes, modelsRes] = await Promise.all([
+          fetch("/api/settings", { credentials: "include" }),
+          fetch("/api/settings/llm/models", { credentials: "include" }),
+        ]);
+        const settingsData = await settingsRes.json().catch(() => ({}));
+        const modelsData = await modelsRes.json().catch(() => ({}));
+
+        if (!cancelled && settingsRes.ok) {
+          setLlmWorkflows(settingsData.llm?.workflows ?? []);
+        } else if (!cancelled) {
+          setLlmMessage(settingsData.error ? `Could not load LLM settings: ${settingsData.error}` : "Could not load LLM settings.");
+        }
+
+        if (!cancelled && modelsRes.ok) {
+          setLlmAvailableModels(modelsData.llm_models?.models ?? []);
+          setLlmModelsBaseUrl(modelsData.llm_models?.base_url ?? "");
+        } else if (!cancelled) {
+          setLlmAvailableModels([]);
+          setLlmModelsBaseUrl("");
+          setLlmMessage(modelsData.detail ? `Could not query local LLM models: ${modelsData.detail}` : "Could not query local LLM models.");
+        }
+      } catch {
+        if (!cancelled) setLlmMessage("Unable to reach the server.");
+      } finally {
+        if (!cancelled) setLlmLoading(false);
+      }
+    }
+
+    void loadSettings();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading]);
 
   useEffect(() => {
     return () => {
@@ -991,6 +1048,65 @@ export default function SettingsPage() {
       cancelled = true;
     };
   }, [user, authLoading]);
+
+  function updateLlmWorkflowModel(key: LlmWorkflowSetting["key"], model: string) {
+    setLlmMessage(null);
+    setLlmWorkflows((current) => current.map((workflow) => (
+      workflow.key === key ? { ...workflow, model } : workflow
+    )));
+  }
+
+  async function saveLlmSettings() {
+    setLlmSaving(true);
+    setLlmMessage(null);
+
+    try {
+      const models = Object.fromEntries(llmWorkflows.map((workflow) => [workflow.key, workflow.model.trim()]));
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ llm: { models } }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setLlmMessage(data.error ? `Could not save LLM settings: ${data.error}` : "Could not save LLM settings.");
+        return;
+      }
+
+      setLlmWorkflows(data.llm?.workflows ?? llmWorkflows);
+      setLlmMessage("LLM model settings saved.");
+    } catch {
+      setLlmMessage("Unable to reach the server.");
+    } finally {
+      setLlmSaving(false);
+    }
+  }
+
+  async function refreshLlmModels() {
+    setLlmLoading(true);
+    setLlmMessage(null);
+
+    try {
+      const res = await fetch("/api/settings/llm/models", { credentials: "include" });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setLlmAvailableModels([]);
+        setLlmMessage(data.detail ? `Could not query local LLM models: ${data.detail}` : "Could not query local LLM models.");
+        return;
+      }
+
+      setLlmAvailableModels(data.llm_models?.models ?? []);
+      setLlmModelsBaseUrl(data.llm_models?.base_url ?? "");
+      setLlmMessage("Local LLM model list refreshed.");
+    } catch {
+      setLlmMessage("Unable to reach the server.");
+    } finally {
+      setLlmLoading(false);
+    }
+  }
 
   function connectCalendar() {
     window.location.assign("/api/google-calendar/connect?return_to=/settings");
@@ -2283,6 +2399,18 @@ export default function SettingsPage() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("llm")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+              activeTab === "llm"
+                ? "border-white/30 bg-white text-black"
+                : "border-white/15 bg-white/10 text-white/75 hover:text-white"
+            }`}
+          >
+            <SettingsIcon className="h-4 w-4" />
+            LLM Models
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("labor-rates")}
             className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
               activeTab === "labor-rates"
@@ -2490,6 +2618,80 @@ export default function SettingsPage() {
             </div>
           </div>
         </section>
+        )}
+
+        {activeTab === "llm" && (
+          <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">
+            <div className="border-b border-white/10 px-4 py-4 md:px-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold">LLM Models</h2>
+                  <p className="mt-1 text-sm text-white/55">Choose which local model each AI workflow should use.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void refreshLlmModels()}
+                    disabled={llmLoading}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {llmLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <SlidersHorizontal className="h-4 w-4" />}
+                    Refresh list
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void saveLlmSettings()}
+                    disabled={llmSaving || llmLoading || llmWorkflows.length === 0}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {llmSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    Save models
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 md:p-6">
+              {llmMessage && (
+                <div className="mb-4 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/75">
+                  {llmMessage}
+                </div>
+              )}
+
+              {llmLoading ? (
+                <div className="flex items-center gap-2 text-sm text-white/60">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading model settings
+                </div>
+              ) : (
+                <div className="grid gap-4">
+                  <div className="rounded-xl border border-white/15 bg-black/25 px-3 py-3 text-sm text-white/65">
+                    {llmAvailableModels.length > 0
+                      ? `${llmAvailableModels.length} model${llmAvailableModels.length === 1 ? "" : "s"} available${llmModelsBaseUrl ? ` from ${llmModelsBaseUrl}` : ""}.`
+                      : "No models returned by the local LLM server. Refresh the list after the server has loaded models."}
+                  </div>
+                  {llmWorkflows.map((workflow) => (
+                    <label key={workflow.key} className="text-sm text-white/75">
+                      {workflow.label}
+                      <select
+                        value={workflow.model}
+                        onChange={(event) => updateLlmWorkflowModel(workflow.key, event.target.value)}
+                        className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                        disabled={llmAvailableModels.length === 0}
+                      >
+                        {workflow.model && !llmAvailableModels.includes(workflow.model) && (
+                          <option value={workflow.model}>{workflow.model}</option>
+                        )}
+                        {llmAvailableModels.map((model) => (
+                          <option key={model} value={model}>{model}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         )}
 
         {activeTab === "show-parameters" && (

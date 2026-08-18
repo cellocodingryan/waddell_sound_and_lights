@@ -3,6 +3,7 @@ import fsp from "fs/promises";
 import { fileURLToPath } from "url";
 import { pool } from "../db/pool.js";
 import { createLlmJob, selectLatestLlmJob, selectLlmJob } from "../llm/llmJobs.js";
+import { getLlmModelForWorkflow } from "../settings/llmSettings.js";
 import { logRequestError } from "../utils/logging.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -12,8 +13,11 @@ const defaultUploadRoot = process.env.NODE_ENV === "production"
   : path.join(__dirname, "..", "uploads", "media");
 const uploadRoot = process.env.MEDIA_UPLOAD_DIR || defaultUploadRoot;
 const localLlmBaseUrl = process.env.LOCAL_LLM_BASE_URL || "http://localhost:8080";
-const localLlmModel = process.env.LOCAL_LLM_MODEL || "Qwen2.5-14B-Instruct-Q4_K_M";
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+async function eventPagesLlmModel() {
+  return getLlmModelForWorkflow("event_pages");
+}
 
 function cleanText(value, max = 500) {
   return String(value ?? "").trim().replace(/\s+/g, " ").slice(0, max);
@@ -575,7 +579,7 @@ async function draftEventPageFromContext(context) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: localLlmModel,
+        model: await eventPagesLlmModel(),
         temperature: 0.3,
         max_tokens: 850,
         messages: [
@@ -664,7 +668,7 @@ async function draftSocialPostsWithAi({ page, context }) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: localLlmModel,
+        model: await eventPagesLlmModel(),
         temperature: 0.4,
         max_tokens: 1800,
         messages: [
@@ -752,7 +756,7 @@ async function polishEventPageCopy(payload) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: localLlmModel,
+        model: await eventPagesLlmModel(),
         temperature: 0.35,
         max_tokens: 850,
         messages: [
@@ -859,7 +863,7 @@ async function reviseSocialPostCopy({ page, post, revisionInstructions }) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: localLlmModel,
+        model: await eventPagesLlmModel(),
         temperature: 0.35,
         max_tokens: 650,
         messages: [

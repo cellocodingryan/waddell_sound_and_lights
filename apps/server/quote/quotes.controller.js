@@ -8,6 +8,7 @@ import { fileURLToPath } from "url";
 import { promisify } from "util";
 import { pool } from "../db/pool.js"; // adjust to your pool export
 import { createLlmJob, selectLatestLlmJob, selectLlmJob } from "../llm/llmJobs.js";
+import { getLlmModelForWorkflow } from "../settings/llmSettings.js";
 import { logRequestError } from "../utils/logging.js";
 import { createMessageFromEmail } from "../contact/createMessage.js";
 import { assessGarbageSpam } from "../contact/spamFilter.js";
@@ -26,7 +27,6 @@ const allowedShowStatus = new Set(["QUOTE", "CONFIRMED", "CANCELLED"]);
 const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "prep"]);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const localLlmBaseUrl = process.env.LOCAL_LLM_BASE_URL || "http://localhost:8080";
-const localLlmModel = process.env.LOCAL_LLM_MODEL || "Qwen2.5-14B-Instruct-Q4_K_M";
 const llmLogPreviewChars = 800;
 const quoteParseTemplate = {
   title: null,
@@ -60,6 +60,14 @@ const venueMatchTemplate = {
   reason: null,
 };
 
+async function quoteCreationLlmModel() {
+  return getLlmModelForWorkflow("quote_creation");
+}
+
+async function eventEditingLlmModel() {
+  return getLlmModelForWorkflow("event_editing");
+}
+
 export function cleanText(v) {
   if (v == null) return "";
   return String(v).trim();
@@ -81,12 +89,13 @@ function requestContextForLog(req) {
 }
 
 function logLlmParseIssue(req, context, details = {}) {
+  const { model = process.env.LOCAL_LLM_MODEL || "Qwen2.5-14B-Instruct-Q4_K_M", ...rest } = details;
   console.error(`[${new Date().toISOString()}] ${context}`, {
     request: requestContextForLog(req),
     llm: {
       baseUrl: localLlmBaseUrl,
-      model: localLlmModel,
-      ...details,
+      model,
+      ...rest,
     },
   });
 }
@@ -451,7 +460,8 @@ function isPlausibleVenueMatch(locationText, venue) {
   return sharedCount >= 1 && locationTokens.some((token) => token.length >= 4);
 }
 
-async function matchVenueWithLlm(locationText, possibleVenues = []) {
+async function matchVenueWithLlm(locationText, possibleVenues = [], model = null) {
+  const selectedModel = model || await quoteCreationLlmModel();
   const venueText = normalizeParsedLocationText(locationText);
   if (!venueText || !Array.isArray(possibleVenues) || possibleVenues.length === 0) return null;
 
@@ -471,7 +481,7 @@ async function matchVenueWithLlm(locationText, possibleVenues = []) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: localLlmModel,
+      model: selectedModel,
       temperature: 0,
       max_tokens: 250,
       messages: [
@@ -512,10 +522,10 @@ async function matchVenueWithLlm(locationText, possibleVenues = []) {
   return venue;
 }
 
-async function applyLlmVenueMatch(parsed, possibleVenues = []) {
+async function applyLlmVenueMatch(parsed, possibleVenues = [], model = null) {
   if (!parsed?.location_text || parsed.venue_id) return parsed;
 
-  const matchedVenue = await matchVenueWithLlm(parsed.location_text, possibleVenues);
+  const matchedVenue = await matchVenueWithLlm(parsed.location_text, possibleVenues, model);
   if (!matchedVenue) return parsed;
 
   return {
@@ -3425,6 +3435,7 @@ export async function parseQuoteDescription(req, res) {
 }
 
 async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
+  const model = await quoteCreationLlmModel();
   const now = new Date();
   const systemPrompt = [
     "You extract event show quote details for an AV production company.",
@@ -3457,7 +3468,7 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: localLlmModel,
+        model,
         temperature: 0,
         max_tokens: 500,
         messages: [
@@ -3483,6 +3494,7 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
     const llmBodyText = await llmRes.text().catch((bodyErr) => {
       logLlmParseIssue(req, "Reading quote parse LLM response body failed", {
         durationMs: llmDurationMs,
+        model,
         status: llmRes.status,
         statusText: llmRes.statusText,
         error: bodyErr?.message,
@@ -3493,6 +3505,7 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
     if (!llmRes.ok) {
       logLlmParseIssue(req, "Quote parse LLM request failed", {
         durationMs: llmDurationMs,
+        model,
         status: llmRes.status,
         statusText: llmRes.statusText,
         detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
@@ -3507,6 +3520,7 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
     if (!cleanText(content)) {
       logLlmParseIssue(req, "Quote parse LLM response had no message content", {
         durationMs: llmDurationMs,
+        model,
         responsePreview: previewForLog(llmBodyText),
         responseKeys: llmData && typeof llmData === "object" ? Object.keys(llmData) : [],
         descriptionChars: description.length,
@@ -3519,6 +3533,7 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
     if (!extracted) {
       logLlmParseIssue(req, "Quote parse LLM content was not valid JSON", {
         durationMs: llmDurationMs,
+        model,
         contentPreview: previewForLog(content),
         responsePreview: previewForLog(llmBodyText),
         descriptionChars: description.length,
@@ -3540,12 +3555,13 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
       throw new Error("llm_parse_failed_invalid_payload_shape");
     }
 
-    const parsed = await applyLlmVenueMatch(normalized, possibleVenues);
+    const parsed = await applyLlmVenueMatch(normalized, possibleVenues, model);
 
     return parsed;
   } catch (err) {
     logLlmParseIssue(req, "Parsing quote description with local LLM failed", {
       durationMs: Date.now() - llmStartedAt,
+      model,
       errorName: err?.name,
       errorMessage: err?.message,
       errorCode: err?.code,
@@ -3600,19 +3616,8 @@ export async function parseShowUpdateDescription(req, res) {
         notes: cleanText(item?.notes) || null,
       }))
     : [];
-  const possibleVenues = Array.isArray(req.body?.venues)
-    ? req.body.venues
-        .map((venue) => ({
-          id: cleanText(venue?.id),
-          venue_id: cleanText(venue?.id),
-          name: cleanText(venue?.name),
-          address_line1: cleanText(venue?.address_line1) || null,
-          city: cleanText(venue?.city) || null,
-          state: cleanText(venue?.state) || null,
-          postal_code: cleanText(venue?.postal_code) || null,
-        }))
-        .filter((venue) => uuidPattern.test(venue.id) && venue.name)
-    : [];
+  const possibleVenues = normalizePossibleVenues(req.body?.venues);
+  const model = await eventEditingLlmModel();
   const showContext = {
     title: cleanText(req.body?.title) || null,
     status: cleanText(req.body?.status) || null,
@@ -3666,7 +3671,7 @@ export async function parseShowUpdateDescription(req, res) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: localLlmModel,
+        model,
         temperature: 0,
         max_tokens: 700,
         messages: [
@@ -3692,6 +3697,7 @@ export async function parseShowUpdateDescription(req, res) {
     const llmBodyText = await llmRes.text().catch((bodyErr) => {
       logLlmParseIssue(req, "Reading show update LLM response body failed", {
         durationMs: llmDurationMs,
+        model,
         status: llmRes.status,
         statusText: llmRes.statusText,
         error: bodyErr?.message,
@@ -3702,6 +3708,7 @@ export async function parseShowUpdateDescription(req, res) {
     if (!llmRes.ok) {
       logLlmParseIssue(req, "Show update LLM request failed", {
         durationMs: llmDurationMs,
+        model,
         status: llmRes.status,
         statusText: llmRes.statusText,
         detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
@@ -3720,6 +3727,7 @@ export async function parseShowUpdateDescription(req, res) {
     if (!cleanText(content)) {
       logLlmParseIssue(req, "Show update LLM response had no message content", {
         durationMs: llmDurationMs,
+        model,
         responsePreview: previewForLog(llmBodyText),
         responseKeys: llmData && typeof llmData === "object" ? Object.keys(llmData) : [],
         descriptionChars: description.length,
@@ -3733,6 +3741,7 @@ export async function parseShowUpdateDescription(req, res) {
     if (!extracted) {
       logLlmParseIssue(req, "Show update LLM content was not valid JSON", {
         durationMs: llmDurationMs,
+        model,
         contentPreview: previewForLog(content),
         responsePreview: previewForLog(llmBodyText),
         descriptionChars: description.length,
@@ -3756,12 +3765,13 @@ export async function parseShowUpdateDescription(req, res) {
       return res.status(502).json({ error: "llm_parse_failed", detail: "invalid_payload_shape" });
     }
 
-    const parsed = await applyLlmVenueMatch(normalized, possibleVenues);
+    const parsed = await applyLlmVenueMatch(normalized, possibleVenues, model);
 
     return res.json({ update: parsed });
   } catch (err) {
     logLlmParseIssue(req, "Parsing show update with local LLM failed", {
       durationMs: Date.now() - llmStartedAt,
+      model,
       errorName: err?.name,
       errorMessage: err?.message,
       errorCode: err?.code,
