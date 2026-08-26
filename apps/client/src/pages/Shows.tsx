@@ -12,6 +12,8 @@ type ShowRow = {
   title: string | null;
   status: string;
   location_text: string | null;
+  subtotal_override_cents: number | null;
+  discount_percent: string | number | null;
   paid_amount_cents: number | null;
   paid_in_full: boolean;
   created_at: string;
@@ -24,6 +26,10 @@ type ShowRow = {
   notes: string | null;
   first_schedule_role: string | null;
   event_date: string | null;
+  scheduled_event_count: number | null;
+  actual_work_count: number | null;
+  total_cents: number | null;
+  revenue_total_cents: number | null;
   has_schedule_without_actual_time: boolean;
   has_sent_invoice: boolean;
   can_view_invoice: boolean;
@@ -102,6 +108,22 @@ function formatFileSize(value: number | null | undefined) {
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
   if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
   return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+function numberFromDb(value: string | number | null | undefined) {
+  if (value == null || value === "") return 0;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function totalCentsForShow(show: ShowRow) {
+  if (show.total_cents != null) return Number(show.total_cents);
+  if (show.revenue_total_cents != null) return Number(show.revenue_total_cents);
+  if (show.subtotal_override_cents == null) return 0;
+
+  const subtotalCents = Number(show.subtotal_override_cents);
+  const discountPercent = Math.min(Math.max(numberFromDb(show.discount_percent), 0), 100);
+  return Math.max(subtotalCents - Math.round(subtotalCents * (discountPercent / 100)), 0);
 }
 
 function compressionJobFromResponse(data: Record<string, unknown>) {
@@ -239,16 +261,20 @@ export default function ShowsPage({ view }: { view: ShowView }) {
     };
   }, [loadShows]);
 
-  const counts = useMemo(() => {
+  const summary = useMemo(() => {
     return shows.reduce(
       (acc, show) => {
-        if (show.status === "QUOTE") acc.quotes += 1;
-        if (show.status === "CONFIRMED") acc.confirmed += 1;
+        acc.scheduledEvents += Number(show.scheduled_event_count ?? 0);
+        acc.actualWork += Number(show.actual_work_count ?? 0);
+        acc.revenueCents += totalCentsForShow(show);
         return acc;
       },
-      { quotes: 0, confirmed: 0 }
+      { scheduledEvents: 0, actualWork: 0, revenueCents: 0 }
     );
   }, [shows]);
+  const workSummary = view === "past"
+    ? { value: summary.actualWork, label: "Actual work" }
+    : { value: summary.scheduledEvents, label: "Scheduled events" };
 
   async function runShowAction(showId: string, action: "delete" | "restore" | "permanent-delete") {
     const confirmed = action === "permanent-delete"
@@ -431,15 +457,15 @@ export default function ShowsPage({ view }: { view: ShowView }) {
         <section className="mb-3 grid grid-cols-3 gap-2 md:mb-4 md:gap-3">
           <div className="rounded-xl border border-white/15 bg-white/10 p-2.5 md:rounded-2xl md:p-4">
             <div className="text-xl font-semibold md:text-2xl">{shows.length}</div>
-            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">Total</div>
+            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">Total shows</div>
           </div>
           <div className="rounded-xl border border-white/15 bg-white/10 p-2.5 md:rounded-2xl md:p-4">
-            <div className="text-xl font-semibold md:text-2xl">{counts.quotes}</div>
-            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">Open quotes</div>
+            <div className="text-xl font-semibold md:text-2xl">{workSummary.value}</div>
+            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">{workSummary.label}</div>
           </div>
           <div className="rounded-xl border border-white/15 bg-white/10 p-2.5 md:rounded-2xl md:p-4">
-            <div className="text-xl font-semibold md:text-2xl">{counts.confirmed}</div>
-            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">Confirmed</div>
+            <div className="truncate text-lg font-semibold leading-tight md:text-2xl">{formatCurrencyFromCents(summary.revenueCents)}</div>
+            <div className="mt-0.5 text-[10px] uppercase tracking-wide text-white/50 md:mt-1 md:text-xs">Revenue</div>
           </div>
         </section>
 

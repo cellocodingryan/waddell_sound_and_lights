@@ -1227,6 +1227,44 @@ function chainedLaborBreakdownLines(items) {
   return lines;
 }
 
+function chainedLaborCostCents(items) {
+  let total = 0;
+  let chainRateId = "";
+  let chainStart = "";
+  let chainEnd = "";
+  let previousChainActualHours = 0;
+
+  for (const item of items) {
+    const continuesChain = Boolean(
+      chainRateId
+      && item.rateId
+      && item.rateId === chainRateId
+      && sameLocalDay(chainStart, item.start)
+      && isBackToBack(chainEnd, item.start)
+    );
+
+    if (!continuesChain) {
+      chainRateId = item.rateId;
+      chainStart = item.start;
+      previousChainActualHours = 0;
+    }
+
+    total += laborLineCostCents({
+      start: item.start,
+      end: item.end,
+      rate: item.rate,
+      selectedBonusIds: item.selectedBonusIds ?? [],
+      chainStart,
+      previousChainActualHours,
+    });
+
+    previousChainActualHours += hoursBetween(item.start, item.end);
+    chainEnd = item.end;
+  }
+
+  return total;
+}
+
 function formatClientDisplayName(client) {
   const name = [client?.first_name, client?.last_name].filter(Boolean).join(" ").trim();
   return name || client?.company_name || client?.email || "";
@@ -3402,7 +3440,174 @@ export async function listShows(req, res) {
       `
     );
 
-    return res.json({ shows: result.rows });
+    const showIds = result.rows.map((show) => show.id);
+    if (showIds.length === 0) {
+      return res.json({ shows: [] });
+    }
+
+    const [
+      scheduleItemsResult,
+      laborEntriesResult,
+      laborRatesResult,
+      showEquipmentItemsResult,
+    ] = await Promise.all([
+      pool.query(
+        `
+          select
+            id,
+            show_id,
+            item_type,
+            starts_at,
+            ends_at,
+            labor_rate_id,
+            selected_labor_bonus_ids,
+            sort_order,
+            created_at
+          from show_schedule_items
+          where show_id = any($1::uuid[])
+          order by show_id, sort_order, starts_at nulls last, created_at
+        `,
+        [showIds]
+      ),
+      pool.query(
+        `
+          select
+            id,
+            show_id,
+            schedule_item_id,
+            rate_id,
+            selected_labor_bonus_ids,
+            clock_in_at,
+            clock_out_at,
+            created_at
+          from show_labor_entries
+          where show_id = any($1::uuid[])
+          order by show_id, clock_in_at nulls last, created_at
+        `,
+        [showIds]
+      ),
+      pool.query(
+        `
+          select
+            lr.id,
+            lr.name,
+            lr.rate_cents,
+            lr.pays_before_scheduled_time,
+            lr.charges_by_hour,
+            lr.hourly_rounding_threshold_minutes,
+            lr.possible_minimum_hours,
+            lr.overtime_days,
+            lr.overtime_time_ranges,
+            lr.overtime_after_hours,
+            lr.double_time_after_hours,
+            lr.two_point_five_time_after_hours,
+            lr.triple_time_after_hours,
+            coalesce(
+              json_agg(
+                json_build_object(
+                  'id', lrb.id,
+                  'name', lrb.name,
+                  'amount_cents', lrb.amount_cents
+                )
+                order by lower(lrb.name), lrb.name
+              ) filter (where lrb.id is not null),
+              '[]'::json
+            ) as bonuses
+          from labor_rates lr
+          left join labor_rate_bonuses lrb on lrb.labor_rate_id = lr.id
+          group by lr.id
+        `
+      ),
+      pool.query(
+        `
+          select
+            sei.show_id,
+            sei.quantity,
+            sei.price_cents,
+            p.default_rental_price_cents as package_default_rental_price_cents,
+            ii.default_rental_price_cents as equipment_default_rental_price_cents
+          from show_equipment_items sei
+          left join packages p on p.id = sei.package_id
+          left join inventory_item ii on ii.id = sei.equipment_id
+          where sei.show_id = any($1::uuid[])
+        `,
+        [showIds]
+      ),
+    ]);
+
+    const laborRateById = new Map(laborRatesResult.rows.map((rate) => [rate.id, rate]));
+    const scheduleItemsByShowId = new Map();
+    const scheduleItemById = new Map();
+    for (const item of scheduleItemsResult.rows) {
+      if (!scheduleItemsByShowId.has(item.show_id)) scheduleItemsByShowId.set(item.show_id, []);
+      scheduleItemsByShowId.get(item.show_id).push(item);
+      scheduleItemById.set(item.id, item);
+    }
+
+    const laborEntriesByShowId = new Map();
+    for (const entry of laborEntriesResult.rows) {
+      if (!laborEntriesByShowId.has(entry.show_id)) laborEntriesByShowId.set(entry.show_id, []);
+      laborEntriesByShowId.get(entry.show_id).push(entry);
+    }
+
+    const equipmentCostByShowId = new Map();
+    for (const item of showEquipmentItemsResult.rows) {
+      const defaultPriceCents = Number(item.package_default_rental_price_cents ?? item.equipment_default_rental_price_cents ?? 0);
+      const unitPriceCents = item.price_cents == null ? defaultPriceCents : Number(item.price_cents);
+      const itemTotalCents = unitPriceCents * Number(item.quantity ?? 0);
+      equipmentCostByShowId.set(item.show_id, (equipmentCostByShowId.get(item.show_id) ?? 0) + itemTotalCents);
+    }
+
+    const shows = result.rows.map((show) => {
+      const scheduleItems = scheduleItemsByShowId.get(show.id) ?? [];
+      const laborEntries = laborEntriesByShowId.get(show.id) ?? [];
+      const completeActualEntries = laborEntries.filter((entry) => entry.clock_in_at && entry.clock_out_at);
+      const actualWorkCount = completeActualEntries.length;
+      const scheduledLaborItems = scheduleItems
+        .filter((item) => item.starts_at && item.ends_at && item.labor_rate_id)
+        .map((item) => ({
+          start: item.starts_at,
+          end: item.ends_at,
+          rateId: item.labor_rate_id,
+          rate: laborRateById.get(item.labor_rate_id),
+          selectedBonusIds: item.selected_labor_bonus_ids ?? [],
+        }));
+      const actualLaborItems = completeActualEntries
+        .filter((entry) => entry.rate_id)
+        .map((entry) => {
+          const rate = laborRateById.get(entry.rate_id);
+          const billedStart = payableActualStart(entry, rate, scheduleItemById);
+
+          return {
+            start: billedStart,
+            end: entry.clock_out_at,
+            rateId: entry.rate_id,
+            rate,
+            selectedBonusIds: entry.selected_labor_bonus_ids ?? [],
+          };
+        })
+        .filter((item) => item.start && item.end);
+      const laborCostCents = completeActualEntries.length > 0
+        ? chainedLaborCostCents(actualLaborItems)
+        : chainedLaborCostCents(scheduledLaborItems);
+      const calculatedSubtotalCents = laborCostCents + (equipmentCostByShowId.get(show.id) ?? 0);
+      const subtotalCents = show.subtotal_override_cents == null
+        ? calculatedSubtotalCents
+        : Number(show.subtotal_override_cents);
+      const discountPercent = Math.min(Math.max(numberFromDb(show.discount_percent), 0), 100);
+      const discountCents = Math.round(subtotalCents * (discountPercent / 100));
+      const totalCents = Math.max(subtotalCents - discountCents, 0);
+
+      return {
+        ...show,
+        scheduled_event_count: scheduleItems.length,
+        actual_work_count: actualWorkCount,
+        total_cents: totalCents,
+        revenue_total_cents: totalCents,
+      };
+    });
+
+    return res.json({ shows });
   } catch (err) {
     logRequestError(req, err, "Listing shows failed");
     return res.status(500).json({ error: "server_error" });
