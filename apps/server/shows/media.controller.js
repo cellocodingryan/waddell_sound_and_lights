@@ -470,6 +470,110 @@ function mediaShape(row) {
   };
 }
 
+function mediaArchiveFilename(showId) {
+  return `show-${showId}-media.zip`;
+}
+
+const crcTable = Array.from({ length: 256 }, (_unused, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit += 1) {
+    value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
+  }
+  return value >>> 0;
+});
+
+function crc32Buffer(buffer, previous = 0) {
+  let crc = previous ^ -1;
+  for (const byte of buffer) {
+    crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 0xff];
+  }
+  return (crc ^ -1) >>> 0;
+}
+
+function dosDateTime(dateValue) {
+  const date = dateValue ? new Date(dateValue) : new Date();
+  const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
+  const year = Math.max(1980, safeDate.getFullYear());
+  return {
+    time: (safeDate.getHours() << 11) | (safeDate.getMinutes() << 5) | Math.floor(safeDate.getSeconds() / 2),
+    date: ((year - 1980) << 9) | ((safeDate.getMonth() + 1) << 5) | safeDate.getDate(),
+  };
+}
+
+function zipSafeFilename(value) {
+  return safeOriginalName(value).replace(/[\\/]/g, "_");
+}
+
+function uniqueArchiveNames(rows) {
+  const used = new Map();
+  return rows.map((row) => {
+    const baseName = zipSafeFilename(row.original_filename || row.filename || row.id);
+    const parsed = path.parse(baseName);
+    const key = baseName.toLowerCase();
+    const nextCount = (used.get(key) ?? 0) + 1;
+    used.set(key, nextCount);
+    if (nextCount === 1) return baseName;
+    return `${parsed.name} (${nextCount})${parsed.ext}`;
+  });
+}
+
+function zipLocalFileHeader({ filename, crc32, size, modifiedAt }) {
+  const name = Buffer.from(filename);
+  const { time, date } = dosDateTime(modifiedAt);
+  const buffer = Buffer.alloc(30 + name.length);
+  buffer.writeUInt32LE(0x04034b50, 0);
+  buffer.writeUInt16LE(20, 4);
+  buffer.writeUInt16LE(0, 6);
+  buffer.writeUInt16LE(0, 8);
+  buffer.writeUInt16LE(time, 10);
+  buffer.writeUInt16LE(date, 12);
+  buffer.writeUInt32LE(crc32, 14);
+  buffer.writeUInt32LE(size, 18);
+  buffer.writeUInt32LE(size, 22);
+  buffer.writeUInt16LE(name.length, 26);
+  buffer.writeUInt16LE(0, 28);
+  name.copy(buffer, 30);
+  return buffer;
+}
+
+function zipCentralDirectoryHeader({ filename, crc32, size, modifiedAt, offset }) {
+  const name = Buffer.from(filename);
+  const { time, date } = dosDateTime(modifiedAt);
+  const buffer = Buffer.alloc(46 + name.length);
+  buffer.writeUInt32LE(0x02014b50, 0);
+  buffer.writeUInt16LE(20, 4);
+  buffer.writeUInt16LE(20, 6);
+  buffer.writeUInt16LE(0, 8);
+  buffer.writeUInt16LE(0, 10);
+  buffer.writeUInt16LE(time, 12);
+  buffer.writeUInt16LE(date, 14);
+  buffer.writeUInt32LE(crc32, 16);
+  buffer.writeUInt32LE(size, 20);
+  buffer.writeUInt32LE(size, 24);
+  buffer.writeUInt16LE(name.length, 28);
+  buffer.writeUInt16LE(0, 30);
+  buffer.writeUInt16LE(0, 32);
+  buffer.writeUInt16LE(0, 34);
+  buffer.writeUInt16LE(0, 36);
+  buffer.writeUInt32LE(0, 38);
+  buffer.writeUInt32LE(offset, 42);
+  name.copy(buffer, 46);
+  return buffer;
+}
+
+function zipEndOfCentralDirectory({ fileCount, centralDirectorySize, centralDirectoryOffset }) {
+  const buffer = Buffer.alloc(22);
+  buffer.writeUInt32LE(0x06054b50, 0);
+  buffer.writeUInt16LE(0, 4);
+  buffer.writeUInt16LE(0, 6);
+  buffer.writeUInt16LE(fileCount, 8);
+  buffer.writeUInt16LE(fileCount, 10);
+  buffer.writeUInt32LE(centralDirectorySize, 12);
+  buffer.writeUInt32LE(centralDirectoryOffset, 16);
+  buffer.writeUInt16LE(0, 20);
+  return buffer;
+}
+
 function isCompressibleImageMime(mimeType) {
   return ["image/jpeg", "image/png", "image/webp"].includes(String(mimeType || "").toLowerCase());
 }
@@ -2191,6 +2295,214 @@ async function sendMediaFile(req, res, filePath) {
     logRequestError(req, err, "Serving media file failed");
     return res.status(err?.statusCode || err?.status || 500).json({ error: "server_error" });
   });
+}
+
+export async function downloadShowMediaArchive(req, res) {
+  const showId = String(req.params.id || "");
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  try {
+    const show = await selectShowShell(showId);
+    if (!show) return res.status(404).json({ error: "not_found" });
+
+    const result = await pool.query(
+      `
+        select id, filename, original_filename, storage_path, byte_size, uploaded_at, taken_at
+        from media_uploads
+        where show_id = $1
+        order by coalesce(taken_at, uploaded_at) asc, uploaded_at asc, id asc
+      `,
+      [showId]
+    );
+
+    const rowsWithFiles = [];
+    for (const row of result.rows) {
+      const filePath = mediaFilePath(row);
+      if (!isPathInsideUploadRoot(filePath)) continue;
+      const stat = await fsp.stat(filePath).catch((err) => {
+        if (err?.code === "ENOENT") return null;
+        throw err;
+      });
+      if (!stat?.isFile()) continue;
+      rowsWithFiles.push({ ...row, filePath, stat });
+    }
+
+    if (rowsWithFiles.length === 0) return res.status(404).json({ error: "no_media_files_found" });
+
+    const archiveNames = uniqueArchiveNames(rowsWithFiles);
+    const entries = [];
+    for (const [index, row] of rowsWithFiles.entries()) {
+      let crc32 = 0;
+      await new Promise((resolve, reject) => {
+        const stream = fs.createReadStream(row.filePath);
+        stream.on("data", (chunk) => {
+          crc32 = crc32Buffer(chunk, crc32);
+        });
+        stream.on("error", reject);
+        stream.on("end", resolve);
+      });
+      entries.push({
+        filename: archiveNames[index],
+        filePath: row.filePath,
+        size: row.stat.size,
+        crc32,
+        modifiedAt: row.taken_at || row.uploaded_at,
+      });
+    }
+
+    let projectedOffset = 0;
+    for (const entry of entries) {
+      const headerLength = 30 + Buffer.byteLength(entry.filename);
+      if (entry.size > 0xffffffff || projectedOffset + headerLength + entry.size > 0xffffffff) {
+        return res.status(413).json({ error: "media_archive_too_large" });
+      }
+      projectedOffset += headerLength + entry.size;
+    }
+
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${mediaArchiveFilename(showId)}"`);
+    res.setHeader("Cache-Control", "no-cache");
+
+    const centralDirectory = [];
+    let offset = 0;
+
+    for (const entry of entries) {
+      const header = zipLocalFileHeader(entry);
+      res.write(header);
+      await pipeline(fs.createReadStream(entry.filePath), res, { end: false });
+      centralDirectory.push(zipCentralDirectoryHeader({ ...entry, offset }));
+      offset += header.length + entry.size;
+    }
+
+    const centralDirectoryOffset = offset;
+    let centralDirectorySize = 0;
+    for (const header of centralDirectory) {
+      res.write(header);
+      centralDirectorySize += header.length;
+    }
+
+    res.end(zipEndOfCentralDirectory({
+      fileCount: entries.length,
+      centralDirectorySize,
+      centralDirectoryOffset,
+    }));
+  } catch (err) {
+    logRequestError(req, err, "Downloading show media archive failed");
+    if (res.headersSent) return res.end();
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function removeUncompressedShowMedia(req, res) {
+  const showId = String(req.params.id || "");
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  if (String(req.body?.confirmation || "") !== "REMOVE UNCOMPRESSED") {
+    return res.status(400).json({ error: "confirmation_required" });
+  }
+
+  try {
+    const show = await selectShowShell(showId);
+    if (!show) return res.status(404).json({ error: "not_found" });
+
+    const result = await pool.query(
+      `
+        select
+          original.id,
+          original.filename,
+          original.original_filename,
+          original.storage_path,
+          original.mime_type,
+          original.byte_size,
+          compressed.id as compressed_media_upload_id,
+          compressed.filename as compressed_filename,
+          compressed.original_filename as compressed_original_filename,
+          compressed.storage_path as compressed_storage_path,
+          compressed.mime_type as compressed_mime_type,
+          compressed.byte_size as compressed_byte_size
+        from media_uploads original
+        join media_uploads compressed
+          on compressed.compressed_from_media_upload_id = original.id
+         and compressed.show_id = original.show_id
+        where original.show_id = $1
+          and original.compressed_from_media_upload_id is null
+        order by original.uploaded_at asc, original.id asc
+      `,
+      [showId]
+    );
+
+    const removed = [];
+
+    for (const row of result.rows) {
+      const compressedPath = mediaFilePath({
+        ...row,
+        filename: row.compressed_filename,
+        storage_path: row.compressed_storage_path,
+      });
+      const keepFilePaths = new Set([compressedPath]);
+
+      await removeMediaRowFile(row, keepFilePaths);
+      await pool.query(
+        `
+          update event_pages
+          set media_upload_ids = array_replace(media_upload_ids, $1::uuid, $2::uuid)
+          where show_id = $3
+            and $1::uuid = any(media_upload_ids)
+        `,
+        [row.compressed_media_upload_id, row.id, showId]
+      );
+      await pool.query(
+        `
+          insert into event_page_social_post_media (social_post_id, media_upload_id, sort_order)
+          select social_post_id, $2::uuid, sort_order
+          from event_page_social_post_media
+          where media_upload_id = $1::uuid
+          on conflict (social_post_id, media_upload_id) do update
+            set sort_order = excluded.sort_order
+        `,
+        [row.compressed_media_upload_id, row.id]
+      );
+      await pool.query(
+        `
+          update media_uploads
+          set filename = $2,
+              storage_path = $3,
+              mime_type = $4,
+              byte_size = $5,
+              compressed_at = coalesce(compressed_at, now()),
+              compressed_from_media_upload_id = null
+          where id = $1 and show_id = $6
+        `,
+        [
+          row.id,
+          row.compressed_filename,
+          row.compressed_storage_path,
+          row.compressed_mime_type || row.mime_type || "application/octet-stream",
+          row.compressed_byte_size ?? row.byte_size,
+          showId,
+        ]
+      );
+      await pool.query(
+        `delete from media_uploads where id = $1 and show_id = $2`,
+        [row.compressed_media_upload_id, showId]
+      );
+      mediaCompressionStatuses.set(row.id, "finished");
+      removed.push({
+        id: row.id,
+        original_filename: row.original_filename || row.filename,
+        replacement_media_upload_id: row.id,
+        removed_compressed_variant_id: row.compressed_media_upload_id,
+      });
+    }
+
+    return res.json({
+      removed,
+      media: await listMediaRows(showId),
+    });
+  } catch (err) {
+    logRequestError(req, err, "Removing uncompressed show media failed");
+    return res.status(500).json({ error: "server_error" });
+  }
 }
 
 export async function listShowMedia(req, res) {

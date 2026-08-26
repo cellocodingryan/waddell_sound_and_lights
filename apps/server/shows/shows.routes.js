@@ -27,11 +27,13 @@ import {
   compressShowMedia,
   compressSingleShowMedia,
   deleteShowMedia,
+  downloadShowMediaArchive,
   discardManualReviewShowMedia,
   getShowMediaCompressionJob,
   listShowMedia,
   mediaUpload,
   resolveManualReviewShowMedia,
+  removeUncompressedShowMedia,
   serveManualReviewShowMedia,
   serveShowMedia,
   uploadShowMediaChunk,
@@ -79,9 +81,11 @@ showsRouter.post("/:id/event-page/social-posts/:socialPostId/revise", requireAut
 showsRouter.put("/:id/event-page", requireAuth, updateShowEventPage);
 showsRouter.delete("/:id/event-page", requireAuth, deleteShowEventPage);
 showsRouter.get("/:id/media", requireAuth, listShowMedia);
+showsRouter.get("/:id/media/download", requireAuth, downloadShowMediaArchive);
 showsRouter.post("/:id/media", requireAuth, mediaUpload.array("media"), uploadShowMedia);
 showsRouter.post("/:id/media/chunk", requireAuth, mediaUpload.single("chunk"), uploadShowMediaChunk);
 showsRouter.post("/:id/media/compress", requireAuth, compressShowMedia);
+showsRouter.delete("/:id/media/uncompressed", requireAuth, removeUncompressedShowMedia);
 showsRouter.get("/:id/media/:mediaId/content", requireAuth, serveShowMedia);
 showsRouter.get("/:id/media/:mediaId/download", requireAuth, serveShowMedia);
 showsRouter.post("/:id/media/:mediaId/compress", requireAuth, compressSingleShowMedia);

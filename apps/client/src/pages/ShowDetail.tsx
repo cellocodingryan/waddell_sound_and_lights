@@ -498,8 +498,9 @@ function canCompressMedia(media: MediaUpload) {
   return isImage(media) || isVideo(media);
 }
 
-function isCompressedImage(media: MediaUpload) {
-  return isImage(media) && Boolean(media.compressed_from_media_upload_id);
+function isCompressedDisplayMedia(media: MediaUpload, originalIdsWithCompressedCopies: Set<string>) {
+  return Boolean(media.compressed_from_media_upload_id)
+    || (Boolean(media.compressed_at) && !originalIdsWithCompressedCopies.has(media.id));
 }
 
 function eventPageFormFromPage(page: EventPage | null): EventPageForm {
@@ -1347,6 +1348,7 @@ export default function ShowDetailPage() {
   const [mediaUploading, setMediaUploading] = useState(false);
   const [mediaCompressing, setMediaCompressing] = useState(false);
   const [mediaCompressingId, setMediaCompressingId] = useState<string | null>(null);
+  const [mediaRemovingUncompressed, setMediaRemovingUncompressed] = useState(false);
   const [showOriginalAndCompressedMedia, setShowOriginalAndCompressedMedia] = useState(false);
   const [mediaDeleteId, setMediaDeleteId] = useState<string | null>(null);
   const [mediaDeleteConfirmation, setMediaDeleteConfirmation] = useState("");
@@ -1475,7 +1477,25 @@ export default function ShowDetailPage() {
       .filter((media) => !media.compressed_from_media_upload_id)
       .map((media) => compressedByOriginalId.get(media.id) ?? media);
   }, [applyMediaStatuses, mediaUploads, showOriginalAndCompressedMedia]);
-  const eventPageImageMediaUploads = mediaUploads.filter(isCompressedImage);
+  const uncompressedMediaWithCompressedCopies = useMemo(() => {
+    const compressedOriginalIds = new Set(
+      mediaUploads
+        .map((media) => media.compressed_from_media_upload_id)
+        .filter((mediaId): mediaId is string => Boolean(mediaId))
+    );
+    return mediaUploads.filter((media) => (
+      !media.compressed_from_media_upload_id
+      && compressedOriginalIds.has(media.id)
+    ));
+  }, [mediaUploads]);
+  const originalIdsWithCompressedCopies = useMemo(() => new Set(
+    mediaUploads
+      .map((media) => media.compressed_from_media_upload_id)
+      .filter((mediaId): mediaId is string => Boolean(mediaId))
+  ), [mediaUploads]);
+  const eventPageImageMediaUploads = mediaUploads.filter((media) => (
+    isImage(media) && isCompressedDisplayMedia(media, originalIdsWithCompressedCopies)
+  ));
   const selectedEventPageMedia = eventPageForm.media_upload_ids
     .map((mediaId) => eventPageImageMediaUploads.find((media) => media.id === mediaId))
     .filter((media): media is MediaUpload => Boolean(media));
@@ -2301,6 +2321,58 @@ export default function ShowDetailPage() {
       setError("Unable to reach the server.");
     } finally {
       setMediaDeletingId(null);
+    }
+  }
+
+  async function removeUncompressedMedia() {
+    if (!id || mediaRemovingUncompressed || uncompressedMediaWithCompressedCopies.length === 0) return;
+
+    const count = uncompressedMediaWithCompressedCopies.length;
+    if (!window.confirm(`Remove ${count} uncompressed original file${count === 1 ? "" : "s"} that already have compressed copies?`)) return;
+
+    setMediaRemovingUncompressed(true);
+    setError(null);
+    setSavedMessage(null);
+
+    try {
+      const res = await fetch(`/api/shows/${id}/media/uncompressed`, {
+        method: "DELETE",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ confirmation: "REMOVE UNCOMPRESSED" }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setError(data.error ? `Could not remove uncompressed media: ${data.error}` : "Could not remove uncompressed media.");
+        return;
+      }
+
+      const nextMedia = Array.isArray(data.media) ? data.media as MediaUpload[] : [];
+      const removed = Array.isArray(data.removed) ? data.removed as Array<{ id?: string; replacement_media_upload_id?: string; removed_compressed_variant_id?: string }> : [];
+      const replacements = new Map(
+        removed.flatMap((item) => {
+          if (!item.id || !item.replacement_media_upload_id) return [];
+          return [
+            [item.id, item.replacement_media_upload_id],
+            item.removed_compressed_variant_id ? [item.removed_compressed_variant_id, item.replacement_media_upload_id] : null,
+          ].filter((entry): entry is [string, string] => Boolean(entry));
+        })
+      );
+
+      setMediaUploads(nextMedia);
+      setEventPageForm((current) => ({
+        ...current,
+        media_upload_ids: current.media_upload_ids.map((mediaId) => replacements.get(mediaId) ?? mediaId),
+      }));
+      setShowOriginalAndCompressedMedia(false);
+      setSavedMessage(`Removed ${removed.length} uncompressed original file${removed.length === 1 ? "" : "s"}.`);
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setMediaRemovingUncompressed(false);
     }
   }
 
@@ -3869,6 +3941,23 @@ export default function ShowDetailPage() {
                     {mediaCompressing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
                     Compress show media
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void removeUncompressedMedia()}
+                    disabled={mediaRemovingUncompressed || uncompressedMediaWithCompressedCopies.length === 0}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-300/25 bg-red-500/10 px-3 py-2 text-sm text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {mediaRemovingUncompressed ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                    Remove uncompressed
+                  </button>
+                  <a
+                    href={id ? `/api/shows/${id}/media/download` : "#"}
+                    className={`inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white ${mediaUploads.length === 0 ? "pointer-events-none opacity-60" : ""}`}
+                    aria-disabled={mediaUploads.length === 0}
+                  >
+                    <Download className="h-4 w-4" />
+                    Download all
+                  </a>
                   <button
                     type="button"
                     onClick={() => setShowOriginalAndCompressedMedia((current) => !current)}
