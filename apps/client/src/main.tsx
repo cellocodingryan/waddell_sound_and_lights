@@ -28,6 +28,7 @@ const ShowImport = lazy(() => import('./pages/ShowImport.tsx'));
 const AutoMatchMedia = lazy(() => import('./pages/AutoMatchMedia.tsx'));
 const AddQuote = lazy(() => import('./pages/AddQuote.tsx'));
 const Settings = lazy(() => import('./pages/Settings.tsx'));
+const Analytics = lazy(() => import('./pages/Analytics.tsx'));
 
 function withSuspense(element: ReactNode) {
   return (
@@ -76,6 +77,7 @@ const router = createBrowserRouter([
       { path: 'shows/:id', element: withSuspense(<ShowDetail />) },
       { path: 'shows/:id/document', element: withSuspense(<ShowDocument />) },
       { path: 'settings', element: withSuspense(<Settings />) },
+      { path: 'analytics', element: withSuspense(<Analytics />) },
       { path: 'Packages', element: <Navigate to="/packages" replace /> },
       { path: 'About', element: <Navigate to="/about" replace /> },
       { path: 'RequestQuote', element: <Navigate to="/request-quote" replace /> },
@@ -94,6 +96,7 @@ const router = createBrowserRouter([
       { path: 'AutoMatchMedia', element: <Navigate to="/shows/media/auto-match" replace /> },
       { path: 'AddQuote', element: <Navigate to="/shows/new" replace /> },
       { path: 'Settings', element: <Navigate to="/settings" replace /> },
+      { path: 'Analytics', element: <Navigate to="/analytics" replace /> },
       { path: 'quote', element: <Navigate to="/request-quote" replace /> },
       { path: '*', element: withSuspense(<NotFound />) },
 

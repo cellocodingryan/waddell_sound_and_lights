@@ -69,7 +69,7 @@ const Hero = () => {
             transition={{ duration: 0.6 }}
             className="text-left text-4xl font-semibold tracking-tight text-white sm:text-5xl md:text-6xl"
           >
-            Sound engineering for events that need to feel controlled, clear, and ready.
+            Sound company support for events that need to feel controlled, clear, and ready.
           </motion.h1>
           <motion.p
             initial={{ opacity: 0, y: 20 }}
@@ -77,7 +77,7 @@ const Hero = () => {
             transition={{ duration: 0.6, delay: 0.05 }}
             className="mt-4 max-w-prose text-left text-base text-white/90 sm:text-lg"
           >
-            I’m XXXXX, a live audio engineer providing practical production support for concerts, corporate events, showcases, private events, and select weddings across the DC/MD/VA region.
+            I’m XXXXX, a live sound engineer and sound tech providing audio visual support for concerts, corporate events, showcases, private events, and select weddings across Frederick and the DC/MD/VA region.
           </motion.p>
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -230,7 +230,7 @@ const Services = () => (
       <div className="mb-8">
         <h2 className="text-2xl font-semibold sm:text-3xl">Services</h2>
         <p className="mt-2 max-w-2xl text-sm text-gray-300">
-          Audio-first support for live productions, corporate events, showcases, private events, and select wedding work across Frederick, Washington, DC, Maryland, and Northern Virginia.
+          Local sound company support for live productions, corporate events, showcases, private events, and select wedding work across Frederick, Washington, DC, Maryland, and Northern Virginia.
         </p>
       </div>
 
@@ -403,6 +403,9 @@ export default function Home() {
       "Northern Virginia",
     ],
     serviceType: [
+      "Sound company",
+      "Sound tech",
+      "Sound technician",
       "Live sound",
       "Corporate event AV",
       "Event lighting",
@@ -413,8 +416,8 @@ export default function Home() {
   return (
     <div className="bg-black text-white" style={{ marginTop: 'calc(var(--site-nav-height, 4rem) * -1)' }}>
       <SEO
-        title="Sound Engineer for Live Events in Frederick, MD and Washington, DC | Waddell Sound & Lights"
-        description="Live sound engineering, corporate AV, event lighting, and select wedding audio in Frederick, MD, Washington, DC, Maryland, and Northern Virginia."
+        title="Sound Company and Sound Tech in Frederick, MD | Waddell Sound & Lights"
+        description="Sound company support, live sound tech labor, corporate AV, event lighting, and select wedding audio in Frederick, MD, Washington, DC, Maryland, and Northern Virginia."
         path="/"
       />
       <StructuredData id="home-local-business" data={localBusinessSchema} />

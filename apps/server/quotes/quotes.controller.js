@@ -3,6 +3,7 @@ import { logRequestError } from "../utils/logging.js";
 import { createMessageFromEmail } from "../contact/createMessage.js";
 import { assessGarbageSpam } from "../contact/spamFilter.js";
 import { sendAdminNotification } from "../email/adminNotifications.js";
+import { recordBotSignal } from "../analytics/analytics.controller.js";
 import {
   cleanText,
   getOrCreateClientUser,
@@ -128,7 +129,20 @@ export async function createQuoteRequest(req, res) {
   const pkg = cleanText(submittedParameters.pkg);
   const company = cleanText(body.company);
 
-  if (company) return res.status(204).end();
+  if (company) {
+    try {
+      await recordBotSignal(req, {
+        eventName: "bot_quote_honeypot",
+        path: "/request-quote",
+        reason: "quote_form_honeypot",
+        metadata: { field: "company" },
+      });
+    } catch (error) {
+      logRequestError(req, error, "Recording quote honeypot analytics failed");
+    }
+
+    return res.status(204).end();
+  }
 
   if (!name || !isEmail(email)) {
     return res.status(400).json({ error: "invalid_input" });

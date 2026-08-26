@@ -1,5 +1,5 @@
 // src/pages/RequestQuote.tsx
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mail, MapPin, Info, Loader2, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -65,6 +65,16 @@ const fallbackParameters: QuoteParameter[] = [
   { id: "notes", key: "notes", label: "Notes", description: null, data_type: "text", is_required: false, sort_order: 90, options: [] },
 ];
 
+function trackQuoteEvent(eventName: string, metadata: Record<string, string | number | null> = {}) {
+  window.dispatchEvent(new CustomEvent("wsl:analytics", {
+    detail: {
+      event_name: eventName,
+      element_selector: "form#quote-request-form",
+      metadata,
+    },
+  }));
+}
+
 function formDefaults(parameters: QuoteParameter[]) {
   return Object.fromEntries(
     parameters.map((parameter) => [
@@ -85,6 +95,9 @@ export default function RequestQuote() {
     | { state: "success"; msg: string }
     | { state: "error"; msg: string }
   >({ state: "idle" });
+  const quoteStartedRef = useRef(false);
+  const quoteSubmittedRef = useRef(false);
+  const lastProgressCountRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -129,13 +142,63 @@ export default function RequestQuote() {
     return !String(form.name ?? "").trim() || !emailOk || missingRequired || status.state === "submitting" || parametersLoading;
   }, [form, parameters, parametersLoading, status.state]);
 
+  const filledFields = useMemo(
+    () => Object.entries(form).filter(([, value]) => String(value ?? "").trim()).map(([key]) => key),
+    [form]
+  );
+
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (!quoteStartedRef.current || quoteSubmittedRef.current) return;
+
+      trackQuoteEvent("quote_form_abandoned", {
+        filled_fields: filledFields.length,
+        field_names: filledFields.join(","),
+      });
+    };
+
+    window.addEventListener("pagehide", handlePageHide);
+    return () => window.removeEventListener("pagehide", handlePageHide);
+  }, [filledFields]);
+
   const onChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>
-  ) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
+  ) => {
+    const { name, value } = e.target;
+    setForm((f) => {
+      const next = { ...f, [name]: value };
+      const nextFilledFields = Object.entries(next)
+        .filter(([, fieldValue]) => String(fieldValue ?? "").trim())
+        .map(([key]) => key);
+
+      if (!quoteStartedRef.current && nextFilledFields.length > 0) {
+        quoteStartedRef.current = true;
+        trackQuoteEvent("quote_form_started", {
+          field_name: name,
+          filled_fields: nextFilledFields.length,
+        });
+      }
+
+      if (nextFilledFields.length >= lastProgressCountRef.current + 2) {
+        lastProgressCountRef.current = nextFilledFields.length;
+        trackQuoteEvent("quote_form_progress", {
+          field_name: name,
+          filled_fields: nextFilledFields.length,
+          field_names: nextFilledFields.join(","),
+        });
+      }
+
+      return next;
+    });
+  };
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (company) return; // honeypot
+    trackQuoteEvent("quote_form_submit_attempt", {
+      filled_fields: filledFields.length,
+      field_names: filledFields.join(","),
+    });
     setStatus({ state: "submitting" });
 
     const url = new URL("/api/quotes", window.location.origin);
@@ -151,13 +214,20 @@ export default function RequestQuote() {
       });
 
       if (r.ok || r.status === 204) {
+        quoteSubmittedRef.current = true;
+        trackQuoteEvent("quote_form_submitted", {
+          filled_fields: filledFields.length,
+          field_names: filledFields.join(","),
+        });
         setStatus({ state: "success", msg: "Thanks—your request was sent." });
         setForm(formDefaults(parameters));
         setCompany("");
       } else {
+        trackQuoteEvent("quote_form_submit_failed", { status: r.status });
         setStatus({ state: "error", msg: "Could not send. Try again or email." });
       }
     } catch {
+      trackQuoteEvent("quote_form_submit_failed", { status: "network_error" });
       setStatus({ state: "error", msg: "Network error. Try again later." });
     }
   }
@@ -327,7 +397,7 @@ export default function RequestQuote() {
 
           <div className="grid gap-6 lg:grid-cols-[1.1fr,1fr]">
             {/* Form */}
-            <form onSubmit={submit} noValidate className="rounded-2xl border border-white/15 bg-black/30 p-5 backdrop-blur grid gap-4">
+            <form id="quote-request-form" onSubmit={submit} noValidate className="rounded-2xl border border-white/15 bg-black/30 p-5 backdrop-blur grid gap-4">
               <input name="company" value={company} onChange={(event) => setCompany(event.target.value)} className="hidden" tabIndex={-1} />
 
               {parametersLoading ? (

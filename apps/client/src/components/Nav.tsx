@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Link } from 'react-router-dom';
+import { NavLink, Link, type To } from 'react-router-dom';
 import { Menu, X, ArrowRight, Mic } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../AuthContext';
 
-type Item = { type: 'route' | 'link'; to: any; label: string; end?: boolean };
+type Item = { type: 'route' | 'link'; to: To; label: string; end?: boolean };
 
 export default function Nav() {
   const [open, setOpen] = useState(false);
@@ -98,6 +98,13 @@ export default function Nav() {
               >
                 Settings
               </Link>
+              <Link
+                to="/analytics"
+                className="whitespace-nowrap text-gray-200 hover:text-white"
+                onClick={() => setOpen(false)}
+              >
+                Analytics
+              </Link>
             </>
           )}
           <Link
@@ -161,6 +168,13 @@ export default function Nav() {
                   onClick={() => setOpen(false)}
                 >
                   Settings
+                </Link>
+                <Link
+                  to="/analytics"
+                  className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
+                  onClick={() => setOpen(false)}
+                >
+                  Analytics
                 </Link>
               </>
             )}

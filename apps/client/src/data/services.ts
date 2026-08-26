@@ -12,6 +12,43 @@ export type Service = {
 
 export const SERVICES: Service[] = [
   {
+    slug: "sound-company-frederick-md",
+    name: "Sound Company Frederick MD",
+    seoTitle: "Sound Company in Frederick, MD for Events and Live Audio",
+    description:
+      "Local sound company support in Frederick, MD for live events, corporate AV, weddings, showcases, audio rentals, setup, mixing, and event lighting.",
+    intro:
+      "Waddell Sound & Lights is a small, operator-led sound company serving Frederick, MD and the surrounding DC/MD/VA area. I provide the practical pieces people are usually searching for: a sound technician who can run the show, audio gear sized to the room, clean setup, clear speech, dependable music playback, and event lighting when the room needs to look finished.",
+    idealFor: [
+      "Event planners comparing local sound companies near Frederick",
+      "Corporate events, meetings, ceremonies, showcases, and private events",
+      "Clients who need audio visual support without a large production-company footprint",
+    ],
+    deliverables: [
+      "Sound system planning, speaker placement, microphones, mixers, playback, and cabling",
+      "On-site sound tech support for load-in, sound check, live operation, and strike",
+      "Optional event lighting and coordination with venues, planners, and production crews",
+    ],
+    areas: ["Frederick", "New Market", "Linganore-Bartonsville", "Gaithersburg", "Washington, DC", "Maryland", "Northern Virginia"],
+    faqs: [
+      {
+        question: "Are you a sound company or a freelance sound tech?",
+        answer:
+          "Both descriptions can fit depending on the event. Waddell Sound & Lights provides local sound company support with an operator-led approach, and I can also work as a freelance sound tech on another crew's system.",
+      },
+      {
+        question: "Do you provide sound equipment rentals in Frederick, MD?",
+        answer:
+          "I provide practical audio equipment as part of an event setup and operation package. The focus is not bare gear rental; it is making sure the system is planned, installed, operated, and struck correctly.",
+      },
+      {
+        question: "What kinds of events do you support?",
+        answer:
+          "I support live music, showcases, corporate events, ceremonies, meetings, private events, select weddings, and production calls that need audio, lighting, or technical labor.",
+      },
+    ],
+  },
+  {
     slug: "live-sound",
     name: "Live Sound",
     seoTitle: "Live Sound and Audio Engineering in Frederick, MD",
@@ -45,6 +82,43 @@ export const SERVICES: Service[] = [
         question: "Do you work outdoor events or festivals?",
         answer:
           "Yes. Outdoor events and festival-style support are available when power, schedule, and coverage needs are planned in advance.",
+      },
+    ],
+  },
+  {
+    slug: "sound-technician",
+    name: "Sound Technician",
+    seoTitle: "Sound Technician and Audio Tech in Frederick, MD",
+    description:
+      "Freelance sound tech and live audio technician support for concerts, corporate events, showcases, weddings, and private events in Frederick, MD and the DC/MD/VA region.",
+    intro:
+      "If you are searching for a sound tech or audio technician, I provide hands-on live sound support from load-in through show operation and strike. I can step in as a practical A1, A2, FOH operator, or stage audio tech for event crews that need calm, reliable help on site.",
+    idealFor: [
+      "Production companies that need a freelance sound technician",
+      "Bands, showcases, and venues that need a live sound tech",
+      "Corporate, wedding, and private events that need audio handled cleanly",
+    ],
+    deliverables: [
+      "FOH mixing, stage patch, microphones, DI, RF, and playback support",
+      "Load-in, cable management, sound check, show operation, and strike",
+      "Coordination with producers, planners, venue staff, and touring crews",
+    ],
+    areas: ["Frederick", "Gaithersburg", "Washington, DC", "Maryland", "Northern Virginia"],
+    faqs: [
+      {
+        question: "Can I hire you as a freelance sound tech?",
+        answer:
+          "Yes. I can support events as a freelance sound technician, audio tech, A1, A2, FOH operator, or stage audio tech depending on the show needs.",
+      },
+      {
+        question: "Do you bring equipment or work with an existing system?",
+        answer:
+          "Both are possible. I can provide practical audio equipment for smaller events or work on an existing production system supplied by a venue or production company.",
+      },
+      {
+        question: "Where do you work as a sound technician?",
+        answer:
+          "I am based near Frederick, MD and regularly work across Maryland, Washington, DC, and Northern Virginia, with regional travel available.",
       },
     ],
   },

@@ -50,6 +50,112 @@ create index if not exists messages_email_message_id_idx
   on messages(email_message_id)
   where email_message_id is not null;
 
+create table if not exists analytics_visitors (
+  visitor_id text primary key,
+  first_seen_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  ip_hash text,
+  user_agent text,
+  referrer text,
+  landing_path text
+);
+
+create table if not exists analytics_events (
+  id uuid primary key default gen_random_uuid(),
+  visitor_id text not null references analytics_visitors(visitor_id) on delete cascade,
+  session_id text,
+  event_name text not null,
+  path text not null,
+  title text,
+  referrer text,
+  element_text text,
+  element_selector text,
+  metadata jsonb not null default '{}'::jsonb,
+  occurred_at timestamptz not null default now()
+);
+
+alter table analytics_visitors
+  add column if not exists user_id uuid references users(id) on delete set null;
+
+alter table analytics_visitors
+  add column if not exists fingerprint_id text;
+
+alter table analytics_events
+  add column if not exists user_id uuid references users(id) on delete set null;
+
+alter table analytics_events
+  add column if not exists fingerprint_id text;
+
+create table if not exists analytics_fingerprints (
+  fingerprint_id text primary key,
+  first_seen_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  traits jsonb not null default '{}'::jsonb,
+  visitor_count int not null default 0
+);
+
+alter table analytics_visitors
+  drop constraint if exists analytics_visitors_fingerprint_id_fkey;
+
+alter table analytics_visitors
+  add constraint analytics_visitors_fingerprint_id_fkey
+  foreign key (fingerprint_id) references analytics_fingerprints(fingerprint_id) on delete set null;
+
+alter table analytics_events
+  drop constraint if exists analytics_events_fingerprint_id_fkey;
+
+alter table analytics_events
+  add constraint analytics_events_fingerprint_id_fkey
+  foreign key (fingerprint_id) references analytics_fingerprints(fingerprint_id) on delete set null;
+
+create index if not exists analytics_events_occurred_at_idx
+  on analytics_events(occurred_at desc);
+
+create index if not exists analytics_events_visitor_idx
+  on analytics_events(visitor_id, occurred_at desc);
+
+create index if not exists analytics_events_event_name_idx
+  on analytics_events(event_name, occurred_at desc);
+
+create index if not exists analytics_events_fingerprint_idx
+  on analytics_events(fingerprint_id, occurred_at desc)
+  where fingerprint_id is not null;
+
+create table if not exists analytics_bot_events (
+  id uuid primary key default gen_random_uuid(),
+  event_name text not null,
+  path text not null,
+  method text not null,
+  reason text not null,
+  ip_hash text,
+  user_agent text,
+  referrer text,
+  metadata jsonb not null default '{}'::jsonb,
+  occurred_at timestamptz not null default now()
+);
+
+create index if not exists analytics_bot_events_occurred_at_idx
+  on analytics_bot_events(occurred_at desc);
+
+create index if not exists analytics_bot_events_reason_idx
+  on analytics_bot_events(reason, occurred_at desc);
+
+create table if not exists analytics_garbage_ips (
+  ip_hash text primary key,
+  first_seen_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  probe_count int not null default 0,
+  is_garbage boolean not null default false,
+  reasons text[] not null default '{}'::text[],
+  sample_paths text[] not null default '{}'::text[]
+);
+
+create index if not exists analytics_garbage_ips_last_seen_idx
+  on analytics_garbage_ips(last_seen_at desc);
+
+create index if not exists analytics_garbage_ips_is_garbage_idx
+  on analytics_garbage_ips(is_garbage, last_seen_at desc);
+
 create table if not exists venues (
   id uuid primary key default gen_random_uuid(),
 

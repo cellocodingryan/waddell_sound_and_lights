@@ -23,6 +23,8 @@ import { maxMediaUploadFileSizeMb, startMediaUploadCleanupSchedule } from "./sho
 import { venuesRouter } from "./venues/venues.routes.js";
 import { eventPagesRouter } from "./event-pages/eventPages.routes.js";
 import { openApiSpec, renderOpenApiPage } from "./docs/openapi.js";
+import { analyticsRouter } from "./analytics/analytics.routes.js";
+import { recordBotPageView, recordHoneypotHit, recordUnknownPathProbe } from "./analytics/analytics.controller.js";
 import {
   logProcessError,
   logRequestError,
@@ -119,6 +121,7 @@ app.use(cors({
   credentials: true,
 }));
 app.use(requestLoggingMiddleware);
+app.use(recordBotPageView);
 app.use(express.json()); // parses application/json
 app.use(express.urlencoded({ extended: true })); // parses x-www-form-urlencoded
 
@@ -161,6 +164,8 @@ app.use("/api/clients", clientsRouter);
 app.use("/api/venues", venuesRouter);
 app.use("/api/packages", packagesRouter);
 app.use("/api/google-calendar", googleCalendarRouter);
+app.use("/api/analytics", analyticsRouter);
+app.get("/__analytics/honeypot", recordHoneypotHit);
 
 app.get("/api-docs.json", (_req, res) => {
   res.json(openApiSpec);
@@ -171,6 +176,7 @@ app.get("/api-docs", (_req, res) => {
 });
 
 app.use(express.static(dist, { index: false }));
+app.use(recordUnknownPathProbe);
 
 app.get('/{*splat}', (_req, res) => {
   res.sendFile(path.join(__dirname, 'client/dist', 'index.html'));
