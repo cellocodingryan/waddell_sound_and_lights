@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 import { MailtrapTransport } from "mailtrap";
 
 const {
-  MAILTRAP_TOKEN = process.env.MailTrapToken,
+  MAILTRAP_TOKEN,
   MAIL_FROM_ADDRESS = process.env.MailTrapSendEmail || "hello@waddellsoundandlights.com",
   MAIL_FROM_NAME = "Waddell Sound & Lights",
 } = process.env;

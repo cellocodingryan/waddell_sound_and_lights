@@ -2,8 +2,8 @@
 set -euo pipefail
 
 project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-remote_host="${DEPLOY_REMOTE_HOST:?Set DEPLOY_REMOTE_HOST, for example user@example.com}"
-remote_path="${DEPLOY_REMOTE_PATH:?Set DEPLOY_REMOTE_PATH, for example /srv/waddell-sound-and-lights}"
+remote_host="${REMOTE_HOST:?Set REMOTE_HOST, for example user@example.com}"
+remote_path="${REMOTE_PATH:?Set REMOTE_PATH, for example /srv/waddell-sound-and-lights}"
 destination="$remote_host:$remote_path"
 
 rsync_args=(

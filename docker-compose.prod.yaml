@@ -18,13 +18,6 @@ services:
     ports:
       - "3001:3000"
     env_file: ./ops/.env
-    environment:
-      APP_TIME_ZONE: ${APP_TIME_ZONE:-America/New_York}
-      CLIENT_ORIGINS: ${CLIENT_ORIGINS:?Set CLIENT_ORIGINS in ops/.env or .env}
-      DIRECT_LAN_ALLOWED_IPS: ${DIRECT_LAN_ALLOWED_IPS:-}
-      DIRECT_LAN_HOSTS: ${DIRECT_LAN_HOSTS:-}
-      TZ: ${APP_TIME_ZONE:-America/New_York}
-      PGTZ: ${APP_TIME_ZONE:-America/New_York}
     volumes:
       - ./ops/uploads:/app/ops/uploads
     restart: unless-stopped
