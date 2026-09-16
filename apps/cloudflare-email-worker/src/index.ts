@@ -29,8 +29,9 @@ export default {
 
       console.log("email on website");
 
-      // forward AFTER processing
-      await message.forward("XXXXX");
+      if (env.FORWARD_EMAIL_TO) {
+        await message.forward(env.FORWARD_EMAIL_TO);
+      }
     } catch (err) {
       console.error("Error in email worker", err);
     }

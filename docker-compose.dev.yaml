@@ -2,9 +2,9 @@ services:
   db_dev:
     image: postgres:16
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: wsl
+      POSTGRES_USER: ${POSTGRES_USER:-wsl_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-dev-only}
+      POSTGRES_DB: ${POSTGRES_DB:-wsl_dev}
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
@@ -21,8 +21,8 @@ services:
       db_dev:
         condition: service_healthy
     environment:
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@waddellsoundandlights.com}
-      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-XXXXX}
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-change-me-dev-only}
       PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: "True"
       PGADMIN_CONFIG_LOGIN_BANNER: "'Authorized use only.'"
     volumes:
@@ -37,9 +37,11 @@ services:
       - "127.0.0.1:4320:4320"
     environment:
       PORT: 4320
-      WADDELL_API_BASE: ${KLASSIC_WADDELL_API_BASE:-https://waddellsoundandlights.com}
-      CLICKUP_FORM_URL: ${KLASSIC_CLICKUP_FORM_URL:-XXXXX
-      TZ: America/New_York
+      WADDELL_API_BASE: ${KLASSIC_WADDELL_API_BASE:-http://host.docker.internal:3000}
+      CLICKUP_FORM_URL: ${KLASSIC_CLICKUP_FORM_URL:-}
+      CLICKUP_FULL_NAME: ${KLASSIC_CLICKUP_FULL_NAME:-}
+      CLICKUP_EMAIL: ${KLASSIC_CLICKUP_EMAIL:-}
+      TZ: ${APP_TIME_ZONE:-America/New_York}
     volumes:
       - ./ops/klassic-clickup-autofill:/app/data
     restart: unless-stopped

@@ -5,6 +5,7 @@ import { Mail, Send, Loader2, Info, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import SEO from "../components/SEO";
 import StructuredData from "../components/StructuredData";
+import { CONTACT_EMAIL, SITE_URL } from "../config/site";
 
 export default function ContactPage() {
   const [status, setStatus] = useState<
@@ -85,9 +86,9 @@ export default function ContactPage() {
           "@context": "https://schema.org",
           "@type": "ProfessionalService",
           name: "Waddell Sound & Lights",
-          url: "https://waddellsoundandlights.com/contact",
+          url: `${SITE_URL}/contact`,
           // telephone: "+1-301-337-8307",
-          email: "XXXXX",
+          email: CONTACT_EMAIL,
           areaServed: ["Frederick, MD", "DC", "Maryland", "Virginia"],
         }}
       />
@@ -129,10 +130,10 @@ export default function ContactPage() {
               <p className="mt-1 text-sm text-white/80">Use this form to get in touch for questions, ideas, or collaborations.</p>
             </div>
             <a
-              href="mailto:XXXXX"
+              href={`mailto:${CONTACT_EMAIL}`}
               className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/50 px-3 py-1.5 text-sm hover:bg-white/10"
             >
-              <Mail className="h-4 w-4" /> XXXXX
+              <Mail className="h-4 w-4" /> {CONTACT_EMAIL}
             </a>
           </div>
 
@@ -165,7 +166,7 @@ export default function ContactPage() {
                     type="email"
                     value={form.email}
                     onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                    placeholder="you@example.com"
+                    placeholder="you@waddellsoundandlights.com"
                     className="field-input"
                   />
                 </Field>

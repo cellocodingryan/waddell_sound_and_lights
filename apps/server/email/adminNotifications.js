@@ -2,7 +2,7 @@ import { sendEmail } from "./sendEmail.js";
 
 const {
   ADMIN_NOTIFICATION_EMAIL,
-  APP_BASE_URL = "https://waddellsoundandlights.com",
+  APP_BASE_URL = process.env.PUBLIC_SITE_URL || "https://waddellsoundandlights.com",
 } = process.env;
 
 function normalizeBaseUrl(url) {

@@ -4,6 +4,7 @@ compatibility_date = "2026-05-23"
 
 [vars]
 INBOUND_EMAIL_ENDPOINT = "https://your-domain.example/api/email/inbound"
+FORWARD_EMAIL_TO = "you@example.com"
 
 # Set this as a secret, not a plain var:
 # wrangler secret put INBOUND_EMAIL_SECRET

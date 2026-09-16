@@ -19,6 +19,7 @@ import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCale
 const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
 const MASTER_USER_ID = process.env.MASTER_USER_ID;
+const DOCUMENT_SENDER_NAME = process.env.DOCUMENT_SENDER_NAME || process.env.MAIL_FROM_NAME || "Waddell Sound and Lights";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const signatureImagePath = path.resolve(__dirname, "../../client/dist/images/signature-trimmed.png");
 const allowedService = new Set(["sound", "lighting", "both"]);
@@ -1603,7 +1604,7 @@ function documentEmailContent(document, recipient = null) {
     bodyText,
     "",
     closingText,
-    "XXXXX",
+    DOCUMENT_SENDER_NAME,
     "Waddell Sound and Lights",
   ].filter(Boolean).join("\n");
   const html = `
@@ -1613,7 +1614,7 @@ function documentEmailContent(document, recipient = null) {
         ${escapeHtml(bodyText)}
       </p>
       <p style="margin: 0 0 16px;">${escapeHtml(closingText)}</p>
-      <p style="margin: 0 0 16px;">XXXXX</p>
+      <p style="margin: 0 0 16px;">${escapeHtml(DOCUMENT_SENDER_NAME)}</p>
       <p style="margin: 0;">Waddell Sound and Lights</p>
     </div>
   `;
@@ -1700,7 +1701,7 @@ function documentHtml(document) {
   ` : "";
   const contractSignature = document.type === "contract" ? `
     <section class="signatures keep">
-      <div><span class="signature-line">${document.company.signature_image_data_url ? `<img class="signature-image" src="${escapeHtml(document.company.signature_image_data_url)}" alt="XXXXX signature">` : ""}</span><strong>XXXXX</strong><span class="date-line">${escapeHtml(formatDocumentDate(document.issue_date))}</span><small>Date</small></div>
+      <div><span class="signature-line">${document.company.signature_image_data_url ? `<img class="signature-image" src="${escapeHtml(document.company.signature_image_data_url)}" alt="${escapeHtml(DOCUMENT_SENDER_NAME)} signature">` : ""}</span><strong>${escapeHtml(DOCUMENT_SENDER_NAME)}</strong><span class="date-line">${escapeHtml(formatDocumentDate(document.issue_date))}</span><small>Date</small></div>
       <div><span></span><strong>${escapeHtml(document.client.name)}</strong><span></span><small>Date</small></div>
     </section>
   ` : "";
@@ -4565,8 +4566,8 @@ export async function sendShowDocument(req, res) {
       to: recipient.email,
       bcc: bccRecipient?.email,
       from: {
-        address: "invoices@waddellsoundandlights.com",
-        name: "Waddell Sound & Lights Invoices",
+        address: process.env.INVOICE_FROM_ADDRESS || process.env.MAIL_FROM_ADDRESS || "invoices@waddellsoundandlights.com",
+        name: process.env.INVOICE_FROM_NAME || "Waddell Sound & Lights Invoices",
       },
       subject,
       text,

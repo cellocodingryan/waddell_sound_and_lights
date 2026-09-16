@@ -138,7 +138,7 @@ const Contact = () => {
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                   className="w-full rounded-xl border border-white/20 bg-white/80 px-3 py-2 text-black outline-none focus:ring-2 focus:ring-white"
-                  placeholder="you@example.com"
+                  placeholder="you@waddellsoundandlights.com"
                 />
               </div>
               <div className="sm:col-span-2">

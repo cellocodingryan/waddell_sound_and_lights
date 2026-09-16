@@ -150,7 +150,7 @@ export default function RegisterPage() {
                   type="email"
                   required
                   className="w-full bg-transparent text-sm text-white placeholder:text-white/40 focus:outline-none"
-                  placeholder="you@example.com"
+                  placeholder="you@waddellsoundandlights.com"
                   autoComplete="email"
                 />
               </div>

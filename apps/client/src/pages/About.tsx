@@ -1,11 +1,12 @@
 import SEO from "../components/SEO";
+import { OWNER_NAME } from "../config/site";
 
 export default function About() {
   return (
     <div className="min-h-screen bg-black text-white">
       <SEO
         title="About Waddell Sound & Lights | Audio Engineer in Frederick, MD"
-        description="Learn about XXXXX, a Frederick, MD-based audio engineer serving live shows, corporate events, private events, and select weddings."
+        description={`Learn about ${OWNER_NAME}, a Frederick, MD-based audio engineer serving live shows, corporate events, private events, and select weddings.`}
         path="/about"
       />
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
@@ -16,7 +17,7 @@ export default function About() {
               <div className="aspect-[4/3]">
                 <img
                   src="/images/site/about.webp"
-                  alt="XXXXX operating front-of-house audio for a live event"
+                  alt={`${OWNER_NAME} operating front-of-house audio for a live event`}
                   className="h-full w-full object-cover"
                   loading="lazy"
                 />
@@ -27,7 +28,7 @@ export default function About() {
             <div>
               <h1 className="mb-2 text-3xl font-semibold">About Waddell Sound & Lights</h1>
               <p className="mb-5 text-white/80">
-                I’m XXXXX. I provide live sound engineering and practical event lighting for
+                I’m {OWNER_NAME}. I provide live sound engineering and practical event lighting for
                 Washington, DC, Frederick, MD, and the wider MD/DC/VA region. I handle design,
                 load-in, mixing, show operation, and strike for concerts, corporate events, showcases,
                 private events, and select weddings.

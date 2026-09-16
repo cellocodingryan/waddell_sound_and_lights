@@ -1,2 +1,8 @@
 ops/
 airef/
+
+# Local environment and secrets
+.env
+.env.local
+.env.*.local
+!.env.example

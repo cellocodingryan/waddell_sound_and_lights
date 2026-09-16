@@ -2,6 +2,7 @@ import { Children, type ReactNode, useCallback, useEffect, useLayoutEffect, useM
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Loader2, Mail, Printer } from "lucide-react";
 import { useAuth } from "../AuthContext";
+import { OWNER_NAME } from "../config/site";
 
 type DocumentType = "quote" | "invoice" | "contract";
 
@@ -873,16 +874,16 @@ export default function ShowDocumentPage() {
                       {document.company.signature_image_data_url ? (
                         <img
                           src={document.company.signature_image_data_url}
-                          alt="XXXXX signature"
+                          alt={`${OWNER_NAME} signature`}
                           className="max-h-[38px] w-[340px] object-contain object-left-bottom"
                         />
                       ) : (
                         <span className="font-['Snell_Roundhand','Zapfino','Apple_Chancery','Brush_Script_MT','Segoe_Script',cursive] text-[2.45rem] italic leading-none text-neutral-800">
-                          XXXXX
+                          {OWNER_NAME}
                         </span>
                       )}
                     </div>
-                    <div className="mt-2 text-sm font-medium">XXXXX</div>
+                    <div className="mt-2 text-sm font-medium">{OWNER_NAME}</div>
                     <div className="mt-4 flex h-8 items-end border-b border-neutral-500 px-1 pb-1 text-sm text-neutral-800">
                       {formatDate(document.issue_date)}
                     </div>

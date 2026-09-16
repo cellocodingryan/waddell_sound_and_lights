@@ -1,7 +1,7 @@
 import { useEffect } from "react";
+import { SITE_URL } from "../config/site";
 
 const SITE_NAME = "Waddell Sound & Lights";
-const SITE_URL = "https://waddellsoundandlights.com";
 
 type SEOProps = {
   title: string;

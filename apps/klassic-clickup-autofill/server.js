@@ -39,12 +39,14 @@ await loadEnvFile(path.join(__dirname, ".env"));
 const {
   PORT = 4320,
   WADDELL_API_BASE = "https://waddellsoundandlights.com",
-  CLICKUP_FORM_URL = "XXXXX",
+  CLICKUP_FORM_URL = "",
   CLICKUP_BROWSER = "chromium",
   CLICKUP_BROWSER_PATH = "",
   CLICKUP_BROWSER_HEADLESS = "false",
   WADDELL_USERNAME = "",
   WADDELL_PASSWORD = "",
+  CLICKUP_FULL_NAME = "",
+  CLICKUP_EMAIL = "",
 } = process.env;
 
 const app = express();
@@ -294,8 +296,8 @@ function summarizeShow(show, submissions) {
       clickup_payload: {
         show_id: show.id,
         labor_entry_id: entry.id || null,
-        full_name: "XXXXX",
-        email: "XXXXX",
+        full_name: CLICKUP_FULL_NAME,
+        email: CLICKUP_EMAIL,
         show_title: show.title || show.contact_name || "Untitled show",
         client: clients.join(", ") || show.contact_name || "",
         event_date: formatDateOnly(show.event_date),

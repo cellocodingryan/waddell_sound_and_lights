@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { ArrowRight, Camera, CheckCircle2, MapPin } from "lucide-react";
 import SEO from "../components/SEO";
 import StructuredData from "../components/StructuredData";
+import { SITE_URL } from "../config/site";
 
 type EventPageMedia = {
   id: string;
@@ -115,7 +116,7 @@ export default function EventPage() {
           provider: {
             "@type": "LocalBusiness",
             name: "Waddell Sound & Lights",
-            url: "https://waddellsoundandlights.com",
+            url: SITE_URL,
           },
         }}
       />

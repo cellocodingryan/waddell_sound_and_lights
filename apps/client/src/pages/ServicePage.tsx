@@ -4,8 +4,7 @@ import SEO from "../components/SEO";
 import StructuredData from "../components/StructuredData";
 import NotFound from "./404";
 import { getServiceBySlug } from "../data/services";
-
-const SITE_URL = "https://waddellsoundandlights.com";
+import { CONTACT_EMAIL, SITE_URL } from "../config/site";
 
 export default function ServicePage() {
   const { slug } = useParams();
@@ -38,7 +37,7 @@ export default function ServicePage() {
             name: "Waddell Sound & Lights",
             url: SITE_URL,
             // telephone: "+1-301-337-8307",
-            email: "XXXXX",
+            email: CONTACT_EMAIL,
           },
           url: `${SITE_URL}${path}`,
         }}

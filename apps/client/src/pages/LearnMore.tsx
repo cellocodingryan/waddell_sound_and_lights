@@ -4,8 +4,7 @@ import SEO from "../components/SEO";
 import StructuredData from "../components/StructuredData";
 import { LEARN_MORE_ARTICLES, getLearnMoreArticle } from "../data/learnMore";
 import NotFound from "./404";
-
-const SITE_URL = "https://waddellsoundandlights.com";
+import { SITE_URL } from "../config/site";
 
 export default function LearnMorePage() {
   const { slug } = useParams();

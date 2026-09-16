@@ -2,8 +2,7 @@
 Type=Application
 Name=Klassic ClickUp Autofill Debug
 Comment=Open the Klassic ClickUp autofill launcher with a visible terminal
-Exec=env LAUNCHER_PAUSE_SECONDS=300 /bin/bash /home/XXXXX/Documents/Programming/Projects/waddell-sound-and-lights/apps/klassic-clickup-autofill/launch.sh
-Path=/home/XXXXX/Documents/Programming/Projects/waddell-sound-and-lights/apps/klassic-clickup-autofill
+Exec=sh -c 'APP_DIR="${KLASSIC_CLICKUP_AUTOFILL_DIR:-$HOME/waddell-sound-and-lights/apps/klassic-clickup-autofill}"; LAUNCHER_PAUSE_SECONDS=300 exec /bin/bash "$APP_DIR/launch.sh"'
 Terminal=true
 Categories=Utility;
 StartupNotify=true

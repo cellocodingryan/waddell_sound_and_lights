@@ -14,6 +14,8 @@ cp wrangler.toml.example wrangler.toml
 
 Set `INBOUND_EMAIL_ENDPOINT` to the public URL for this app's inbound email endpoint.
 
+Set `FORWARD_EMAIL_TO` if you also want Cloudflare to forward each processed email to a mailbox.
+
 Set the secret to match `INBOUND_EMAIL_SECRET` on the server:
 
 ```sh

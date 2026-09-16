@@ -7,6 +7,7 @@ import SEO from "../components/SEO";
 import StructuredData from "../components/StructuredData";
 import { SERVICES } from "../data/services";
 import { LEARN_MORE_ARTICLES } from "../data/learnMore";
+import { CONTACT_EMAIL, OWNER_NAME, SITE_URL } from "../config/site";
 // Replace with your own hosted hero image
 const HERO_IMG = "/images/site/hero.webp";
 
@@ -77,7 +78,7 @@ const Hero = () => {
             transition={{ duration: 0.6, delay: 0.05 }}
             className="mt-4 max-w-prose text-left text-base text-white/90 sm:text-lg"
           >
-            I’m XXXXX, a live sound engineer and sound tech providing audio visual support for concerts, corporate events, showcases, private events, and select weddings across Frederick and the DC/MD/VA region.
+            I’m {OWNER_NAME}, a live sound engineer and sound tech providing audio visual support for concerts, corporate events, showcases, private events, and select weddings across Frederick and the DC/MD/VA region.
           </motion.p>
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -349,7 +350,7 @@ const About = () => (
       <div className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur-xl">
         <h2 className="text-2xl font-semibold sm:text-3xl">Experience first</h2>
         <p className="mt-3 text-gray-200">
-          I’m XXXXX, a working sound engineer who designs, delivers, and operates event audio and lighting.
+          I’m {OWNER_NAME}, a working sound engineer who designs, delivers, and operates event audio and lighting.
           My job is to make the system make sense before showtime: clear patching, stable gain, practical coverage,
           tidy cabling, fast problem solving, and calm operation once people are in the room.
         </p>
@@ -393,9 +394,9 @@ export default function Home() {
     "@context": "https://schema.org",
     "@type": "ProfessionalService",
     name: "Waddell Sound & Lights",
-    url: "https://waddellsoundandlights.com",
+    url: SITE_URL,
     // telephone: "+1-301-337-8307",
-    email: "XXXXX",
+    email: CONTACT_EMAIL,
     areaServed: [
       "Frederick, MD",
       "Maryland",

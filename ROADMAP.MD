@@ -35,9 +35,9 @@ ops/
 # Server
 PORT=8080
 NODE_ENV=development
-DATABASE_URL=XXXXX
+DATABASE_URL=postgres://wsl_dev:change-me-dev-only@localhost:5432/wsl_dev
 # For production Docker compose, the host will be `db` instead of localhost:
-# DATABASE_URL=XXXXX
+# DATABASE_URL=postgres://wsl_user:replace-with-a-secret@db:5432/wsl
 ```
 
 ---
@@ -194,7 +194,7 @@ services:
     ports: ["8080:8080"]
     env_file: ./ops/.env
     environment:
-      - DATABASE_URL=XXXXX
+      - DATABASE_URL=postgres://wsl_user:replace-with-a-secret@db:5432/wsl
     depends_on: [db]
 ```
 
@@ -241,7 +241,7 @@ pnpm -C apps/web i && pnpm -C apps/web build
 
 # 3) Server
 pnpm -C apps/server i && pnpm -C apps/server build
-NODE_ENV=development DATABASE_URL=XXXXX node apps/server/dist/index.js
+NODE_ENV=development DATABASE_URL=postgres://wsl_dev:change-me-dev-only@localhost:5432/wsl_dev node apps/server/dist/index.js
 # → http://localhost:8080 serves SPA + /api/*
 ```
 

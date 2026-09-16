@@ -1,7 +1,11 @@
 import "dotenv/config";
 import { sendEmail } from "./sendEmail.js";
 
-const { TEST_EMAIL_RECIPIENT = "XXXXX" } = process.env;
+const { TEST_EMAIL_RECIPIENT } = process.env;
+
+if (!TEST_EMAIL_RECIPIENT) {
+  throw new Error("TEST_EMAIL_RECIPIENT is required to send a test email.");
+}
 
 async function main() {
   const result = await sendEmail({
