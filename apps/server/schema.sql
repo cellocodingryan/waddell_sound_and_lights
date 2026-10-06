@@ -333,7 +333,7 @@ begin
   ) then
     alter table show_schedule_items
       add constraint show_schedule_items_item_type_check
-      check (item_type in ('LOAD_IN', 'SHOW_DAY', 'LOAD_OUT', 'SHOP_DAY', 'OTHER'));
+      check (item_type in ('LOAD_IN', 'SHOW_DAY', 'LOAD_OUT', 'TRAVEL_DAY', 'SHOP_DAY', 'OTHER'));
   end if;
 
   if not exists (
@@ -358,9 +358,11 @@ create table if not exists labor_rates (
   rate_cents int not null check (rate_cents >= 0),
   pays_before_scheduled_time boolean not null default false,
   charges_by_hour boolean not null default false,
+  flat_minimum_hours boolean not null default false,
   hourly_rounding_threshold_minutes int not null default 1
     check (hourly_rounding_threshold_minutes between 0 and 59),
   possible_minimum_hours numeric(6,2)[] not null default '{}'::numeric(6,2)[],
+  effective_rate_changes jsonb not null default '[]'::jsonb,
   overtime_days text[] not null default '{}'::text[],
   overtime_after_hours numeric(6,2),
   double_time_after_hours numeric(6,2),
@@ -390,7 +392,13 @@ alter table labor_rates
   add column if not exists charges_by_hour boolean not null default false;
 
 alter table labor_rates
+  add column if not exists flat_minimum_hours boolean not null default false;
+
+alter table labor_rates
   add column if not exists hourly_rounding_threshold_minutes int not null default 1;
+
+alter table labor_rates
+  add column if not exists effective_rate_changes jsonb not null default '[]'::jsonb;
 
 alter table labor_rates
   drop constraint if exists labor_rates_hourly_rounding_threshold_minutes_check;
@@ -652,6 +660,33 @@ create index if not exists media_uploads_show_idx
 create unique index if not exists media_uploads_compressed_variant_unique_idx
   on media_uploads(compressed_from_media_upload_id)
   where compressed_from_media_upload_id is not null;
+
+create table if not exists show_expenses (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+  name text not null,
+  amount_cents int not null check (amount_cents >= 0),
+  is_reimbursable boolean not null default false,
+  receipt_media_upload_id uuid references media_uploads(id) on delete set null,
+  sort_order int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table show_expenses
+  add column if not exists is_reimbursable boolean not null default false;
+
+alter table show_expenses
+  add column if not exists receipt_media_upload_id uuid references media_uploads(id) on delete set null;
+
+alter table show_expenses
+  add column if not exists sort_order int not null default 0;
+
+create index if not exists show_expenses_show_idx
+  on show_expenses(show_id);
+
+create index if not exists show_expenses_receipt_media_idx
+  on show_expenses(receipt_media_upload_id);
 
 create table if not exists event_pages (
   id uuid primary key default gen_random_uuid(),
@@ -995,11 +1030,14 @@ alter table shows
 
 do $$
 begin
-  create type schedule_item_type as enum ('load in', 'load out', 'show', 'prep');
+  create type schedule_item_type as enum ('load in', 'load out', 'show', 'travel day', 'prep');
 exception
   when duplicate_object then null;
 end
 $$;
+
+alter type schedule_item_type
+  add value if not exists 'travel day';
 
 alter table show_schedule_items
   drop constraint if exists show_schedule_items_item_type_check;
@@ -1022,6 +1060,7 @@ begin
         when item_type::text in ('LOAD_IN', 'load in') then 'load in'
         when item_type::text in ('LOAD_OUT', 'load out') then 'load out'
         when item_type::text in ('SHOW_DAY', 'show day', 'SHOW', 'show') then 'show'
+        when item_type::text in ('TRAVEL_DAY', 'travel day') then 'travel day'
         when item_type::text in ('SHOP_DAY', 'PREP', 'prep') then 'prep'
         else 'show'
       end
@@ -1032,6 +1071,7 @@ begin
       when item_type::text in ('LOAD_IN', 'load in') then 'load in'
       when item_type::text in ('LOAD_OUT', 'load out') then 'load out'
       when item_type::text in ('SHOW_DAY', 'show day', 'SHOW', 'show') then 'show'
+      when item_type::text in ('TRAVEL_DAY', 'travel day') then 'travel day'
       when item_type::text in ('SHOP_DAY', 'PREP', 'prep') then 'prep'
       else 'show'
     end;
@@ -1106,6 +1146,13 @@ alter table labor_rates
 alter table labor_rates
   add constraint labor_rates_overtime_time_ranges_check
   check (jsonb_typeof(overtime_time_ranges) = 'array');
+
+alter table labor_rates
+  drop constraint if exists labor_rates_effective_rate_changes_check;
+
+alter table labor_rates
+  add constraint labor_rates_effective_rate_changes_check
+  check (jsonb_typeof(effective_rate_changes) = 'array');
 
 alter table show_schedule_items
   add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;

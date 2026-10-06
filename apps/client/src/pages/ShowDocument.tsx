@@ -30,6 +30,16 @@ type ActualLaborItem = {
   clock_out_at: string | null;
 };
 
+type ReimbursableExpense = {
+  id: string;
+  name: string;
+  amount_cents: number;
+  receipt_media_upload_id: string | null;
+  receipt_filename: string;
+  receipt_mime_type: string;
+  receipt_image_data_url: string;
+};
+
 type DocumentRecipient = {
   id: string;
   name: string;
@@ -80,6 +90,7 @@ type ShowDocument = {
     notes: string;
   };
   lines: DocumentLine[];
+  reimbursable_expenses?: ReimbursableExpense[];
   scheduled_labor: ScheduledLaborItem[];
   actual_labor?: ActualLaborItem[];
   document_sends?: DocumentSend[];
@@ -91,6 +102,8 @@ type ShowDocument = {
     subtotal_cents: number;
     discount_percent: number;
     discount_cents: number;
+    service_total_cents?: number;
+    reimbursable_expense_total_cents?: number;
     total_cents: number;
   };
   terms: string;
@@ -273,13 +286,18 @@ function PaginatedDocument({
 
 function InvoiceDocument({ document, displayOptions }: { document: ShowDocument; displayOptions: DocumentDisplayOptions }) {
   const actualLabor = document.actual_labor ?? [];
+  const reimbursableExpenses = document.reimbursable_expenses ?? [];
   const paymentMethods = document.payment_methods ?? [];
   const showLineCosts = displayOptions.showLineCosts;
 
+  const invoicePageClassName = "document-page print-page mx-auto min-h-[11in] w-full max-w-[8.5in] bg-white px-8 py-10 font-['Times_New_Roman',Times,serif] text-[#111] shadow-2xl sm:px-[60px] print:min-h-0 print:max-w-none print:shadow-none";
+  const receiptExpenses = reimbursableExpenses.filter((expense) => expense.receipt_image_data_url);
+
   return (
+    <>
     <PaginatedDocument
       document={document}
-      pageClassName="document-page print-page mx-auto min-h-[11in] w-full max-w-[8.5in] bg-white px-8 py-10 font-['Times_New_Roman',Times,serif] text-[#111] shadow-2xl sm:px-[60px] print:min-h-0 print:max-w-none print:shadow-none"
+      pageClassName={invoicePageClassName}
     >
       <header className="document-invoice-accent document-keep-together bg-[#cfe6fb] px-4 py-[18px] text-center text-[42px] font-bold leading-tight tracking-normal">
         {document.title}
@@ -395,6 +413,52 @@ function InvoiceDocument({ document, displayOptions }: { document: ShowDocument;
         </section>
       )}
 
+      {reimbursableExpenses.length > 0 && (
+        <section className="document-keep-together mt-6">
+          <div className="mb-2 text-sm font-bold">Reimbursements</div>
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                <th className="document-invoice-accent border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Expense</th>
+                <th className="document-invoice-accent w-28 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-right font-bold">Amount</th>
+                <th className="document-invoice-accent w-36 border border-[#d9d9d9] bg-[#cfe6fb] px-2 py-[10px] text-left font-bold">Receipt</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reimbursableExpenses.map((expense) => (
+                <tr key={expense.id} className="document-keep-together">
+                  <td className="border border-[#d9d9d9] px-2 py-[10px]">{expense.name}</td>
+                  <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">{formatCurrency(expense.amount_cents)}</td>
+                  <td className="border border-[#d9d9d9] px-2 py-[10px]">
+                    {expense.receipt_image_data_url ? (
+                      <>
+                        <img
+                          src={expense.receipt_image_data_url}
+                          alt={expense.receipt_filename || `${expense.name} receipt`}
+                          className="max-h-28 max-w-32 border border-[#d9d9d9] object-contain"
+                        />
+                        <div className="mt-1 text-[11px] text-neutral-600">
+                          Receipt page {receiptExpenses.findIndex((receiptExpense) => receiptExpense.id === expense.id) + 1}
+                        </div>
+                      </>
+                    ) : (
+                      <span>{expense.receipt_filename || "No receipt photo"}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              <tr className="document-keep-together bg-neutral-50 font-bold">
+                <td className="border border-[#d9d9d9] px-2 py-[10px]">Reimbursement subtotal</td>
+                <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">
+                  {formatCurrency(document.totals.reimbursable_expense_total_cents)}
+                </td>
+                <td className="border border-[#d9d9d9] px-2 py-[10px]" />
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      )}
+
       <div className="document-keep-together ml-auto mt-6 w-full max-w-[360px] border border-[#d9d9d9] text-sm">
         {showLineCosts && <div className="grid grid-cols-[1fr_160px]">
           <span className="px-3 py-[10px]">{document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span>
@@ -410,6 +474,14 @@ function InvoiceDocument({ document, displayOptions }: { document: ShowDocument;
           <div className="grid grid-cols-[1fr_160px] border-t border-[#d9d9d9]">
             <span className="px-3 py-[10px]">Additional discount ({formatPercent(document.totals.discount_percent)}%)</span>
             <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">-{formatCurrency(document.totals.discount_cents)}</span>
+          </div>
+        )}
+        {showLineCosts && (document.totals.reimbursable_expense_total_cents ?? 0) > 0 && (
+          <div className="grid grid-cols-[1fr_160px] border-t border-[#d9d9d9]">
+            <span className="px-3 py-[10px]">Reimbursements</span>
+            <span className="border-l border-[#d9d9d9] px-3 py-[10px] text-right">
+              {formatCurrency(document.totals.reimbursable_expense_total_cents)}
+            </span>
           </div>
         )}
         <div className="grid grid-cols-[1fr_160px] border-t border-[#d9d9d9] font-bold">
@@ -433,6 +505,28 @@ function InvoiceDocument({ document, displayOptions }: { document: ShowDocument;
         )}
       </footer>
     </PaginatedDocument>
+    {receiptExpenses.map((expense, index) => (
+      <section key={`receipt-page-${expense.id}`} className={invoicePageClassName}>
+        <header className="document-keep-together flex justify-between border-b border-[#d9d9d9] pb-3 text-sm leading-snug">
+          <div>
+            <div className="font-bold">Receipt {index + 1}</div>
+            <div>{expense.name}</div>
+          </div>
+          <div className="text-right">
+            <div className="font-bold">{formatCurrency(expense.amount_cents)}</div>
+            <div>{document.number}</div>
+          </div>
+        </header>
+        <div className="flex h-[9.55in] items-center justify-center pt-5">
+          <img
+            src={expense.receipt_image_data_url}
+            alt={expense.receipt_filename || `${expense.name} receipt`}
+            className="max-h-full max-w-full object-contain"
+          />
+        </div>
+      </section>
+    ))}
+    </>
   );
 }
 

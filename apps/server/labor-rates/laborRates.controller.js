@@ -42,8 +42,10 @@ export async function createLaborRate(req, res) {
           rate_cents,
           pays_before_scheduled_time,
           charges_by_hour,
+          flat_minimum_hours,
           hourly_rounding_threshold_minutes,
           possible_minimum_hours,
+          effective_rate_changes,
           overtime_days,
           overtime_time_ranges,
           overtime_after_hours,
@@ -51,7 +53,7 @@ export async function createLaborRate(req, res) {
           two_point_five_time_after_hours,
           triple_time_after_hours
         )
-        values ($1, $2, $3, $4, $5, $6::numeric(6,2)[], $7::text[], $8::jsonb, $9, $10, $11, $12)
+        values ($1, $2, $3, $4, $5, $6, $7::numeric(6,2)[], $8::jsonb, $9::text[], $10::jsonb, $11, $12, $13, $14)
         returning *
       `,
       [
@@ -59,8 +61,10 @@ export async function createLaborRate(req, res) {
         rate.rateCents,
         rate.paysBeforeScheduledTime,
         rate.chargesByHour,
+        rate.flatMinimumHours,
         rate.hourlyRoundingThresholdMinutes,
         rate.possibleMinimumHours,
+        JSON.stringify(rate.effectiveRateChanges),
         rate.overtimeDays,
         JSON.stringify(rate.overtimeTimeRanges),
         rate.overtimeAfterHours,
@@ -110,14 +114,16 @@ export async function updateLaborRate(req, res) {
           rate_cents = $3,
           pays_before_scheduled_time = $4,
           charges_by_hour = $5,
-          hourly_rounding_threshold_minutes = $6,
-          possible_minimum_hours = $7::numeric(6,2)[],
-          overtime_days = $8::text[],
-          overtime_time_ranges = $9::jsonb,
-          overtime_after_hours = $10,
-          double_time_after_hours = $11,
-          two_point_five_time_after_hours = $12,
-          triple_time_after_hours = $13,
+          flat_minimum_hours = $6,
+          hourly_rounding_threshold_minutes = $7,
+          possible_minimum_hours = $8::numeric(6,2)[],
+          effective_rate_changes = $9::jsonb,
+          overtime_days = $10::text[],
+          overtime_time_ranges = $11::jsonb,
+          overtime_after_hours = $12,
+          double_time_after_hours = $13,
+          two_point_five_time_after_hours = $14,
+          triple_time_after_hours = $15,
           updated_at = now()
         where id = $1
         returning *
@@ -128,8 +134,10 @@ export async function updateLaborRate(req, res) {
         rate.rateCents,
         rate.paysBeforeScheduledTime,
         rate.chargesByHour,
+        rate.flatMinimumHours,
         rate.hourlyRoundingThresholdMinutes,
         rate.possibleMinimumHours,
+        JSON.stringify(rate.effectiveRateChanges),
         rate.overtimeDays,
         JSON.stringify(rate.overtimeTimeRanges),
         rate.overtimeAfterHours,

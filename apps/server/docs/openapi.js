@@ -184,8 +184,13 @@ export const openApiSpec = {
           rate_cents: { type: "integer" },
           pays_before_scheduled_time: { type: "boolean" },
           charges_by_hour: { type: "boolean" },
+          flat_minimum_hours: { type: "boolean" },
           hourly_rounding_threshold_minutes: { type: "integer" },
           possible_minimum_hours: { type: "array", items: { type: "number" } },
+          effective_rate_changes: {
+            type: "array",
+            items: { $ref: "#/components/schemas/EffectiveRateChange" },
+          },
           overtime_days: { type: "array", items: { type: "string", format: "date" } },
           overtime_time_ranges: {
             type: "array",
@@ -196,6 +201,18 @@ export const openApiSpec = {
           two_point_five_time_after_hours: { type: "number", nullable: true },
           triple_time_after_hours: { type: "number", nullable: true },
           bonuses: { type: "array", items: { $ref: "#/components/schemas/LaborBonus" } },
+        },
+      },
+      EffectiveRateChange: {
+        type: "object",
+        required: ["effective_date"],
+        properties: {
+          effective_date: { type: "string", format: "date" },
+          rate_cents: { type: "integer", nullable: true },
+          possible_minimum_hours: { type: "array", nullable: true, items: { type: "number" } },
+          flat_minimum_hours: { type: "boolean", nullable: true },
+          charges_by_hour: { type: "boolean", nullable: true },
+          hourly_rounding_threshold_minutes: { type: "integer", nullable: true },
         },
       },
       ShowSummary: {
@@ -224,7 +241,7 @@ export const openApiSpec = {
         type: "object",
         properties: {
           id: { type: "string", format: "uuid", nullable: true },
-          item_type: { type: "string", enum: ["load in", "load out", "show", "prep"] },
+          item_type: { type: "string", enum: ["load in", "load out", "show", "travel day", "prep"] },
           starts_at: { type: "string", format: "date-time", nullable: true },
           ends_at: { type: "string", format: "date-time", nullable: true },
           labor_rate_id: { type: "string", format: "uuid", nullable: true },
@@ -749,8 +766,13 @@ Object.assign(openApiSpec.components.schemas, {
       rate_cents: { type: "integer" },
       pays_before_scheduled_time: { type: "boolean" },
       charges_by_hour: { type: "boolean" },
+      flat_minimum_hours: { type: "boolean" },
       hourly_rounding_threshold_minutes: { type: "integer" },
       possible_minimum_hours: { type: "array", items: { type: "number" } },
+      effective_rate_changes: {
+        type: "array",
+        items: { $ref: "#/components/schemas/EffectiveRateChange" },
+      },
       overtime_days: { type: "array", items: { type: "string", format: "date" } },
       overtime_time_ranges: { type: "array", items: { $ref: "#/components/schemas/OvertimeRange" } },
       overtime_after_hours: { type: "number", nullable: true },

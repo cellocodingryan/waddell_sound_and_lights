@@ -6,8 +6,8 @@ import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "
 import { SavedToast } from "../components/SavedToast";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
-type ScheduleItemType = "load in" | "load out" | "show" | "prep";
-type ShowSection = "overview" | "llm" | "clients" | "media" | "eventPage" | "scheduled" | "actual" | "equipment" | "costs" | "parameters";
+type ScheduleItemType = "load in" | "load out" | "show" | "travel day" | "prep";
+type ShowSection = "overview" | "llm" | "clients" | "media" | "eventPage" | "scheduled" | "actual" | "equipment" | "expenses" | "costs" | "parameters";
 
 type ParameterOption = {
   id: number;
@@ -42,6 +42,7 @@ type ShowForm = {
   schedule_items: ScheduleItemForm[];
   labor_entries: LaborEntryForm[];
   show_equipment_items: ShowEquipmentItemForm[];
+  show_expenses: ShowExpenseForm[];
 };
 
 type ParsedSchedule = {
@@ -139,14 +140,32 @@ type ShowEquipmentItemResponse = {
   price_cents: number | null;
 };
 
+type ShowExpenseForm = {
+  id: string | null;
+  name: string;
+  amount: string;
+  is_reimbursable: boolean;
+  receipt_media_upload_id: string;
+};
+
+type ShowExpenseResponse = {
+  id: string;
+  name: string;
+  amount_cents: number;
+  is_reimbursable: boolean;
+  receipt_media_upload_id: string | null;
+};
+
 type LaborRate = {
   id: string;
   name: string;
   rate_cents: number;
   pays_before_scheduled_time: boolean;
   charges_by_hour: boolean;
+  flat_minimum_hours: boolean;
   hourly_rounding_threshold_minutes: number;
   possible_minimum_hours: Array<string | number> | null;
+  effective_rate_changes: EffectiveRateChange[] | null;
   overtime_days: string[] | null;
   overtime_time_ranges: OvertimeTimeRange[] | null;
   overtime_after_hours: string | number | null;
@@ -154,6 +173,15 @@ type LaborRate = {
   two_point_five_time_after_hours: string | number | null;
   triple_time_after_hours: string | number | null;
   bonuses: LaborRateBonus[];
+};
+
+type EffectiveRateChange = {
+  effective_date: string;
+  rate_cents?: number | null;
+  possible_minimum_hours?: Array<string | number> | null;
+  flat_minimum_hours?: boolean | null;
+  charges_by_hour?: boolean | null;
+  hourly_rounding_threshold_minutes?: number | null;
 };
 
 type OvertimeTimeRange = {
@@ -319,6 +347,7 @@ type ShowResponse = {
   schedule_items?: ScheduleItemResponse[];
   labor_entries?: LaborEntryResponse[];
   show_equipment_items?: ShowEquipmentItemResponse[];
+  show_expenses?: ShowExpenseResponse[];
   labor_rates?: LaborRate[];
   inventory_items?: InventoryItemOption[];
   packages?: PackageOption[];
@@ -341,6 +370,7 @@ const emptyForm: ShowForm = {
   schedule_items: [],
   labor_entries: [],
   show_equipment_items: [],
+  show_expenses: [],
 };
 
 const emptyNewVenueForm: NewVenueForm = {
@@ -366,6 +396,7 @@ const scheduleItemTypeOptions: Array<{ value: ScheduleItemType; label: string }>
   { value: "load in", label: "Load in" },
   { value: "load out", label: "Load out" },
   { value: "show", label: "Show" },
+  { value: "travel day", label: "Travel day" },
   { value: "prep", label: "Prep" },
 ];
 
@@ -795,6 +826,8 @@ function formatLaborRate(rate: LaborRate) {
   if (rate.double_time_after_hours != null) details.push(`2x after ${rate.double_time_after_hours}h`);
   if (rate.two_point_five_time_after_hours != null) details.push(`2.5x after ${rate.two_point_five_time_after_hours}h`);
   if (rate.triple_time_after_hours != null) details.push(`3x after ${rate.triple_time_after_hours}h`);
+  if (rate.flat_minimum_hours) details.push("flat minimum");
+  if ((rate.effective_rate_changes ?? []).length > 0) details.push(`${(rate.effective_rate_changes ?? []).length} dated change${(rate.effective_rate_changes ?? []).length === 1 ? "" : "s"}`);
   if ((rate.overtime_days ?? []).length > 0) details.push(`OT dates: ${(rate.overtime_days ?? []).join(", ")}`);
   if ((rate.overtime_time_ranges ?? []).length > 0) {
     details.push(`OT windows: ${(rate.overtime_time_ranges ?? []).map((range) => `${range.start}-${range.end}`).join(", ")}`);
@@ -1101,11 +1134,15 @@ function minimumBillableHours(rate: LaborRate) {
   return minimums[0] ?? 0;
 }
 
-function billableMinimumHours(chargeableHours: number, rate: LaborRate) {
+function billableMinimumHours(chargeableHours: number, rate: LaborRate, actualHours = chargeableHours) {
   const minimums = (rate.possible_minimum_hours ?? [])
     .map((value) => numberFromInput(value))
     .filter((value) => value > 0)
     .sort((a, b) => a - b);
+
+  if (rate.flat_minimum_hours) {
+    return [...minimums].reverse().find((minimum) => minimum <= actualHours) ?? actualHours;
+  }
 
   return minimums.find((minimum) => chargeableHours <= minimum) ?? chargeableHours;
 }
@@ -1123,7 +1160,35 @@ function billableHours(hours: number, rate: LaborRate) {
       : wholeHours;
   }
 
-  return billableMinimumHours(chargeableHours, rate);
+  return billableMinimumHours(chargeableHours, rate, hours);
+}
+
+function dateValue(value: string) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function effectiveLaborRate(rate: LaborRate, startValue: string): LaborRate {
+  const start = dateValue(startValue);
+  if (!start) return rate;
+  const startKey = dateKey(start);
+
+  const effectiveChange = (rate.effective_rate_changes ?? [])
+    .filter((change) => /^\d{4}-\d{2}-\d{2}$/.test(String(change.effective_date ?? "")))
+    .filter((change) => change.effective_date <= startKey)
+    .sort((a, b) => String(b.effective_date).localeCompare(String(a.effective_date)))[0];
+
+  if (!effectiveChange) return rate;
+
+  return {
+    ...rate,
+    rate_cents: effectiveChange.rate_cents ?? rate.rate_cents,
+    possible_minimum_hours: effectiveChange.possible_minimum_hours ?? rate.possible_minimum_hours,
+    flat_minimum_hours: effectiveChange.flat_minimum_hours ?? rate.flat_minimum_hours,
+    charges_by_hour: effectiveChange.charges_by_hour ?? rate.charges_by_hour,
+    hourly_rounding_threshold_minutes: effectiveChange.hourly_rounding_threshold_minutes ?? rate.hourly_rounding_threshold_minutes,
+  };
 }
 
 function laborCostForTimeRange(
@@ -1135,9 +1200,10 @@ function laborCostForTimeRange(
   chainStartValue = startValue,
   previousChainActualHours = 0
 ) {
-  const rate = laborRates.find((candidate) => candidate.id === rateId);
-  if (!rate) return 0;
+  const baseRate = laborRates.find((candidate) => candidate.id === rateId);
+  if (!baseRate) return 0;
 
+  const rate = effectiveLaborRate(baseRate, chainStartValue || startValue);
   const actualHours = hoursBetween(startValue, endValue);
   const previousBillableHours = billableHours(previousChainActualHours, rate);
   const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate);
@@ -1305,6 +1371,13 @@ function formFromShow(show: ShowResponse): ShowForm {
       quantity: String(item.quantity),
       price: dollarsFromCents(item.price_cents),
     })),
+    show_expenses: (show.show_expenses ?? []).map((expense) => ({
+      id: expense.id,
+      name: expense.name ?? "",
+      amount: dollarsFromCents(expense.amount_cents),
+      is_reimbursable: Boolean(expense.is_reimbursable),
+      receipt_media_upload_id: expense.receipt_media_upload_id ?? "",
+    })),
   };
 }
 
@@ -1376,6 +1449,7 @@ export default function ShowDetailPage() {
     scheduled: false,
     actual: false,
     equipment: false,
+    expenses: false,
     costs: false,
     parameters: false,
   });
@@ -1413,11 +1487,20 @@ export default function ShowDetailPage() {
   const hasActualLabor = form.labor_entries.some((entry) => entry.clock_in_at && entry.clock_out_at);
   const effectiveLaborCostCents = hasActualLabor ? actualLaborCostCents : laborCostCents;
   const calculatedSubtotalCents = effectiveLaborCostCents + equipmentCostCents;
+  const expenseCostCents = useMemo(() => (
+    form.show_expenses.reduce((total, expense) => total + (centsFromDollars(expense.amount) ?? 0), 0)
+  ), [form.show_expenses]);
+  const reimbursableExpenseCostCents = useMemo(() => (
+    form.show_expenses.reduce((total, expense) => (
+      expense.is_reimbursable ? total + (centsFromDollars(expense.amount) ?? 0) : total
+    ), 0)
+  ), [form.show_expenses]);
   const agreedSubtotalCents = centsFromDollars(form.subtotal_override);
   const effectiveSubtotalCents = agreedSubtotalCents ?? calculatedSubtotalCents;
   const discountPercent = Math.min(Math.max(numberFromInput(form.discount_percent), 0), 100);
   const discountCents = Math.round(effectiveSubtotalCents * (discountPercent / 100));
-  const totalCents = Math.max(effectiveSubtotalCents - discountCents, 0);
+  const serviceTotalCents = Math.max(effectiveSubtotalCents - discountCents, 0);
+  const totalCents = serviceTotalCents + reimbursableExpenseCostCents;
   const paidAmountCents = centsFromDollars(form.paid_amount) ?? 0;
   const balanceDueCents = form.paid_in_full ? 0 : Math.max(totalCents - paidAmountCents, 0);
   const selectedClients = clients.filter((client) => form.client_user_ids.includes(client.id));
@@ -1521,6 +1604,9 @@ export default function ShowDetailPage() {
   const equipmentSummary = form.show_equipment_items.length === 0
     ? "No equipment or packages added."
     : `${form.show_equipment_items.length} line${form.show_equipment_items.length === 1 ? "" : "s"} · Equipment ${formatCurrencyFromCents(equipmentCostCents)}.`;
+  const expensesSummary = form.show_expenses.length === 0
+    ? "No expenses added."
+    : `${form.show_expenses.length} expense${form.show_expenses.length === 1 ? "" : "s"} · Reimbursable ${formatCurrencyFromCents(reimbursableExpenseCostCents)}.`;
   const costsSummary = `Total ${formatCurrencyFromCents(totalCents)} · Balance due ${formatCurrencyFromCents(balanceDueCents)}.`;
   const parametersSummary = parameters.length === 0
     ? "No custom show parameters."
@@ -3053,6 +3139,38 @@ export default function ShowDetailPage() {
     return inventoryItems.find((equipment) => equipment.id === item.target_id)?.default_rental_price_cents ?? 0;
   }
 
+  function addShowExpense() {
+    setForm((current) => ({
+      ...current,
+      show_expenses: [
+        ...current.show_expenses,
+        {
+          id: null,
+          name: "",
+          amount: "",
+          is_reimbursable: false,
+          receipt_media_upload_id: "",
+        },
+      ],
+    }));
+  }
+
+  function updateShowExpense(index: number, updates: Partial<ShowExpenseForm>) {
+    setForm((current) => ({
+      ...current,
+      show_expenses: current.show_expenses.map((expense, expenseIndex) => (
+        expenseIndex === index ? { ...expense, ...updates } : expense
+      )),
+    }));
+  }
+
+  function removeShowExpense(index: number) {
+    setForm((current) => ({
+      ...current,
+      show_expenses: current.show_expenses.filter((_, expenseIndex) => expenseIndex !== index),
+    }));
+  }
+
   async function saveShow({ stayOnPage }: { stayOnPage: boolean }) {
     if (!id) return false;
     if (pendingParsedQuote) {
@@ -3101,6 +3219,14 @@ export default function ShowDetailPage() {
             quantity: Number(item.quantity),
             price_cents: centsFromDollars(item.price),
           })),
+          show_expenses: form.show_expenses
+            .filter((expense) => expense.name.trim() || expense.amount.trim() || expense.receipt_media_upload_id)
+            .map((expense) => ({
+              name: expense.name,
+              amount_cents: centsFromDollars(expense.amount) ?? 0,
+              is_reimbursable: expense.is_reimbursable,
+              receipt_media_upload_id: expense.receipt_media_upload_id || null,
+            })),
         }),
       });
 
@@ -4432,7 +4558,7 @@ export default function ShowDetailPage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold">Scheduled Events</h2>
-                  <p className="mt-1 text-sm text-white/55">Track load in, show, prep, load out, and other work tied to this show.</p>
+                  <p className="mt-1 text-sm text-white/55">Track load in, show, travel day, prep, load out, and other work tied to this show.</p>
                 </div>
                 <button
                   type="button"
@@ -4932,6 +5058,128 @@ export default function ShowDetailPage() {
             </CollapsibleSection>
 
             <CollapsibleSection
+              title="Expenses"
+              summary={expensesSummary}
+              open={expandedSections.expenses}
+              onToggle={() => toggleSection("expenses")}
+            >
+            <div>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold">Expenses</h2>
+                  <p className="mt-1 text-sm text-white/55">Track show expenses and mark client reimbursements for the invoice.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addShowExpense}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add expense
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-4">
+                {form.show_expenses.length === 0 && (
+                  <div className="rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
+                    No expenses added yet.
+                  </div>
+                )}
+
+                {form.show_expenses.map((expense, index) => {
+                  const amountCents = centsFromDollars(expense.amount) ?? 0;
+                  const imageUploads = mediaUploads.filter(isImage);
+                  const selectedReceipt = imageUploads.find((media) => media.id === expense.receipt_media_upload_id);
+
+                  return (
+                    <div key={expense.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">
+                      <div className="grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_9rem_minmax(14rem,1fr)_9rem_2.5rem] lg:items-end">
+                        <label className="text-sm text-white/75">
+                          Expense
+                          <input
+                            value={expense.name}
+                            onChange={(event) => updateShowExpense(index, { name: event.target.value })}
+                            className={`${fieldClass()} h-10`}
+                            placeholder="Parking, fuel, rental, etc."
+                          />
+                        </label>
+
+                        <label className="text-sm text-white/75">
+                          Amount
+                          <input
+                            value={expense.amount}
+                            onChange={(event) => updateShowExpense(index, { amount: event.target.value })}
+                            className={`${fieldClass()} h-10`}
+                            inputMode="decimal"
+                            placeholder="0.00"
+                          />
+                        </label>
+
+                        <label className="text-sm text-white/75">
+                          Receipt photo
+                          <select
+                            value={expense.receipt_media_upload_id}
+                            onChange={(event) => updateShowExpense(index, { receipt_media_upload_id: event.target.value })}
+                            className={`${fieldClass()} h-10`}
+                          >
+                            <option value="">{imageUploads.length === 0 ? "Upload receipt in Media first" : "No receipt selected"}</option>
+                            {imageUploads.map((media) => (
+                              <option key={media.id} value={media.id}>
+                                {media.original_filename}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex min-h-10 items-center gap-3 rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white/75">
+                          <input
+                            type="checkbox"
+                            checked={expense.is_reimbursable}
+                            onChange={(event) => updateShowExpense(index, { is_reimbursable: event.target.checked })}
+                            className="h-4 w-4"
+                          />
+                          Reimburse
+                        </label>
+
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            onClick={() => removeShowExpense(index)}
+                            aria-label="Remove expense"
+                            title="Remove expense"
+                            className="mt-1 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-red-300/25 bg-red-500/10 text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs text-white/45">
+                          {expense.is_reimbursable
+                            ? `${formatCurrencyFromCents(amountCents)} will be added to the invoice reimbursement table.`
+                            : `${formatCurrencyFromCents(amountCents)} is tracked internally and not billed to the client.`}
+                        </p>
+                        {selectedReceipt && (
+                          <a
+                            href={selectedReceipt.view_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-2 text-xs text-cyan-200 transition hover:text-cyan-100"
+                          >
+                            <Image className="h-4 w-4" />
+                            View receipt
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            </CollapsibleSection>
+
+            <CollapsibleSection
               title="Costs"
               summary={costsSummary}
               open={expandedSections.costs}
@@ -4939,7 +5187,7 @@ export default function ShowDetailPage() {
             >
             <div>
               <h2 className="text-lg font-semibold">Costs</h2>
-              <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_1.2fr]">
+              <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr_1fr_1.2fr]">
                 <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
                   <div className="text-xs uppercase tracking-wide text-white/45">Labor</div>
                   <div className="mt-2 text-2xl font-semibold">{formatCurrencyFromCents(effectiveLaborCostCents)}</div>
@@ -4954,6 +5202,14 @@ export default function ShowDetailPage() {
                   <div className="text-xs uppercase tracking-wide text-white/45">Equipment</div>
                   <div className="mt-2 text-2xl font-semibold">{formatCurrencyFromCents(equipmentCostCents)}</div>
                   <p className="mt-1 text-xs text-white/45">Calculated from equipment and package line totals.</p>
+                </div>
+
+                <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
+                  <div className="text-xs uppercase tracking-wide text-white/45">Expenses</div>
+                  <div className="mt-2 text-2xl font-semibold">{formatCurrencyFromCents(expenseCostCents)}</div>
+                  <p className="mt-1 text-xs text-white/45">
+                    Reimbursable: {formatCurrencyFromCents(reimbursableExpenseCostCents)}.
+                  </p>
                 </div>
 
                 <div className="rounded-xl border border-white/15 bg-black/20 px-4 py-3">
@@ -5004,6 +5260,12 @@ export default function ShowDetailPage() {
                       <span>Discount</span>
                       <span>{formatCurrencyFromCents(discountCents)}</span>
                     </div>
+                    {reimbursableExpenseCostCents > 0 && (
+                      <div className="mt-2 flex justify-between gap-3 text-white/65">
+                        <span>Reimbursements</span>
+                        <span>{formatCurrencyFromCents(reimbursableExpenseCostCents)}</span>
+                      </div>
+                    )}
                     <div className="mt-2 flex justify-between gap-3 text-base font-semibold text-white">
                       <span>Total</span>
                       <span>{formatCurrencyFromCents(totalCents)}</span>

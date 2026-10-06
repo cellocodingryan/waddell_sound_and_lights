@@ -22,10 +22,14 @@ const MASTER_USER_ID = process.env.MASTER_USER_ID;
 const DOCUMENT_SENDER_NAME = process.env.DOCUMENT_SENDER_NAME || process.env.MAIL_FROM_NAME || "Waddell Sound and Lights";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const signatureImagePath = path.resolve(__dirname, "../../client/dist/images/signature-trimmed.png");
+const defaultMediaUploadRoot = process.env.NODE_ENV === "production"
+  ? path.join(__dirname, "..", "..", "..", "ops", "uploads", "media")
+  : path.join(__dirname, "..", "uploads", "media");
+const mediaUploadRoot = process.env.MEDIA_UPLOAD_DIR || defaultMediaUploadRoot;
 const allowedService = new Set(["sound", "lighting", "both"]);
 const allowedPkg = new Set(["essentials", "lights-sound", "showcase", "custom"]);
 const allowedShowStatus = new Set(["QUOTE", "CONFIRMED", "CANCELLED"]);
-const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "prep"]);
+const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "travel day", "prep"]);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const localLlmBaseUrl = process.env.LOCAL_LLM_BASE_URL || "http://localhost:8080";
 const llmLogPreviewChars = 800;
@@ -772,6 +776,39 @@ function normalizeShowEquipmentItems(value) {
   return { items };
 }
 
+function normalizeShowExpenses(value) {
+  if (value == null) return { expenses: null };
+  if (!Array.isArray(value)) return { error: "invalid_show_expenses" };
+
+  const expenses = [];
+
+  for (const [index, rawExpense] of value.entries()) {
+    if (!rawExpense || typeof rawExpense !== "object" || Array.isArray(rawExpense)) {
+      return { error: "invalid_show_expense" };
+    }
+
+    const name = cleanText(rawExpense.name);
+    const amountCents = normalizeMoneyCents(rawExpense.amount_cents);
+    const receiptMediaUploadId = cleanText(rawExpense.receipt_media_upload_id) || null;
+
+    if (!name) return { error: "invalid_show_expense_name" };
+    if (amountCents === undefined) return { error: "invalid_show_expense_amount" };
+    if (receiptMediaUploadId && !uuidPattern.test(receiptMediaUploadId)) {
+      return { error: "invalid_show_expense_receipt_media_upload_id" };
+    }
+
+    expenses.push({
+      name,
+      amountCents,
+      isReimbursable: rawExpense.is_reimbursable === true,
+      receiptMediaUploadId,
+      sortOrder: index,
+    });
+  }
+
+  return { expenses };
+}
+
 function numberFromDb(value) {
   if (value == null || value === "") return 0;
   const number = Number(value);
@@ -797,11 +834,15 @@ function minimumBillableHours(rate) {
   return minimums[0] ?? 0;
 }
 
-function billableMinimumHours(chargeableHours, rate) {
+function billableMinimumHours(chargeableHours, rate, actualHours = chargeableHours) {
   const minimums = (rate.possible_minimum_hours ?? [])
     .map((value) => numberFromDb(value))
     .filter((value) => value > 0)
     .sort((a, b) => a - b);
+
+  if (rate.flat_minimum_hours) {
+    return [...minimums].reverse().find((minimum) => minimum <= actualHours) ?? actualHours;
+  }
 
   return minimums.find((minimum) => chargeableHours <= minimum) ?? chargeableHours;
 }
@@ -819,7 +860,41 @@ function billableHours(hours, rate) {
       : wholeHours;
   }
 
-  return billableMinimumHours(chargeableHours, rate);
+  return billableMinimumHours(chargeableHours, rate, hours);
+}
+
+function dateValue(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function effectiveLaborRate(rate, startValue) {
+  if (!rate) return rate;
+
+  const start = dateValue(startValue);
+  if (!start) return rate;
+  const startKey = dateKey(start);
+
+  const changes = Array.isArray(rate.effective_rate_changes)
+    ? rate.effective_rate_changes
+    : [];
+  const effectiveChange = changes
+    .filter((change) => change && typeof change === "object" && !Array.isArray(change))
+    .filter((change) => /^\d{4}-\d{2}-\d{2}$/.test(String(change.effective_date ?? "")))
+    .filter((change) => change.effective_date <= startKey)
+    .sort((a, b) => String(b.effective_date).localeCompare(String(a.effective_date)))[0];
+
+  if (!effectiveChange) return rate;
+
+  return {
+    ...rate,
+    rate_cents: effectiveChange.rate_cents ?? rate.rate_cents,
+    possible_minimum_hours: effectiveChange.possible_minimum_hours ?? rate.possible_minimum_hours,
+    flat_minimum_hours: effectiveChange.flat_minimum_hours ?? rate.flat_minimum_hours,
+    charges_by_hour: effectiveChange.charges_by_hour ?? rate.charges_by_hour,
+    hourly_rounding_threshold_minutes: effectiveChange.hourly_rounding_threshold_minutes ?? rate.hourly_rounding_threshold_minutes,
+  };
 }
 
 function dateKey(date) {
@@ -1070,6 +1145,7 @@ function workedTimeSegmentsBetween(startHours, endHours, rate) {
 function laborLineCostCents({ start, end, rate, selectedBonusIds = [], chainStart = start, previousChainActualHours = 0 }) {
   if (!rate) return 0;
 
+  rate = effectiveLaborRate(rate, chainStart || start);
   const actualHours = hoursBetween(start, end);
   const previousBillableHours = billableHours(previousChainActualHours, rate);
   const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate);
@@ -1097,6 +1173,7 @@ function roundedHours(hours) {
 function laborBreakdownLines({ start, end, rate, selectedBonusIds = [], description, chainStart = start, previousChainActualHours = 0 }) {
   if (!rate) return [];
 
+  rate = effectiveLaborRate(rate, chainStart || start);
   const rateCents = Number(rate.rate_cents ?? 0);
   const actualHours = hoursBetween(start, end);
   const previousBillableHours = billableHours(previousChainActualHours, rate);
@@ -1301,6 +1378,28 @@ function signatureImageDataUrl() {
   }
 }
 
+function mediaFilePath(row) {
+  return path.resolve(row.storage_path || path.join(mediaUploadRoot, row.filename || ""));
+}
+
+function isPathInsideMediaUploadRoot(filePath) {
+  const relative = path.relative(path.resolve(mediaUploadRoot), path.resolve(filePath));
+  return relative && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+function receiptImageDataUrl(expense) {
+  if (!expense?.receipt_media_upload_id || !expense?.receipt_mime_type?.startsWith("image/")) return "";
+
+  try {
+    const filePath = mediaFilePath(expense);
+    if (!isPathInsideMediaUploadRoot(filePath)) return "";
+    const image = readFileSync(filePath);
+    return `data:${expense.receipt_mime_type};base64,${image.toString("base64")}`;
+  } catch {
+    return "";
+  }
+}
+
 export function buildShowDocument(show, documentType, displayOptions = documentDisplayOptionsFromSource()) {
   const params = parameterMap(show.parameters);
   const today = new Date();
@@ -1383,6 +1482,20 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
     : scheduledLaborLines;
 
   const lines = [...laborLines, ...equipmentLines].filter((line) => line.quantity > 0 || line.total_cents > 0);
+  const reimbursableExpenses = documentType === "invoice"
+    ? (show.show_expenses ?? [])
+        .filter((expense) => expense.is_reimbursable)
+        .map((expense) => ({
+          id: expense.id,
+          name: expense.name || "Expense",
+          amount_cents: Number(expense.amount_cents ?? 0),
+          receipt_media_upload_id: expense.receipt_media_upload_id || null,
+          receipt_filename: expense.receipt_original_filename || expense.receipt_filename || "",
+          receipt_mime_type: expense.receipt_mime_type || "",
+          receipt_image_data_url: receiptImageDataUrl(expense),
+        }))
+        .filter((expense) => expense.amount_cents > 0)
+    : [];
   const calculatedSubtotalCents = lines.reduce((total, line) => total + line.total_cents, 0);
   const fixedPriceCents = show.subtotal_override_cents == null ? null : Number(show.subtotal_override_cents);
   const fixedPriceSavingsCents = fixedPriceCents == null
@@ -1394,7 +1507,9 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
   const subtotalCents = fixedPriceCents ?? calculatedSubtotalCents;
   const discountPercent = numberFromDb(show.discount_percent);
   const discountCents = Math.round(subtotalCents * (discountPercent / 100));
-  const totalCents = Math.max(subtotalCents - discountCents, 0);
+  const serviceTotalCents = Math.max(subtotalCents - discountCents, 0);
+  const reimbursableExpenseTotalCents = reimbursableExpenses.reduce((total, expense) => total + expense.amount_cents, 0);
+  const totalCents = serviceTotalCents + reimbursableExpenseTotalCents;
   const scheduledLabor = (show.schedule_items ?? []).map((item) => ({
     type: item.item_type || "show",
     starts_at: item.starts_at,
@@ -1475,6 +1590,7 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
       notes: params.notes || "",
     },
     lines,
+    reimbursable_expenses: reimbursableExpenses,
     scheduled_labor: scheduledLabor,
     actual_labor: actualLabor,
     document_sends: (show.document_sends ?? [])
@@ -1495,6 +1611,8 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
       subtotal_cents: subtotalCents,
       discount_percent: discountPercent,
       discount_cents: discountCents,
+      service_total_cents: serviceTotalCents,
+      reimbursable_expense_total_cents: reimbursableExpenseTotalCents,
       total_cents: totalCents,
     },
     terms: termsByType[documentType],
@@ -1655,6 +1773,52 @@ function documentHtml(document) {
       <td class="right">${escapeHtml(formatDocumentCurrency(line.total_cents))}</td>` : ""}
     </tr>
   `).join("");
+  const reimbursementRows = (document.reimbursable_expenses ?? []).map((expense, index) => `
+    <tr class="${!isInvoice && index % 2 === 0 ? "soft-row" : ""}">
+      <td>${escapeHtml(expense.name)}</td>
+      <td class="right">${escapeHtml(formatDocumentCurrency(expense.amount_cents))}</td>
+      <td>${expense.receipt_image_data_url ? `<img class="receipt-image" src="${escapeHtml(expense.receipt_image_data_url)}" alt="${escapeHtml(expense.receipt_filename || `${expense.name} receipt`)}"><div class="receipt-page-note">Receipt page ${index + 1}</div>` : escapeHtml(expense.receipt_filename || "No receipt photo")}</td>
+    </tr>
+  `).join("");
+  const receiptPages = isInvoice
+    ? (document.reimbursable_expenses ?? [])
+        .filter((expense) => expense.receipt_image_data_url)
+        .map((expense, index) => `
+          <section class="page receipt-page">
+            <header class="receipt-header">
+              <div>
+                <strong>Receipt ${index + 1}</strong>
+                <div>${escapeHtml(expense.name)}</div>
+              </div>
+              <div class="right">
+                <strong>${escapeHtml(formatDocumentCurrency(expense.amount_cents))}</strong>
+                <div>${escapeHtml(document.number)}</div>
+              </div>
+            </header>
+            <div class="receipt-frame">
+              <img class="receipt-full-image" src="${escapeHtml(expense.receipt_image_data_url)}" alt="${escapeHtml(expense.receipt_filename || `${expense.name} receipt`)}">
+            </div>
+          </section>
+        `).join("")
+    : "";
+  const reimbursements = isInvoice && document.reimbursable_expenses?.length ? `
+    <section class="keep">
+      <h2>Reimbursements</h2>
+      <table class="reimbursements">
+        <thead>
+          <tr><th>Expense</th><th class="right" style="width: 120px;">Amount</th><th style="width: 150px;">Receipt</th></tr>
+        </thead>
+        <tbody>
+          ${reimbursementRows}
+          <tr class="reimbursement-total">
+            <td><strong>Reimbursement subtotal</strong></td>
+            <td class="right"><strong>${escapeHtml(formatDocumentCurrency(document.totals.reimbursable_expense_total_cents))}</strong></td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  ` : "";
   const actualLabor = document.actual_labor?.length ? `
     <section class="keep">
       <h2>Actual Work Times</h2>
@@ -1743,6 +1907,13 @@ function documentHtml(document) {
     footer.standard { border-width: 1px 0 0; }
     .payment-methods { margin-top: 16px; }
     .payment-methods ul { margin: 6px 0 0; padding-left: 20px; }
+    .receipt-image { border: 1px solid ${border}; display: block; max-height: 120px; max-width: 128px; object-fit: contain; }
+    .receipt-page-note { color: #525252; font-size: 11px; margin-top: 5px; }
+    .reimbursement-total td { background: #fafafa; }
+    .receipt-page { break-before: page; page-break-before: always; display: flex; flex-direction: column; }
+    .receipt-header { border-bottom: 1px solid ${border}; display: flex; font-size: 14px; justify-content: space-between; line-height: 1.35; padding-bottom: 12px; }
+    .receipt-frame { align-items: center; display: flex; flex: 1; justify-content: center; min-height: 0; padding-top: 18px; }
+    .receipt-full-image { display: block; max-height: 9.55in; max-width: 7.25in; object-fit: contain; }
     .signatures { display: grid; gap: 48px; grid-template-columns: 1fr 1fr; margin-top: 48px; }
     .signatures span { border-bottom: 1px solid #737373; display: block; height: 48px; }
     .signatures .signature-line { align-items: flex-end; display: flex; overflow: visible; padding: 0 0 2px 4px; }
@@ -1778,10 +1949,12 @@ function documentHtml(document) {
       </tbody>
     </table>
     ${actualLabor}
+    ${reimbursements}
     <section class="totals keep">
       ${showLineCosts ? `<div><span>${document.totals.fixed_price_cents == null ? "Subtotal" : "Calculated subtotal"}</span><span>${escapeHtml(formatDocumentCurrency(document.totals.calculated_subtotal_cents))}</span></div>
       ${document.totals.fixed_price_cents != null && document.totals.fixed_price_savings_cents > 0 ? `<div><span>Discount (${escapeHtml(formatDocumentPercent(document.totals.fixed_price_discount_percent))}% off)</span><span>-${escapeHtml(formatDocumentCurrency(document.totals.fixed_price_savings_cents))}</span></div>` : ""}
-      ${document.totals.discount_cents > 0 ? `<div><span>Additional discount (${escapeHtml(formatDocumentPercent(document.totals.discount_percent))}%)</span><span>-${escapeHtml(formatDocumentCurrency(document.totals.discount_cents))}</span></div>` : ""}` : ""}
+      ${document.totals.discount_cents > 0 ? `<div><span>Additional discount (${escapeHtml(formatDocumentPercent(document.totals.discount_percent))}%)</span><span>-${escapeHtml(formatDocumentCurrency(document.totals.discount_cents))}</span></div>` : ""}
+      ${document.totals.reimbursable_expense_total_cents > 0 ? `<div><span>Reimbursements</span><span>${escapeHtml(formatDocumentCurrency(document.totals.reimbursable_expense_total_cents))}</span></div>` : ""}` : ""}
       <div class="total"><span>Total</span><span>${escapeHtml(formatDocumentCurrency(document.totals.total_cents))}</span></div>
     </section>
     ${scheduledLabor}
@@ -1791,6 +1964,7 @@ function documentHtml(document) {
     </footer>
     ${contractSignature}
   </main>
+  ${receiptPages}
 </body>
 </html>`;
 }
@@ -1895,6 +2069,73 @@ function normalizeOvertimeDays(value) {
   return [...new Set(dates)];
 }
 
+function normalizeDateOnly(value) {
+  const date = cleanText(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
+
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return undefined;
+
+  return date;
+}
+
+function optionalBoolean(value) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value !== "boolean") return undefined;
+  return value;
+}
+
+function normalizeEffectiveRateChanges(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return undefined;
+
+  const changes = [];
+  for (const rawChange of value) {
+    if (!rawChange || typeof rawChange !== "object" || Array.isArray(rawChange)) return undefined;
+
+    const effectiveDate = normalizeDateOnly(rawChange.effective_date);
+    if (!effectiveDate) return undefined;
+
+    const rateCents = rawChange.rate_cents === null || rawChange.rate_cents === undefined || rawChange.rate_cents === ""
+      ? null
+      : normalizeMoneyCents(rawChange.rate_cents);
+    const possibleMinimumHours = rawChange.possible_minimum_hours == null
+      ? null
+      : normalizeHourArray(rawChange.possible_minimum_hours);
+    const flatMinimumHours = optionalBoolean(rawChange.flat_minimum_hours);
+    const chargesByHour = optionalBoolean(rawChange.charges_by_hour);
+    const hourlyRoundingThresholdMinutes = rawChange.hourly_rounding_threshold_minutes === null
+      || rawChange.hourly_rounding_threshold_minutes === undefined
+      || rawChange.hourly_rounding_threshold_minutes === ""
+      ? null
+      : Number(rawChange.hourly_rounding_threshold_minutes);
+
+    if (rateCents === undefined) return undefined;
+    if (possibleMinimumHours === undefined) return undefined;
+    if (flatMinimumHours === undefined) return undefined;
+    if (chargesByHour === undefined) return undefined;
+    if (
+      hourlyRoundingThresholdMinutes !== null
+      && (
+        !Number.isInteger(hourlyRoundingThresholdMinutes)
+        || hourlyRoundingThresholdMinutes < 0
+        || hourlyRoundingThresholdMinutes > 59
+      )
+    ) return undefined;
+
+    changes.push({
+      effective_date: effectiveDate,
+      ...(rateCents !== null ? { rate_cents: rateCents } : {}),
+      ...(possibleMinimumHours !== null ? { possible_minimum_hours: possibleMinimumHours } : {}),
+      ...(flatMinimumHours !== null ? { flat_minimum_hours: flatMinimumHours } : {}),
+      ...(chargesByHour !== null ? { charges_by_hour: chargesByHour } : {}),
+      ...(hourlyRoundingThresholdMinutes !== null ? { hourly_rounding_threshold_minutes: hourlyRoundingThresholdMinutes } : {}),
+    });
+  }
+
+  return changes.sort((a, b) => a.effective_date.localeCompare(b.effective_date));
+}
+
 function normalizeTimeOfDay(value) {
   const minutes = parseTimeOfDayMinutes(value);
   return minutes == null ? undefined : formatTimeOfDay(minutes);
@@ -1946,10 +2187,12 @@ export function normalizeLaborRate(body) {
   const rateCents = Number(body.rate_cents);
   const paysBeforeScheduledTime = body.pays_before_scheduled_time === true;
   const chargesByHour = body.charges_by_hour === true;
+  const flatMinimumHours = body.flat_minimum_hours === true;
   const hourlyRoundingThresholdMinutes = body.hourly_rounding_threshold_minutes == null
     ? 1
     : Number(body.hourly_rounding_threshold_minutes);
   const possibleMinimumHours = normalizeHourArray(body.possible_minimum_hours);
+  const effectiveRateChanges = normalizeEffectiveRateChanges(body.effective_rate_changes);
   const overtimeDays = normalizeOvertimeDays(body.overtime_days);
   const overtimeTimeRanges = normalizeOvertimeTimeRanges(body.overtime_time_ranges);
   const overtimeAfterHours = normalizeHourValue(body.overtime_after_hours);
@@ -1965,6 +2208,7 @@ export function normalizeLaborRate(body) {
     || hourlyRoundingThresholdMinutes > 59
   ) return { error: "invalid_hourly_rounding_threshold_minutes" };
   if (!possibleMinimumHours) return { error: "invalid_minimum_hours" };
+  if (!effectiveRateChanges) return { error: "invalid_effective_rate_changes" };
   if (!overtimeDays) return { error: "invalid_overtime_days" };
   if (!overtimeTimeRanges) return { error: "invalid_overtime_time_ranges" };
   if (overtimeAfterHours === undefined) return { error: "invalid_overtime_after_hours" };
@@ -1997,8 +2241,10 @@ export function normalizeLaborRate(body) {
       rateCents,
       paysBeforeScheduledTime,
       chargesByHour,
+      flatMinimumHours,
       hourlyRoundingThresholdMinutes,
       possibleMinimumHours,
+      effectiveRateChanges,
       overtimeDays,
       overtimeTimeRanges,
       overtimeAfterHours,
@@ -2559,8 +2805,10 @@ export const laborRateSelect = `
     lr.rate_cents,
     lr.pays_before_scheduled_time,
     lr.charges_by_hour,
+    lr.flat_minimum_hours,
     lr.hourly_rounding_threshold_minutes,
     lr.possible_minimum_hours,
+    lr.effective_rate_changes,
     lr.overtime_days,
     lr.overtime_time_ranges,
     lr.overtime_after_hours,
@@ -2740,8 +2988,10 @@ export async function createLaborRate(req, res) {
           rate_cents,
           pays_before_scheduled_time,
           charges_by_hour,
+          flat_minimum_hours,
           hourly_rounding_threshold_minutes,
           possible_minimum_hours,
+          effective_rate_changes,
           overtime_days,
           overtime_time_ranges,
           overtime_after_hours,
@@ -2749,7 +2999,7 @@ export async function createLaborRate(req, res) {
           two_point_five_time_after_hours,
           triple_time_after_hours
         )
-        values ($1, $2, $3, $4, $5, $6::numeric(6,2)[], $7::text[], $8::jsonb, $9, $10, $11, $12)
+        values ($1, $2, $3, $4, $5, $6, $7::numeric(6,2)[], $8::jsonb, $9::text[], $10::jsonb, $11, $12, $13, $14)
         returning *
       `,
       [
@@ -2757,8 +3007,10 @@ export async function createLaborRate(req, res) {
         rate.rateCents,
         rate.paysBeforeScheduledTime,
         rate.chargesByHour,
+        rate.flatMinimumHours,
         rate.hourlyRoundingThresholdMinutes,
         rate.possibleMinimumHours,
+        JSON.stringify(rate.effectiveRateChanges),
         rate.overtimeDays,
         JSON.stringify(rate.overtimeTimeRanges),
         rate.overtimeAfterHours,
@@ -2808,14 +3060,16 @@ export async function updateLaborRate(req, res) {
           rate_cents = $3,
           pays_before_scheduled_time = $4,
           charges_by_hour = $5,
-          hourly_rounding_threshold_minutes = $6,
-          possible_minimum_hours = $7::numeric(6,2)[],
-          overtime_days = $8::text[],
-          overtime_time_ranges = $9::jsonb,
-          overtime_after_hours = $10,
-          double_time_after_hours = $11,
-          two_point_five_time_after_hours = $12,
-          triple_time_after_hours = $13,
+          flat_minimum_hours = $6,
+          hourly_rounding_threshold_minutes = $7,
+          possible_minimum_hours = $8::numeric(6,2)[],
+          effective_rate_changes = $9::jsonb,
+          overtime_days = $10::text[],
+          overtime_time_ranges = $11::jsonb,
+          overtime_after_hours = $12,
+          double_time_after_hours = $13,
+          two_point_five_time_after_hours = $14,
+          triple_time_after_hours = $15,
           updated_at = now()
         where id = $1
         returning *
@@ -2826,8 +3080,10 @@ export async function updateLaborRate(req, res) {
         rate.rateCents,
         rate.paysBeforeScheduledTime,
         rate.chargesByHour,
+        rate.flatMinimumHours,
         rate.hourlyRoundingThresholdMinutes,
         rate.possibleMinimumHours,
+        JSON.stringify(rate.effectiveRateChanges),
         rate.overtimeDays,
         JSON.stringify(rate.overtimeTimeRanges),
         rate.overtimeAfterHours,
@@ -3495,8 +3751,10 @@ export async function listShows(req, res) {
             lr.rate_cents,
             lr.pays_before_scheduled_time,
             lr.charges_by_hour,
+            lr.flat_minimum_hours,
             lr.hourly_rounding_threshold_minutes,
             lr.possible_minimum_hours,
+            lr.effective_rate_changes,
             lr.overtime_days,
             lr.overtime_time_ranges,
             lr.overtime_after_hours,
@@ -3840,7 +4098,7 @@ export async function parseShowUpdateDescription(req, res) {
     "Unknown or unstated values must stay null, except schedule_action should stay none when there is no schedule change.",
     "Allowed status values are QUOTE, CONFIRMED, CANCELLED, or null.",
     "Allowed schedule_action values are add, update, none.",
-    "Allowed item_type values are load in, load out, show, prep, or null.",
+    "Allowed item_type values are load in, load out, show, travel day, prep, or null.",
     "Use status only when the text clearly says quote, confirmed, or cancelled; otherwise use null.",
     "A date by itself is not a location. If the text is only availability/date wording like 'are you free Aug 14th', leave location_text null.",
     "location_text should be the venue name only; strip leading wording like at, at the, in, or the. For 'this is at the gaylord', use 'gaylord'.",
@@ -3852,11 +4110,11 @@ export async function parseShowUpdateDescription(req, res) {
     "For example, if location_text is 'The Hall at Boro, 7704 Old National Pike, Boonsboro, MD 21713' and possible_venues contains 'The Hall', return that venue.",
     "If no possible venue is a clear match, use null for venue_id and venue_name.",
     "Use schedule_action update when the text refers to an existing scheduled event such as first event, first show, second event, last event, or existing load out.",
-    "Use schedule_action add when the text says another event, add event, new event, additional event, or describes a new load in, load out, prep, or show that is not an existing event.",
+    "Use schedule_action add when the text says another event, add event, new event, additional event, or describes a new load in, load out, travel day, prep, or show that is not an existing event.",
     "Use schedule_action none when the text only changes overview fields.",
     "target_schedule_index is 1-based and must match the referenced existing scheduled event; use null when adding or when no existing event is clearly referenced.",
     "For 'first show' or 'first event', target_schedule_index is 1 unless the context makes another existing event clearly intended.",
-    "item_type must be one of load in, load out, show, prep when stated; otherwise use null.",
+    "item_type must be one of load in, load out, show, travel day, prep when stated; otherwise use null.",
     "Use ISO 8601 timestamps with an explicit America/New_York offset when a date or exact time is stated.",
     "If a date is stated without a start time, set starts_at to that date at 8:00am America/New_York.",
     "If the update gives a time but no date, use the referenced existing event date for updates, or the first existing scheduled event date for added events. If no context date exists, leave the timestamp null.",
@@ -4147,6 +4405,7 @@ async function selectShowById(showId) {
   const [
     showResult,
     parametersResult,
+    showExpensesResult,
     laborEntriesResult,
     scheduleItemsResult,
     laborRatesResult,
@@ -4261,6 +4520,31 @@ async function selectShowById(showId) {
     pool.query(
       `
         select
+          se.id,
+          se.show_id,
+          se.name,
+          se.amount_cents,
+          se.is_reimbursable,
+          se.receipt_media_upload_id,
+          se.sort_order,
+          se.created_at,
+          se.updated_at,
+          mu.filename as receipt_filename,
+          mu.original_filename as receipt_original_filename,
+          mu.mime_type as receipt_mime_type,
+          mu.storage_path
+        from show_expenses se
+        left join media_uploads mu
+          on mu.id = se.receipt_media_upload_id
+          and mu.show_id = se.show_id
+        where se.show_id = $1
+        order by se.sort_order, se.created_at
+      `,
+      [showId]
+    ),
+    pool.query(
+      `
+        select
           sle.id,
           sle.show_id,
           sle.schedule_item_id,
@@ -4312,8 +4596,10 @@ async function selectShowById(showId) {
           lr.rate_cents,
           lr.pays_before_scheduled_time,
           lr.charges_by_hour,
+          lr.flat_minimum_hours,
           lr.hourly_rounding_threshold_minutes,
           lr.possible_minimum_hours,
+          lr.effective_rate_changes,
           lr.overtime_days,
           lr.overtime_time_ranges,
           lr.overtime_after_hours,
@@ -4490,6 +4776,7 @@ async function selectShowById(showId) {
     show_clients: showClientsResult.rows,
     client_user_ids: showClientsResult.rows.map((client) => client.id),
     clients: clientsResult.rows,
+    show_expenses: showExpensesResult.rows,
     document_sends: documentSendsResult.rows,
     media_uploads: mediaUploadsResult.rows.map((media) => ({
       ...media,
@@ -4838,6 +5125,11 @@ export async function updateShow(req, res) {
     return res.status(400).json({ error: normalizedShowEquipmentItems.error });
   }
 
+  const normalizedShowExpenses = normalizeShowExpenses(body.show_expenses);
+  if (normalizedShowExpenses.error) {
+    return res.status(400).json({ error: normalizedShowExpenses.error });
+  }
+
   const parameterValues =
     body.parameters && typeof body.parameters === "object" && !Array.isArray(body.parameters)
       ? body.parameters
@@ -5142,6 +5434,54 @@ export async function updateShow(req, res) {
             item.equipmentId,
             item.quantity,
             item.priceCents,
+          ]
+        );
+      }
+    }
+
+    const showExpenses = normalizedShowExpenses.expenses;
+
+    if (showExpenses) {
+      const receiptMediaUploadIds = [...new Set(showExpenses.map((expense) => expense.receiptMediaUploadId).filter(Boolean))];
+      if (receiptMediaUploadIds.length > 0) {
+        const receiptMediaResult = await client.query(
+          `
+            select id
+            from media_uploads
+            where show_id = $1
+              and id = any($2::uuid[])
+          `,
+          [showId, receiptMediaUploadIds]
+        );
+
+        if (receiptMediaResult.rowCount !== receiptMediaUploadIds.length) {
+          await client.query("rollback");
+          return res.status(400).json({ error: "invalid_show_expense_receipt_media_upload_id" });
+        }
+      }
+
+      await client.query(`delete from show_expenses where show_id = $1`, [showId]);
+
+      for (const expense of showExpenses) {
+        await client.query(
+          `
+            insert into show_expenses (
+              show_id,
+              name,
+              amount_cents,
+              is_reimbursable,
+              receipt_media_upload_id,
+              sort_order
+            )
+            values ($1, $2, $3, $4, $5, $6)
+          `,
+          [
+            showId,
+            expense.name,
+            expense.amountCents,
+            expense.isReimbursable,
+            expense.receiptMediaUploadId,
+            expense.sortOrder,
           ]
         );
       }
