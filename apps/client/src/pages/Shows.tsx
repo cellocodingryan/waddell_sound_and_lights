@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Archive, CalendarDays, ClipboardList, Clock, Loader2, MapPin, Pencil, Plus, ReceiptText, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
+import { CalendarDays, ClipboardList, Clock, Loader2, MapPin, Pencil, Plus, ReceiptText, RotateCcw, Trash2, Upload, UserRound } from "lucide-react";
 import { useAuth } from "../AuthContext";
-import { useCompressionJobs, type CompressionJob } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
 
 type ShowView = "quotes" | "upcoming" | "past" | "cancelled" | "deleted";
@@ -102,14 +101,6 @@ function formatCurrencyFromCents(cents: number | null | undefined) {
   }).format((cents ?? 0) / 100);
 }
 
-function formatFileSize(value: number | null | undefined) {
-  if (!value || value < 1) return "0 B";
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
-  return `${(value / 1024 / 1024 / 1024).toFixed(1)} GB`;
-}
-
 function numberFromDb(value: string | number | null | undefined) {
   if (value == null || value === "") return 0;
   const number = Number(value);
@@ -124,40 +115,6 @@ function totalCentsForShow(show: ShowRow) {
   const subtotalCents = Number(show.subtotal_override_cents);
   const discountPercent = Math.min(Math.max(numberFromDb(show.discount_percent), 0), 100);
   return Math.max(subtotalCents - Math.round(subtotalCents * (discountPercent / 100)), 0);
-}
-
-function compressionJobFromResponse(data: Record<string, unknown>) {
-  const startedJob = data.compression_job as CompressionJob | undefined;
-  if (startedJob?.id) {
-    return startedJob;
-  }
-
-  if (data.summary) {
-    return {
-      id: "completed",
-      status: "completed",
-      total: Number((data.summary as { total?: unknown }).total ?? 0),
-      completed: Number((data.summary as { total?: unknown }).total ?? 0),
-      summary: data.summary as CompressionJob["summary"],
-      error: null,
-    } satisfies CompressionJob;
-  }
-
-  throw new Error("Could not start media compression.");
-}
-
-function compressionErrorMessage(data: Record<string, unknown>) {
-  if (data.error === "compression_tool_missing") {
-    const tools = Array.isArray(data.missing_tools)
-      ? data.missing_tools.filter((tool): tool is string => typeof tool === "string" && tool.trim().length > 0)
-      : [];
-    const toolText = tools.length > 0 ? tools.join(", ") : "a required compression tool";
-    return `Media compression is not available because ${toolText} is not installed on the server.`;
-  }
-
-  if (typeof data.message === "string" && data.message.trim()) return data.message;
-  if (typeof data.error === "string" && data.error.trim()) return `Could not compress media: ${data.error}`;
-  return "Could not compress media.";
 }
 
 function displayTitleForShow(show: ShowRow) {
@@ -177,12 +134,10 @@ export default function ShowsPage({ view }: { view: ShowView }) {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, loading: authLoading } = useAuth();
-  const { startTracking } = useCompressionJobs();
   const [shows, setShows] = useState<ShowRow[]>([]);
   const [showsLoading, setShowsLoading] = useState(true);
   const [actionShowId, setActionShowId] = useState<string | null>(null);
   const [clockingShowId, setClockingShowId] = useState<string | null>(null);
-  const [compressingAllMedia, setCompressingAllMedia] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -348,43 +303,6 @@ export default function ShowsPage({ view }: { view: ShowView }) {
     }
   }
 
-  async function compressAllMedia() {
-    if (!window.confirm("Compress all image and video media? PDFs and other files will be skipped.")) return;
-
-    setCompressingAllMedia(true);
-    setError(null);
-    setSavedMessage(null);
-
-    try {
-      const res = await fetch("/api/shows/media/compress", {
-        method: "POST",
-        credentials: "include",
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        setError(compressionErrorMessage(data));
-        return;
-      }
-
-      const startedJob = data.compression_job as CompressionJob | undefined;
-      if (startedJob?.id) {
-        startTracking(startedJob);
-        setSavedMessage(`Compression queued for ${startedJob.total} file${startedJob.total === 1 ? "" : "s"}.`);
-        return;
-      }
-      const job = compressionJobFromResponse(data);
-      const summary = job.summary ?? {};
-      setSavedMessage(
-        `Compressed ${summary.compressed ?? 0} file${summary.compressed === 1 ? "" : "s"} and saved ${formatFileSize(summary.saved_bytes ?? 0)}.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to reach the server.");
-    } finally {
-      setCompressingAllMedia(false);
-    }
-  }
-
   return (
     <div className="min-h-screen bg-black px-3 pb-10 pt-8 text-white sm:px-4 md:px-6 md:pb-12">
       <main className="mx-auto max-w-7xl">
@@ -403,22 +321,6 @@ export default function ShowsPage({ view }: { view: ShowView }) {
 
           <div className="flex flex-col gap-2.5 sm:items-end md:gap-3">
             <div className="flex flex-wrap gap-2 sm:justify-end">
-              <Link
-                to="/shows/media/auto-match"
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white/80 transition hover:border-white/40 hover:text-white md:gap-2 md:rounded-xl md:px-3 md:py-2 md:text-sm"
-              >
-                <Upload className="h-4 w-4" />
-                Auto-match media
-              </Link>
-              <button
-                type="button"
-                onClick={() => void compressAllMedia()}
-                disabled={compressingAllMedia}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60 md:gap-2 md:rounded-xl md:px-3 md:py-2 md:text-sm"
-              >
-                {compressingAllMedia ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
-                Compress media
-              </button>
               <Link
                 to="/shows/import"
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white/80 transition hover:border-white/40 hover:text-white md:gap-2 md:rounded-xl md:px-3 md:py-2 md:text-sm"

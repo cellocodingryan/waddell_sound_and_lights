@@ -6,6 +6,7 @@ import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "
 import { SavedToast } from "../components/SavedToast";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
+type ShowImportance = "setup_support" | "a2" | "v1" | "l1" | "l2" | "a1" | "monitor_tech_a2" | "unimportant_stagehand" | "support_role" | "standard_support" | "featured_production" | "full_waddell_production";
 type ScheduleItemType = "load in" | "load out" | "show" | "travel day" | "prep";
 type ShowSection = "overview" | "llm" | "clients" | "media" | "eventPage" | "scheduled" | "actual" | "equipment" | "expenses" | "costs" | "parameters";
 
@@ -31,6 +32,7 @@ type ShowParameter = {
 type ShowForm = {
   title: string;
   status: ShowStatus;
+  show_importance: ShowImportance;
   client_user_ids: string[];
   venue_id: string;
   location_text: string;
@@ -332,6 +334,7 @@ type ShowResponse = {
   id: string;
   title?: string | null;
   status?: ShowStatus;
+  show_importance?: ShowImportance | null;
   client_user_ids?: string[];
   show_clients?: ClientOption[];
   venue_id?: string | null;
@@ -356,9 +359,52 @@ type ShowResponse = {
   media_uploads?: MediaUpload[];
 };
 
+const showImportanceOptions: Array<{ value: ShowImportance; label: string; description: string }> = [
+  {
+    value: "setup_support",
+    label: "Setup support",
+    description: "Setup or strike support.",
+  },
+  {
+    value: "a2",
+    label: "A2",
+    description: "Assistant audio role.",
+  },
+  {
+    value: "v1",
+    label: "V1",
+    description: "Primary video role.",
+  },
+  {
+    value: "l1",
+    label: "L1",
+    description: "Primary lighting role.",
+  },
+  {
+    value: "l2",
+    label: "L2",
+    description: "Assistant lighting role.",
+  },
+  {
+    value: "a1",
+    label: "A1",
+    description: "Primary audio role.",
+  },
+  {
+    value: "monitor_tech_a2",
+    label: "Monitor Tech/A2",
+    description: "Monitor engineer or A2 role.",
+  },
+];
+
+function showImportanceLabel(value: ShowImportance) {
+  return showImportanceOptions.find((option) => option.value === value)?.label ?? "Setup support";
+}
+
 const emptyForm: ShowForm = {
   title: "",
   status: "QUOTE",
+  show_importance: "setup_support",
   client_user_ids: [],
   venue_id: "",
   location_text: "",
@@ -1325,6 +1371,7 @@ function formFromShow(show: ShowResponse): ShowForm {
   return {
     title: show.title ?? "",
     status: show.status ?? "QUOTE",
+    show_importance: show.show_importance ?? "setup_support",
     client_user_ids: show.client_user_ids ?? [],
     venue_id: show.venue_id ?? "",
     location_text: show.location_text ?? "",
@@ -1463,6 +1510,22 @@ export default function ShowDetailPage() {
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [reportedCompressionFailureJobIds, setReportedCompressionFailureJobIds] = useState<string[]>([]);
   const returnTo = getReturnTo(location.state);
+  const showEventPageMarketingSection = location.hash === "#event-page";
+
+  useEffect(() => {
+    const hashSection = location.hash === "#media"
+      ? "media"
+      : location.hash === "#event-page"
+        ? "eventPage"
+        : null;
+    if (!hashSection) return;
+
+    setExpandedSections((current) => ({ ...current, [hashSection]: true }));
+    window.setTimeout(() => {
+      document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });
+    }, 0);
+  }, [location.hash]);
+
   const equipmentCostCents = useMemo(() => (
     form.show_equipment_items.reduce((total, item) => {
       const quantity = Number(item.quantity) || 0;
@@ -1519,6 +1582,7 @@ export default function ShowDetailPage() {
   const overviewSummary = compactSummary([
     form.title || "Untitled show",
     form.status,
+    showImportanceLabel(form.show_importance),
     selectedVenue?.name || form.location_text || "Location TBD",
   ].filter(Boolean).join(" · "));
   const llmSummary = pendingParsedQuote
@@ -3477,6 +3541,24 @@ export default function ShowDetailPage() {
                 </select>
               </label>
 
+              <label className="text-sm text-white/75 md:col-span-2">
+                Importance
+                <select
+                  value={form.show_importance}
+                  onChange={(event) => updateField("show_importance", event.target.value as ShowImportance)}
+                  className={fieldClass()}
+                >
+                  {showImportanceOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="mt-1 block text-xs text-white/45">
+                  {showImportanceOptions.find((option) => option.value === form.show_importance)?.description}
+                </span>
+              </label>
+
               <div className="text-sm text-white/75">
                 <div className="flex items-center justify-between gap-3">
                   <span>Venue</span>
@@ -4031,12 +4113,13 @@ export default function ShowDetailPage() {
               </div>
             )}
 
-            <CollapsibleSection
-              title="Media"
-              summary={mediaSummary}
-              open={expandedSections.media}
-              onToggle={() => toggleSection("media")}
-            >
+            <div id="media" className="scroll-mt-24">
+              <CollapsibleSection
+                title="Media"
+                summary={mediaSummary}
+                open={expandedSections.media}
+                onToggle={() => toggleSection("media")}
+              >
             <div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -4092,7 +4175,7 @@ export default function ShowDetailPage() {
                     {showOriginalAndCompressedMedia ? "Show display media" : "Show originals + compressed"}
                   </button>
                   <Link
-                    to="/shows/media/auto-match"
+                    to="/media-marketing/auto-match"
                     className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
                   >
                     <Clock className="h-4 w-4" />
@@ -4266,14 +4349,17 @@ export default function ShowDetailPage() {
                 </div>
               )}
             </div>
-            </CollapsibleSection>
+              </CollapsibleSection>
+            </div>
 
-            <CollapsibleSection
-              title="Event Page"
-              summary={eventPageSummary}
-              open={expandedSections.eventPage}
-              onToggle={() => toggleSection("eventPage")}
-            >
+            {showEventPageMarketingSection && (
+              <div id="event-page" className="scroll-mt-24">
+                <CollapsibleSection
+                  title="Event Page"
+                  summary={eventPageSummary}
+                  open={expandedSections.eventPage}
+                  onToggle={() => toggleSection("eventPage")}
+                >
               <div>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
@@ -4546,7 +4632,9 @@ export default function ShowDetailPage() {
                   </div>
                 )}
               </div>
-            </CollapsibleSection>
+                </CollapsibleSection>
+              </div>
+            )}
 
             <CollapsibleSection
               title="Scheduled Events"

@@ -15,6 +15,7 @@ import {
   restoreShow,
   sendShowDocument,
   updateShow,
+  updateShowMarketing,
 } from "./shows.controller.js";
 import {
   auditDuplicateShowMedia,
@@ -91,6 +92,7 @@ showsRouter.get("/:id/media/:mediaId/download", requireAuth, serveShowMedia);
 showsRouter.post("/:id/media/:mediaId/compress", requireAuth, compressSingleShowMedia);
 showsRouter.delete("/:id/media/:mediaId", requireAuth, deleteShowMedia);
 showsRouter.post("/:id/labor-clock", requireAuth, clockShowLabor);
+showsRouter.patch("/:id/marketing", requireAuth, updateShowMarketing);
 showsRouter.patch("/:id", requireAuth, updateShow);
 showsRouter.patch("/:id/restore", requireAuth, restoreShow);
 showsRouter.delete("/:id/permanent", requireAuth, permanentlyDeleteShow);

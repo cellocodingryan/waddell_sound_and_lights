@@ -26,6 +26,8 @@ const ShowDetail = lazy(() => import('./pages/ShowDetail.tsx'));
 const ShowDocument = lazy(() => import('./pages/ShowDocument.tsx'));
 const ShowImport = lazy(() => import('./pages/ShowImport.tsx'));
 const AutoMatchMedia = lazy(() => import('./pages/AutoMatchMedia.tsx'));
+const MediaMarketing = lazy(() => import('./pages/MediaMarketing.tsx'));
+const MediaMarketingShow = lazy(() => import('./pages/MediaMarketingShow.tsx'));
 const AddQuote = lazy(() => import('./pages/AddQuote.tsx'));
 const Settings = lazy(() => import('./pages/Settings.tsx'));
 const Analytics = lazy(() => import('./pages/Analytics.tsx'));
@@ -72,7 +74,10 @@ const router = createBrowserRouter([
       { path: 'cancelled-shows', element: withSuspense(<Shows view="cancelled" />) },
       { path: 'deleted-shows', element: withSuspense(<Shows view="deleted" />) },
       { path: 'shows/import', element: withSuspense(<ShowImport />) },
-      { path: 'shows/media/auto-match', element: withSuspense(<AutoMatchMedia />) },
+      { path: 'media-marketing', element: withSuspense(<MediaMarketing />) },
+      { path: 'media-marketing/shows/:id', element: withSuspense(<MediaMarketingShow />) },
+      { path: 'media-marketing/auto-match', element: withSuspense(<AutoMatchMedia />) },
+      { path: 'shows/media/auto-match', element: <Navigate to="/media-marketing/auto-match" replace /> },
       { path: 'shows/new', element: withSuspense(<AddQuote />) },
       { path: 'shows/:id', element: withSuspense(<ShowDetail />) },
       { path: 'shows/:id/document', element: withSuspense(<ShowDocument />) },
@@ -93,7 +98,8 @@ const router = createBrowserRouter([
       { path: 'CancelledShows', element: <Navigate to="/cancelled-shows" replace /> },
       { path: 'DeletedShows', element: <Navigate to="/deleted-shows" replace /> },
       { path: 'ImportShows', element: <Navigate to="/shows/import" replace /> },
-      { path: 'AutoMatchMedia', element: <Navigate to="/shows/media/auto-match" replace /> },
+      { path: 'MediaMarketing', element: <Navigate to="/media-marketing" replace /> },
+      { path: 'AutoMatchMedia', element: <Navigate to="/media-marketing/auto-match" replace /> },
       { path: 'AddQuote', element: <Navigate to="/shows/new" replace /> },
       { path: 'Settings', element: <Navigate to="/settings" replace /> },
       { path: 'Analytics', element: <Navigate to="/analytics" replace /> },

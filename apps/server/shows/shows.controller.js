@@ -13,6 +13,7 @@ import {
   restoreShow as restoreShowFromLegacyController,
   sendShowDocument as sendShowDocumentFromLegacyController,
   updateShow as updateShowFromLegacyController,
+  updateShowMarketing as updateShowMarketingFromLegacyController,
 } from "../quote/quotes.controller.js";
 
 export async function listShows(req, res) {
@@ -57,6 +58,10 @@ export async function clockShowLabor(req, res) {
 
 export async function updateShow(req, res) {
   return updateShowFromLegacyController(req, res);
+}
+
+export async function updateShowMarketing(req, res) {
+  return updateShowMarketingFromLegacyController(req, res);
 }
 
 export async function restoreShow(req, res) {

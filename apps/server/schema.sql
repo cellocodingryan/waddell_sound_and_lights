@@ -220,6 +220,9 @@ alter table shows
   add column if not exists location_text text;
 
 alter table shows
+  add column if not exists show_importance text not null default 'setup_support';
+
+alter table shows
   add column if not exists updated_at timestamptz not null default now();
 
 alter table shows
@@ -257,6 +260,26 @@ alter table shows
 alter table shows
   add constraint shows_paid_amount_cents_check
   check (paid_amount_cents >= 0);
+
+alter table shows
+  drop constraint if exists shows_show_importance_check;
+
+alter table shows
+  add constraint shows_show_importance_check
+  check (show_importance in (
+    'setup_support',
+    'a2',
+    'v1',
+    'l1',
+    'l2',
+    'a1',
+    'monitor_tech_a2',
+    'unimportant_stagehand',
+    'support_role',
+    'standard_support',
+    'featured_production',
+    'full_waddell_production'
+  ));
 
 create table if not exists show_clients (
   show_id uuid not null references shows(id) on delete cascade,

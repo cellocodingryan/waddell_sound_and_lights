@@ -29,6 +29,20 @@ const mediaUploadRoot = process.env.MEDIA_UPLOAD_DIR || defaultMediaUploadRoot;
 const allowedService = new Set(["sound", "lighting", "both"]);
 const allowedPkg = new Set(["essentials", "lights-sound", "showcase", "custom"]);
 const allowedShowStatus = new Set(["QUOTE", "CONFIRMED", "CANCELLED"]);
+const allowedShowImportance = new Set([
+  "setup_support",
+  "a2",
+  "v1",
+  "l1",
+  "l2",
+  "a1",
+  "monitor_tech_a2",
+  "unimportant_stagehand",
+  "support_role",
+  "standard_support",
+  "featured_production",
+  "full_waddell_production",
+]);
 const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "travel day", "prep"]);
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const localLlmBaseUrl = process.env.LOCAL_LLM_BASE_URL || "http://localhost:8080";
@@ -3660,6 +3674,7 @@ export async function listShows(req, res) {
           s.id,
           s.title,
           s.status,
+          s.show_importance,
           s.location_text,
           s.subtotal_override_cents,
           s.discount_percent,
@@ -3680,6 +3695,11 @@ export async function listShows(req, res) {
           coalesce(params.event_date, schedule.first_schedule_date) as event_date,
           coalesce(schedule_actuals.has_schedule_without_actual_time, false) as has_schedule_without_actual_time,
           coalesce(sent_documents.has_sent_invoice, false) as has_sent_invoice,
+          ep.id as event_page_id,
+          ep.slug as event_page_slug,
+          ep.title as event_page_title,
+          coalesce(ep.is_published, false) as event_page_is_published,
+          ep.published_at as event_page_published_at,
           (
             coalesce(schedule_actuals.scheduled_event_count, 0) > 0
             and coalesce(schedule_actuals.all_scheduled_events_have_actual_times, false)
@@ -3692,6 +3712,7 @@ export async function listShows(req, res) {
         left join first_schedule on first_schedule.show_id = s.id
         left join schedule_actuals on schedule_actuals.show_id = s.id
         left join sent_documents on sent_documents.show_id = s.id
+        left join event_pages ep on ep.show_id = s.id
         where ${whereByView[view]}
         order by ${orderByView[view]}
       `
@@ -4252,6 +4273,7 @@ export async function createShow(req, res) {
   const body = req.body ?? {};
   const title = cleanText(body.title) || null;
   const status = cleanText(body.status) || "QUOTE";
+  const showImportance = cleanText(body.show_importance) || "setup_support";
   const locationText = cleanText(body.location_text) || null;
   const venueId = cleanText(body.venue_id) || null;
   const clientUserIds = normalizeClientUserIds(body.client_user_ids);
@@ -4259,6 +4281,10 @@ export async function createShow(req, res) {
 
   if (!allowedShowStatus.has(status)) {
     return res.status(400).json({ error: "invalid_status" });
+  }
+
+  if (!allowedShowImportance.has(showImportance)) {
+    return res.status(400).json({ error: "invalid_show_importance" });
   }
 
   if (normalizedScheduleItems.error) {
@@ -4283,14 +4309,15 @@ export async function createShow(req, res) {
         insert into shows (
           title,
           status,
+          show_importance,
           location_text,
           client_user_id,
           venue_id
         )
-        values ($1, $2, $3, $4, $5)
+        values ($1, $2, $3, $4, $5, $6)
         returning id
       `,
-      [title, status, locationText, clientUserIds[0] ?? null, venueId]
+      [title, status, showImportance, locationText, clientUserIds[0] ?? null, venueId]
     );
     await replaceShowClients(client, result.rows[0].id, clientUserIds);
 
@@ -4452,6 +4479,7 @@ async function selectShowById(showId) {
           s.id,
           s.title,
           s.status,
+          s.show_importance,
           s.venue_id,
           s.location_text,
           s.subtotal_override_cents,
@@ -5078,6 +5106,7 @@ export async function updateShow(req, res) {
   const body = req.body ?? {};
   const title = cleanText(body.title) || null;
   const status = cleanText(body.status);
+  const showImportance = cleanText(body.show_importance) || "setup_support";
   const locationText = cleanText(body.location_text) || null;
   const venueId = cleanText(body.venue_id) || null;
   const clientUserIds = normalizeClientUserIds(body.client_user_ids);
@@ -5088,6 +5117,10 @@ export async function updateShow(req, res) {
 
   if (!allowedShowStatus.has(status)) {
     return res.status(400).json({ error: "invalid_status" });
+  }
+
+  if (!allowedShowImportance.has(showImportance)) {
+    return res.status(400).json({ error: "invalid_show_importance" });
   }
 
   if (subtotalOverrideCents === undefined) {
@@ -5148,6 +5181,7 @@ export async function updateShow(req, res) {
         set
           title = $2,
           status = $3,
+          show_importance = $11,
           location_text = $4,
           venue_id = $5,
           client_user_id = $8,
@@ -5170,6 +5204,7 @@ export async function updateShow(req, res) {
         clientUserIds[0] ?? null,
         paidAmountCents,
         paidInFull,
+        showImportance,
       ]
     );
 
@@ -5519,5 +5554,33 @@ export async function updateShow(req, res) {
     return res.status(500).json({ error: "server_error" });
   } finally {
     client.release();
+  }
+}
+
+export async function updateShowMarketing(req, res) {
+  const showId = cleanText(req.params.id);
+  const showImportance = cleanText(req.body?.show_importance) || "setup_support";
+
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+  if (!allowedShowImportance.has(showImportance)) {
+    return res.status(400).json({ error: "invalid_show_importance" });
+  }
+
+  try {
+    const result = await pool.query(
+      `
+        update shows
+        set show_importance = $2, updated_at = now()
+        where id = $1
+        returning id, show_importance
+      `,
+      [showId, showImportance]
+    );
+
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ show: result.rows[0] });
+  } catch (err) {
+    logRequestError(req, err, "Updating show marketing failed");
+    return res.status(500).json({ error: "server_error" });
   }
 }

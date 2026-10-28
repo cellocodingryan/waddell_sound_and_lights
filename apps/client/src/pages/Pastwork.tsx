@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { WORK_ITEMS, TAGS, ROLES, type WorkItem } from "../data/past_work";
 
 type WorkTag = WorkItem["tags"][number];
+type ShowImportance = "setup_support" | "a2" | "v1" | "l1" | "l2" | "a1" | "monitor_tech_a2" | "unimportant_stagehand" | "support_role" | "standard_support" | "featured_production" | "full_waddell_production";
 
 type EventPageListItem = {
   id: string;
@@ -17,6 +18,7 @@ type EventPageListItem = {
   services_provided: string[];
   summary: string | null;
   media_upload_ids: string[];
+  show_importance: ShowImportance;
   published_at: string | null;
   updated_at: string;
 };
@@ -35,8 +37,26 @@ type DisplayWork =
       href: string;
       eventType: string;
       services: string[];
+      importanceRank: number;
     };
+type EventDisplayWork = Extract<DisplayWork, { kind: "event" }>;
 type StaticDisplayWork = Extract<DisplayWork, { kind: "static" }>;
+
+const showImportanceRank: Record<ShowImportance, number> = {
+  setup_support: 1,
+  a2: 2,
+  v1: 3,
+  l2: 3,
+  l1: 4,
+  monitor_tech_a2: 5,
+  a1: 6,
+  unimportant_stagehand: 1,
+  support_role: 2,
+  standard_support: 3,
+  featured_production: 4,
+  full_waddell_production: 5,
+};
+const pastWorkImportanceThreshold = showImportanceRank.v1;
 
 function inferEventTags(page: EventPageListItem): WorkTag[] {
   const text = `${page.event_type} ${page.services_provided.join(" ")}`.toLowerCase();
@@ -56,7 +76,7 @@ function yearFromDate(value: string | null) {
   return Number.isFinite(year) ? year : new Date().getFullYear();
 }
 
-function eventPageToDisplayWork(page: EventPageListItem): DisplayWork {
+function eventPageToDisplayWork(page: EventPageListItem): EventDisplayWork {
   const location = [page.venue_name, [page.city, page.state].filter(Boolean).join(", ")]
     .filter(Boolean)
     .join(" in ");
@@ -74,6 +94,7 @@ function eventPageToDisplayWork(page: EventPageListItem): DisplayWork {
     href: `/events/${page.slug}`,
     eventType: page.event_type,
     services: page.services_provided,
+    importanceRank: showImportanceRank[page.show_importance ?? "setup_support"] ?? showImportanceRank.setup_support,
   };
 }
 
@@ -107,7 +128,10 @@ export default function WorkPage() {
 
   const workItems = useMemo<DisplayWork[]>(() => {
     const staticWork = WORK_ITEMS.map((item) => ({ ...item, kind: "static" as const }));
-    const publishedWork = eventPages.map(eventPageToDisplayWork);
+    const publishedWork = eventPages
+      .map(eventPageToDisplayWork)
+      .filter((item) => item.importanceRank >= pastWorkImportanceThreshold)
+      .sort((a, b) => b.importanceRank - a.importanceRank || b.year - a.year);
     return [...publishedWork, ...staticWork];
   }, [eventPages]);
 

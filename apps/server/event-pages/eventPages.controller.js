@@ -950,6 +950,7 @@ function eventPageShape(row, media = [], socialPosts = null) {
     media_upload_ids: row.media_upload_ids || [],
     social_posts: socialPosts ?? buildSocialPostsFromPayload(socialPostsPagePayload(row)),
     ai_writing_notes: cleanLongText(row.ai_writing_notes, 1000),
+    show_importance: row.show_importance || "setup_support",
     is_published: Boolean(row.is_published),
     published_at: row.published_at,
     created_at: row.created_at,
@@ -1062,10 +1063,11 @@ function draftWritingNotesFromContext(context) {
 async function selectEventPageBySlug(slug, { publishedOnly = true } = {}) {
   const result = await pool.query(
     `
-      select *
-      from event_pages
-      where slug = $1
-        and ($2::boolean = false or is_published = true)
+      select ep.*, s.show_importance
+      from event_pages ep
+      left join shows s on s.id = ep.show_id
+      where ep.slug = $1
+        and ($2::boolean = false or ep.is_published = true)
       limit 1
     `,
     [slug, publishedOnly]
@@ -1560,10 +1562,28 @@ export async function listPublishedEventPages(req, res) {
   try {
     const result = await pool.query(
       `
-        select *
-        from event_pages
-        where is_published = true
-        order by published_at desc nulls last, updated_at desc
+        select ep.*, s.show_importance
+        from event_pages ep
+        left join shows s on s.id = ep.show_id
+        where ep.is_published = true
+        order by
+          case s.show_importance
+            when 'a1' then 7
+            when 'monitor_tech_a2' then 6
+            when 'l1' then 5
+            when 'l2' then 4
+            when 'v1' then 3
+            when 'a2' then 2
+            when 'setup_support' then 1
+            when 'full_waddell_production' then 5
+            when 'featured_production' then 4
+            when 'standard_support' then 3
+            when 'support_role' then 2
+            when 'unimportant_stagehand' then 1
+            else 3
+          end desc,
+          ep.published_at desc nulls last,
+          ep.updated_at desc
         limit 200
       `
     );
