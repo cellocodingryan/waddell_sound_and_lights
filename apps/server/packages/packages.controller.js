@@ -1,6 +1,6 @@
 import { pool } from "../db/pool.js";
 import { logRequestError } from "../utils/logging.js";
-import { findInventoryStockConflicts, resolveShowInventory } from "../../shared/inventory.js";
+import { findInventoryStockConflicts, resolveShowInventory } from "../inventory/inventoryMath.js";
 import {
   cleanText,
   getPackageItemPriceSum,

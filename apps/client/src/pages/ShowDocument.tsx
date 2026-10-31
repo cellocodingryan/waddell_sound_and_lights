@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Loader2, Mail, Printer } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { OWNER_NAME } from "../config/site";
-import { getDocumentDisplayLines, type DocumentLine } from "../../../shared/documents.js";
+import { getDocumentDisplayLines, type DocumentLine } from "../utils/documents";
 
 type DocumentType = "quote" | "invoice" | "contract";
 

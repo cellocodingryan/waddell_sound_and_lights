@@ -31,7 +31,7 @@ import { useAuth } from "../AuthContext";
 import InventoryRelationsEditor, { type InventoryRelationForm } from "../components/InventoryRelationsEditor";
 import InventoryVerificationModal from "../components/InventoryVerificationModal";
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
-import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../../../shared/inventory.js";
+import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../utils/inventory";
 
 type CalendarStatus = {
   configured: boolean;

@@ -4,7 +4,7 @@ import { Archive, ArrowLeft, Check, ChevronDown, Clipboard, Clock, Download, Ext
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
-import { findInventoryStockConflicts, resolveShowInventory, type InventoryRecord, type InventoryRelation, type InventoryStockConflict, type PackingItem } from "../../../shared/inventory.js";
+import { findInventoryStockConflicts, resolveShowInventory, type InventoryRecord, type InventoryRelation, type InventoryStockConflict, type PackingItem } from "../utils/inventory";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
 type ShowImportance = "setup_support" | "a2" | "v1" | "l1" | "l2" | "a1" | "monitor_tech_a2" | "unimportant_stagehand" | "support_role" | "standard_support" | "featured_production" | "full_waddell_production";

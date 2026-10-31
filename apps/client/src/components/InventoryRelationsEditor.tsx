@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { getContainerStockUsage } from "../../../shared/inventory.js";
+import { getContainerStockUsage } from "../utils/inventory";
 
 export type InventoryRelationForm = { inventory_item_id: string; quantity: string };
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findContainerStockConflict, findInventoryStockConflicts, getContainerStockUsage, resolveShowInventory } from "./inventory.js";
+import { findContainerStockConflict, findInventoryStockConflicts, getContainerStockUsage, resolveShowInventory } from "./inventoryMath.js";
 
 const relation = (id, quantity = 1) => ({ inventory_item_id: id, quantity });
 const inventory = [

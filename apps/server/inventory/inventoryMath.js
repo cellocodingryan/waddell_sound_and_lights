@@ -40,7 +40,7 @@ export function findInventoryStockConflicts(requirements, inventory) {
   });
 }
 
-// Both the show editor and API use the same quantity expansion rules.
+// Expand package items, linked gear, and container contents for a show.
 export function resolveShowInventory(lines, inventory, packages) {
   const items = new Map(inventory.map((item) => [item.id, item]));
   const packageById = new Map(packages.map((item) => [item.id, item]));

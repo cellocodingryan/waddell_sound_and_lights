@@ -17,8 +17,8 @@ import { assessGarbageSpam } from "../contact/spamFilter.js";
 import { sendAdminNotification } from "../email/adminNotifications.js";
 import { sendEmail } from "../email/sendEmail.js";
 import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCalendar.sync.js";
-import { findInventoryStockConflicts, resolveShowInventory } from "../../shared/inventory.js";
-import { getDocumentDisplayLines } from "../../shared/documents.js";
+import { findInventoryStockConflicts, resolveShowInventory } from "../inventory/inventoryMath.js";
+import { getDocumentDisplayLines } from "../shows/documentLines.js";
 
 const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());

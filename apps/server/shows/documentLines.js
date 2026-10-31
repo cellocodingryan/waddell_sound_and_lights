@@ -1,4 +1,4 @@
-// Pricing here changes presentation only; the agreed package total is preserved.
+// Render package pricing in server-generated documents without changing totals.
 export function getDocumentDisplayLines(lines, packagePricing = "package") {
   return lines.flatMap((line) => {
     if (packagePricing !== "items" || !line.package_items?.length) return [line];

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getDocumentDisplayLines } from "./documents.js";
+import { getDocumentDisplayLines } from "./documentLines.js";
 
 const packageLine = {
   kind: "equipment", description: "PA", quantity: 2, unit_price_cents: 10000, total_cents: 20000,
