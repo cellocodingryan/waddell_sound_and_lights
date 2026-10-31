@@ -14,7 +14,20 @@ Open `http://localhost:4320`.
 
 ## Desktop Launcher
 
-For daily use without a terminal, open:
+After cloning or moving the repository, install (or reinstall) the Ubuntu
+launcher from the app's current location:
+
+```bash
+apps/klassic-clickup-autofill/install-ubuntu-launcher.sh
+```
+
+The installer records the current absolute app directory in the installed
+launchers, so they continue to work regardless of where the repository lives.
+For daily use without a terminal, open the installed launcher from Ubuntu
+Applications or the desktop.
+
+To launch the source shortcut directly instead, set
+`KLASSIC_CLICKUP_AUTOFILL_DIR` to the app's absolute directory before opening:
 
 ```text
 apps/klassic-clickup-autofill/Klassic ClickUp Autofill.desktop

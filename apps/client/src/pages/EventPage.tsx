@@ -94,7 +94,7 @@ export default function EventPage() {
     );
   }
 
-  const heroImage = page.media[0]?.view_url;
+  const heroMedia = page.media[0];
   const pagePath = `/events/${page.slug}`;
   const placeLabel = [page.city, page.state].filter(Boolean).join(", ");
   const fullLocationLabel = locationLabel(page);
@@ -122,8 +122,10 @@ export default function EventPage() {
       />
 
       <header className="relative min-h-[82vh] overflow-hidden">
-        {heroImage ? (
-          <img src={heroImage} alt={`${page.title} event production`} className="absolute inset-0 h-full w-full object-cover" />
+        {heroMedia?.mime_type.startsWith("video/") ? (
+          <video src={heroMedia.view_url} autoPlay muted loop playsInline className="absolute inset-0 h-full w-full object-cover" />
+        ) : heroMedia ? (
+          <img src={heroMedia.view_url} alt={`${page.title} event production`} className="absolute inset-0 h-full w-full object-cover" />
         ) : (
           <div className="absolute inset-0 bg-neutral-900" />
         )}
@@ -199,7 +201,11 @@ export default function EventPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               {page.media.slice(0, 10).map((media, index) => (
                 <figure key={media.id} className={index === 0 ? "sm:col-span-2" : ""}>
-                  <img src={media.view_url} alt={`${page.title} photo ${index + 1}`} className="aspect-video w-full rounded-lg object-cover" loading={index === 0 ? "eager" : "lazy"} />
+                  {media.mime_type.startsWith("video/") ? (
+                    <video src={media.view_url} controls preload="metadata" className="aspect-video w-full rounded-lg object-cover" />
+                  ) : (
+                    <img src={media.view_url} alt={`${page.title} photo ${index + 1}`} className="aspect-video w-full rounded-lg object-cover" loading={index === 0 ? "eager" : "lazy"} />
+                  )}
                 </figure>
               ))}
               {page.media.length === 0 && (

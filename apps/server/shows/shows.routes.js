@@ -39,6 +39,8 @@ import {
   serveShowMedia,
   uploadShowMediaChunk,
   uploadShowMedia,
+  updateShowMediaPublicApproval,
+  updateShowMediaSocialApproval,
 } from "./media.controller.js";
 import {
   deleteShowEventPage,
@@ -90,6 +92,8 @@ showsRouter.delete("/:id/media/uncompressed", requireAuth, removeUncompressedSho
 showsRouter.get("/:id/media/:mediaId/content", requireAuth, serveShowMedia);
 showsRouter.get("/:id/media/:mediaId/download", requireAuth, serveShowMedia);
 showsRouter.post("/:id/media/:mediaId/compress", requireAuth, compressSingleShowMedia);
+showsRouter.patch("/:id/media/:mediaId/public", requireAuth, updateShowMediaPublicApproval);
+showsRouter.patch("/:id/media/:mediaId/social", requireAuth, updateShowMediaSocialApproval);
 showsRouter.delete("/:id/media/:mediaId", requireAuth, deleteShowMedia);
 showsRouter.post("/:id/labor-clock", requireAuth, clockShowLabor);
 showsRouter.patch("/:id/marketing", requireAuth, updateShowMarketing);

@@ -1,3 +1,5 @@
+import { sendChatCompletion } from "../llm/chatCompletion.js";
+import { buildPromptMessages } from "../llm/promptTemplates.js";
 // src/api/quotes.controller.js
 import { execFile } from "child_process";
 import { readFileSync } from "fs";
@@ -47,37 +49,7 @@ const allowedScheduleItemTypes = new Set(["load in", "load out", "show", "travel
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const localLlmBaseUrl = process.env.LOCAL_LLM_BASE_URL || "http://localhost:8080";
 const llmLogPreviewChars = 800;
-const quoteParseTemplate = {
-  title: null,
-  location_text: null,
-  venue_id: null,
-  venue_name: null,
-  suggested_new_venue: null,
-  status: null,
-  starts_at: null,
-  ends_at: null,
-  notes: null,
-};
-const showUpdateParseTemplate = {
-  title: null,
-  location_text: null,
-  venue_id: null,
-  venue_name: null,
-  suggested_new_venue: null,
-  status: null,
-  schedule_action: "none",
-  target_schedule_index: null,
-  item_type: null,
-  starts_at: null,
-  ends_at: null,
-  notes: null,
-};
-const venueMatchTemplate = {
-  venue_id: null,
-  venue_name: null,
-  confidence: "none",
-  reason: null,
-};
+
 
 async function quoteCreationLlmModel() {
   return getLlmModelForWorkflow("quote_creation");
@@ -484,46 +456,22 @@ async function matchVenueWithLlm(locationText, possibleVenues = [], model = null
   const venueText = normalizeParsedLocationText(locationText);
   if (!venueText || !Array.isArray(possibleVenues) || possibleVenues.length === 0) return null;
 
-  const systemPrompt = [
-    "You match a parsed venue/location text to one existing venue for an AV production company.",
-    "Return only a JSON object. Do not include markdown, comments, explanations, or extra keys.",
-    "Use this exact JSON shape:",
-    JSON.stringify(venueMatchTemplate),
-    "Choose an existing venue only when it is clearly the same place by name, nickname, abbreviation, or address.",
-    "If the parsed venue is a different real venue, or you are not confident, return venue_id null, venue_name null, confidence none.",
-    "Do not choose the nearest-looking venue. Do not guess.",
-    "For example, parsed venue 'capital one arena' is not the same place as 'Gaylord National Harbor'.",
-    "For example, parsed venue 'gaylord' can match 'Gaylord National Harbor' when that venue is in the list.",
-  ].join(" ");
-
-  const llmRes = await fetch(`${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: selectedModel,
-      temperature: 0,
-      max_tokens: 250,
-      messages: [
-        { role: "system", content: systemPrompt },
-        {
-          role: "user",
-          content: [
-            "Parsed venue/location text:",
-            venueText,
-            "Possible existing venues:",
-            JSON.stringify(possibleVenues.map((venue) => ({
-              venue_id: venue.id,
-              venue_name: venue.name,
-              address_line1: venue.address_line1,
-              city: venue.city,
-              state: venue.state,
-              postal_code: venue.postal_code,
-            }))),
-            "Output JSON template:",
-            JSON.stringify(venueMatchTemplate),
-          ].join("\n"),
-        },
-      ],
+  const llmRes = await sendChatCompletion({
+    baseUrl: localLlmBaseUrl,
+    workflow: "venueMatch",
+    model: selectedModel,
+    temperature: 0,
+    max_tokens: 250,
+    messages: buildPromptMessages("venueMatch", {
+      venue_text: venueText,
+      possible_venues: possibleVenues.map((venue) => ({
+        venue_id: venue.id,
+        venue_name: venue.name,
+        address_line1: venue.address_line1,
+        city: venue.city,
+        state: venue.state,
+        postal_code: venue.postal_code,
+      })),
     }),
   });
 
@@ -3922,56 +3870,20 @@ export async function parseQuoteDescription(req, res) {
 async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
   const model = await quoteCreationLlmModel();
   const now = new Date();
-  const systemPrompt = [
-    "You extract event show quote details for an AV production company.",
-    "Return only a JSON object. Do not include markdown, comments, explanations, or extra keys.",
-    "Use this exact JSON shape and fill only what the text clearly provides:",
-    JSON.stringify(quoteParseTemplate),
-    "Unknown or unstated values must stay null. It is correct for most fields to be null.",
-    "Allowed status values are QUOTE, CONFIRMED, CANCELLED, or null.",
-    "Use status only when the text clearly says quote, confirmed, or cancelled; otherwise use null.",
-    "A date by itself is not a location. If the text is only availability/date wording like 'are you free Aug 14th', leave location_text null.",
-    "location_text should be the venue name only; strip leading wording like at, at the, in, or the. For 'this is at the gaylord', use 'gaylord'.",
-    "If location_text appears to match one of the possible_venues by name, nickname, or address, return that venue's exact venue_id and venue_name.",
-    "If no possible venue matches, but the text names a venue in the DMV area that you can confidently identify, set suggested_new_venue to an object with keys name, address_line1, address_line2, city, state, postal_code, contact_name, contact_email, contact_phone. Use null/empty strings for unknown address parts.",
-    "Only suggest a new venue when the venue identity is clear. Do not invent an address for generic or ambiguous text.",
-    "For example, 'this is at the white house' should use location_text 'white house' and suggested_new_venue name 'The White House', address_line1 '1600 Pennsylvania Avenue NW', city 'Washington', state 'DC', postal_code '20500' when no existing venue matches.",
-    "For example, 'this is at the capital one arena' should use location_text 'capital one arena' and suggested_new_venue name 'Capital One Arena', address_line1 '601 F Street NW', city 'Washington', state 'DC', postal_code '20004' when no existing venue matches.",
-    "Use ISO 8601 timestamps with an explicit America/New_York offset when a date is stated.",
-    "If a date is stated without a start time, set starts_at to that date at 8:00am America/New_York.",
-    "If an end time is not stated, leave ends_at as null; never infer an end time or shift duration.",
-    "Words such as audio tech, lighting tech, full, half, lead, A1, A2, stagehand, or FOH are labor role notes, not times.",
-    "For example, 'are you free Jul 25 audio tech full at 8:30am Hotel Washington' means starts_at is Jul 25 at 8:30am, ends_at is null, location_text is Hotel Washington, and the role belongs in notes.",
-    "Use null for unknown fields. Do not invent missing information.",
-  ].join(" ");
 
-  const llmUrl = `${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`;
   const llmStartedAt = Date.now();
 
   try {
-    const llmRes = await fetch(llmUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        max_tokens: 500,
-        messages: [
-          { role: "system", content: systemPrompt },
-          {
-            role: "user",
-            content: [
-              `Current date: ${now.toISOString()}`,
-              "Local timezone: America/New_York",
-              "Output JSON template:",
-              JSON.stringify(quoteParseTemplate),
-              "Possible venues:",
-              JSON.stringify(possibleVenues),
-              "Potential show text:",
-              description,
-            ].join("\n"),
-          },
-        ],
+    const llmRes = await sendChatCompletion({
+      baseUrl: localLlmBaseUrl,
+      workflow: "quoteParse",
+      model,
+      temperature: 0,
+      max_tokens: 500,
+      messages: buildPromptMessages("quoteParse", {
+        current_date: now.toISOString(),
+        possible_venues: possibleVenues,
+        description,
       }),
     });
 
@@ -4111,70 +4023,20 @@ export async function parseShowUpdateDescription(req, res) {
     possible_venues: possibleVenues,
   };
   const now = new Date();
-  const systemPrompt = [
-    "You extract updates to an existing AV production show.",
-    "Return only a JSON object. Do not include markdown, comments, explanations, or extra keys.",
-    "Use this exact JSON shape and fill only what the text clearly provides:",
-    JSON.stringify(showUpdateParseTemplate),
-    "Unknown or unstated values must stay null, except schedule_action should stay none when there is no schedule change.",
-    "Allowed status values are QUOTE, CONFIRMED, CANCELLED, or null.",
-    "Allowed schedule_action values are add, update, none.",
-    "Allowed item_type values are load in, load out, show, travel day, prep, or null.",
-    "Use status only when the text clearly says quote, confirmed, or cancelled; otherwise use null.",
-    "A date by itself is not a location. If the text is only availability/date wording like 'are you free Aug 14th', leave location_text null.",
-    "location_text should be the venue name only; strip leading wording like at, at the, in, or the. For 'this is at the gaylord', use 'gaylord'.",
-    "If location_text appears to match one of the possible_venues by name, nickname, or address, return that venue's exact venue_id and venue_name.",
-    "If no possible venue matches, but the text names a venue in the DMV area that you can confidently identify, set suggested_new_venue to an object with keys name, address_line1, address_line2, city, state, postal_code, contact_name, contact_email, contact_phone. Use null/empty strings for unknown address parts.",
-    "Only suggest a new venue when the venue identity is clear. Do not invent an address for generic or ambiguous text.",
-    "For example, 'this is at the white house' should use location_text 'white house' and suggested_new_venue name 'The White House', address_line1 '1600 Pennsylvania Avenue NW', city 'Washington', state 'DC', postal_code '20500' when no existing venue matches.",
-    "For example, 'this is at the capital one arena' should use location_text 'capital one arena' and suggested_new_venue name 'Capital One Arena', address_line1 '601 F Street NW', city 'Washington', state 'DC', postal_code '20004' when no existing venue matches.",
-    "For example, if location_text is 'The Hall at Boro, 7704 Old National Pike, Boonsboro, MD 21713' and possible_venues contains 'The Hall', return that venue.",
-    "If no possible venue is a clear match, use null for venue_id and venue_name.",
-    "Use schedule_action update when the text refers to an existing scheduled event such as first event, first show, second event, last event, or existing load out.",
-    "Use schedule_action add when the text says another event, add event, new event, additional event, or describes a new load in, load out, travel day, prep, or show that is not an existing event.",
-    "Use schedule_action none when the text only changes overview fields.",
-    "target_schedule_index is 1-based and must match the referenced existing scheduled event; use null when adding or when no existing event is clearly referenced.",
-    "For 'first show' or 'first event', target_schedule_index is 1 unless the context makes another existing event clearly intended.",
-    "item_type must be one of load in, load out, show, travel day, prep when stated; otherwise use null.",
-    "Use ISO 8601 timestamps with an explicit America/New_York offset when a date or exact time is stated.",
-    "If a date is stated without a start time, set starts_at to that date at 8:00am America/New_York.",
-    "If the update gives a time but no date, use the referenced existing event date for updates, or the first existing scheduled event date for added events. If no context date exists, leave the timestamp null.",
-    "Phrases like 'the first show is actually at 4pm' or 'first event is at 4pm' mean update the referenced event starts_at to that time.",
-    "If an end time is not stated, leave ends_at as null; never infer an end time or shift duration.",
-    "Words such as audio tech, lighting tech, full, half, lead, A1, A2, stagehand, or FOH are labor role notes, not times.",
-    "For example, 'change the first show to start at 8:30am' means schedule_action update, target_schedule_index 1, starts_at at 8:30am on that event's existing date.",
-    "For example, 'the first show is actually at 4pm' means schedule_action update, target_schedule_index 1, starts_at at 4pm on that event's existing date, and ends_at null.",
-    "For example, 'there is another event load out starts at 5pm' means schedule_action add, item_type load out, starts_at 5pm on the first existing scheduled event date if present, and ends_at null.",
-    "Use null for unknown fields. Do not invent missing information.",
-  ].join(" ");
 
-  const llmUrl = `${localLlmBaseUrl.replace(/\/$/, "")}/v1/chat/completions`;
   const llmStartedAt = Date.now();
 
   try {
-    const llmRes = await fetch(llmUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        max_tokens: 700,
-        messages: [
-          { role: "system", content: systemPrompt },
-          {
-            role: "user",
-            content: [
-              `Current date: ${now.toISOString()}`,
-              "Local timezone: America/New_York",
-              "Output JSON template:",
-              JSON.stringify(showUpdateParseTemplate),
-              "Existing show context:",
-              JSON.stringify(showContext),
-              "Requested update text:",
-              description,
-            ].join("\n"),
-          },
-        ],
+    const llmRes = await sendChatCompletion({
+      baseUrl: localLlmBaseUrl,
+      workflow: "showUpdate",
+      model,
+      temperature: 0,
+      max_tokens: 700,
+      messages: buildPromptMessages("showUpdate", {
+        current_date: now.toISOString(),
+        show_context: showContext,
+        description,
       }),
     });
 
@@ -4763,7 +4625,9 @@ async function selectShowById(showId) {
           taken_at,
           uploaded_at,
           compressed_at,
-          compressed_from_media_upload_id
+          compressed_from_media_upload_id,
+          is_public_approved,
+          is_social_approved
         from media_uploads
         where show_id = $1
         order by coalesce(taken_at, uploaded_at) desc, uploaded_at desc

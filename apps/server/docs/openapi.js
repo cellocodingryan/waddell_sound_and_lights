@@ -33,6 +33,7 @@ const tagDescriptions = [
   { name: "Contact", description: "Public contact and email inbox endpoints" },
   { name: "Quotes", description: "Public quote request intake" },
   { name: "Shows", description: "Show management, documents, labor, and media" },
+  { name: "Marketing", description: "Read-only social post feed for external automation" },
   { name: "Inventory", description: "Inventory item management" },
   { name: "Clients", description: "Client/user records used by shows" },
   { name: "Venues", description: "Venue management" },
@@ -57,6 +58,11 @@ export const openApiSpec = {
         in: "cookie",
         name: "sid",
         description: "Express session cookie set by login/register.",
+      },
+      marketingBearerAuth: {
+        type: "http",
+        scheme: "bearer",
+        description: "Bearer token configured with MARKETING_API_KEY.",
       },
     },
     schemas: {
@@ -291,6 +297,8 @@ export const openApiSpec = {
           byte_size: { type: "integer", nullable: true },
           taken_at: { type: "string", format: "date-time", nullable: true },
           uploaded_at: { type: "string", format: "date-time" },
+          is_public_approved: { type: "boolean", description: "Whether this media is approved for public website pages." },
+          is_social_approved: { type: "boolean", description: "Whether this media is approved for social posts and the marketing API." },
           view_url: { type: "string" },
           download_url: { type: "string" },
         },
@@ -341,6 +349,45 @@ export const openApiSpec = {
         type: "object",
         description: "Generated quote, invoice, or contract document model.",
         additionalProperties: true,
+      },
+      MarketingMedia: {
+        type: "object",
+        properties: {
+          id: { type: "string", format: "uuid" },
+          filename: { type: "string" },
+          mime_type: { type: "string", example: "image/jpeg" },
+          byte_size: { type: "integer", nullable: true },
+          taken_at: { type: "string", format: "date-time", nullable: true },
+          uploaded_at: { type: "string", format: "date-time" },
+          url: { type: "string", format: "uri", description: "Bearer-protected media content URL." },
+        },
+      },
+      MarketingSocialPost: {
+        type: "object",
+        properties: {
+          id: { type: "string", format: "uuid" },
+          platform: { type: "string" },
+          post_type: { type: "string", nullable: true },
+          text: { type: "string" },
+          notes: { type: "string", nullable: true },
+          media: { type: "array", items: { $ref: "#/components/schemas/MarketingMedia" } },
+        },
+      },
+      MarketingShow: {
+        type: "object",
+        properties: {
+          id: { type: "string", format: "uuid" },
+          title: { type: "string", nullable: true },
+          slug: { type: "string" },
+          is_published: { type: "boolean" },
+          published_at: { type: "string", format: "date-time", nullable: true },
+          media: {
+            type: "array",
+            items: { $ref: "#/components/schemas/MarketingMedia" },
+            description: "Media selected as marketing-ready for this show.",
+          },
+          social_posts: { type: "array", items: { $ref: "#/components/schemas/MarketingSocialPost" } },
+        },
       },
     },
   },
@@ -466,6 +513,68 @@ export const openApiSpec = {
           204: empty("Ignored honeypot submission"),
           400: errorResponses[400],
           500: errorResponses[500],
+        },
+      },
+    },
+    "/api/marketing/shows": {
+      get: {
+        tags: ["Marketing"],
+        summary: "List shows with written social posts and their selected media",
+        security: [{ marketingBearerAuth: [] }],
+        parameters: [{
+          name: "platform",
+          in: "query",
+          description: "Platform name. Repeat the parameter or use a comma-separated value to request multiple platforms. Matching is case-insensitive.",
+          schema: { type: "array", items: { type: "string" } },
+          style: "form",
+          explode: true,
+          examples: { instagram: { value: ["Instagram"] }, multiple: { value: ["Instagram", "Facebook"] } },
+        }],
+        responses: {
+          200: json({
+            type: "object",
+            properties: {
+              platforms: { type: "array", items: { type: "string" }, description: "Requested platform filters; empty means all platforms." },
+              shows: { type: "array", items: { $ref: "#/components/schemas/MarketingShow" } },
+            },
+            required: ["platforms", "shows"],
+          }),
+          401: errorResponses[401],
+          500: errorResponses[500],
+          503: json("#/components/schemas/ErrorResponse", "Marketing API key is not configured"),
+        },
+      },
+    },
+    "/api/marketing/platforms": {
+      get: {
+        tags: ["Marketing"],
+        summary: "List platforms that currently have written social posts",
+        security: [{ marketingBearerAuth: [] }],
+        responses: {
+          200: json({
+            type: "object",
+            properties: { platforms: { type: "array", items: { type: "string" } } },
+            required: ["platforms"],
+          }),
+          401: errorResponses[401],
+          500: errorResponses[500],
+          503: json("#/components/schemas/ErrorResponse", "Marketing API key is not configured"),
+        },
+      },
+    },
+    "/api/marketing/shows/{showId}/media/{mediaId}/content": {
+      get: {
+        tags: ["Marketing"],
+        summary: "Download an image or video selected for a written social post",
+        security: [{ marketingBearerAuth: [] }],
+        parameters: [idParam("showId", "Show ID"), idParam("mediaId", "Media upload ID")],
+        responses: {
+          200: { description: "Media file" },
+          400: errorResponses[400],
+          401: errorResponses[401],
+          404: errorResponses[404],
+          500: errorResponses[500],
+          503: json("#/components/schemas/ErrorResponse", "Marketing API key is not configured"),
         },
       },
     },
@@ -630,6 +739,30 @@ export const openApiSpec = {
     },
     "/api/shows/{id}/media/{mediaId}/download": {
       get: { tags: ["Shows"], summary: "Download media attachment", security: [{ cookieAuth: [] }], parameters: [idParam("id", "Show ID"), idParam("mediaId", "Media ID")], responses: { 200: { description: "Binary media file attachment" }, ...errorResponses } },
+    },
+    "/api/shows/{id}/media/{mediaId}/public": {
+      patch: {
+        tags: ["Shows"],
+        summary: "Approve or reject a media item for public viewing",
+        security: [{ cookieAuth: [] }],
+        parameters: [idParam("id", "Show ID"), idParam("mediaId", "Media ID")],
+        requestBody: body({
+          type: "object",
+          required: ["is_public_approved"],
+          properties: { is_public_approved: { type: "boolean" } },
+        }),
+        responses: { 200: json({ type: "object", properties: { media: { type: "array", items: { $ref: "#/components/schemas/MediaUpload" } } } }), ...errorResponses },
+      },
+    },
+    "/api/shows/{id}/media/{mediaId}/social": {
+      patch: {
+        tags: ["Shows"],
+        summary: "Approve or reject a media item for social media",
+        security: [{ cookieAuth: [] }],
+        parameters: [idParam("id", "Show ID"), idParam("mediaId", "Media ID")],
+        requestBody: body({ type: "object", required: ["is_social_approved"], properties: { is_social_approved: { type: "boolean" } } }),
+        responses: { 200: json({ type: "object", properties: { media: { type: "array", items: { $ref: "#/components/schemas/MediaUpload" } } } }), ...errorResponses },
+      },
     },
     "/api/shows/{id}/media/{mediaId}": {
       delete: {

@@ -674,6 +674,19 @@ alter table media_uploads
 alter table media_uploads
   add column if not exists compressed_from_media_upload_id uuid references media_uploads(id) on delete cascade;
 
+alter table media_uploads
+  drop constraint if exists media_uploads_compressed_from_media_upload_id_fkey;
+
+alter table media_uploads
+  add constraint media_uploads_compressed_from_media_upload_id_fkey
+  foreign key (compressed_from_media_upload_id) references media_uploads(id) on delete set null;
+
+alter table media_uploads
+  add column if not exists is_public_approved boolean;
+
+alter table media_uploads
+  add column if not exists is_social_approved boolean;
+
 create index if not exists media_uploads_venue_idx
   on media_uploads(venue_id);
 
@@ -787,6 +800,10 @@ alter table event_pages
 alter table event_pages
   add column if not exists updated_at timestamptz not null default now();
 
+-- Private author guidance, returned only by authenticated event-page endpoints.
+alter table event_pages
+  add column if not exists llm_instructions text not null default '';
+
 create unique index if not exists event_pages_show_idx
   on event_pages(show_id);
 
@@ -859,6 +876,34 @@ alter table event_page_social_post_media
 
 create index if not exists event_page_social_post_media_post_idx
   on event_page_social_post_media(social_post_id, sort_order);
+
+update media_uploads mu
+set is_public_approved = true
+where mu.is_public_approved is null
+  and (
+    exists (select 1 from event_pages ep where mu.id = any(ep.media_upload_ids))
+    or exists (select 1 from event_page_social_post_media espm where espm.media_upload_id = mu.id)
+  );
+
+update media_uploads
+set is_public_approved = false
+where is_public_approved is null;
+
+alter table media_uploads
+  alter column is_public_approved set default false;
+
+alter table media_uploads
+  alter column is_public_approved set not null;
+
+update media_uploads
+set is_social_approved = is_public_approved
+where is_social_approved is null;
+
+alter table media_uploads
+  alter column is_social_approved set default false;
+
+alter table media_uploads
+  alter column is_social_approved set not null;
 
 do $$
 declare

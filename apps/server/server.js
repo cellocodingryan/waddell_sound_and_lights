@@ -24,6 +24,7 @@ import { venuesRouter } from "./venues/venues.routes.js";
 import { eventPagesRouter } from "./event-pages/eventPages.routes.js";
 import { openApiSpec, renderOpenApiPage } from "./docs/openapi.js";
 import { analyticsRouter } from "./analytics/analytics.routes.js";
+import { marketingRouter } from "./marketing/marketing.routes.js";
 import { recordBotPageView, recordHoneypotHit, recordUnknownPathProbe } from "./analytics/analytics.controller.js";
 import {
   logProcessError,
@@ -165,6 +166,7 @@ app.use("/api/venues", venuesRouter);
 app.use("/api/packages", packagesRouter);
 app.use("/api/google-calendar", googleCalendarRouter);
 app.use("/api/analytics", analyticsRouter);
+app.use("/api/marketing", marketingRouter);
 app.get("/__analytics/honeypot", recordHoneypotHit);
 
 app.get("/api-docs.json", (_req, res) => {

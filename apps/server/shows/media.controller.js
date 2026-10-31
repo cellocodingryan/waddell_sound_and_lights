@@ -76,6 +76,13 @@ function safeOriginalName(value) {
   return basename || fallback;
 }
 
+function compressedOriginalName(value) {
+  const original = safeOriginalName(value);
+  const parsed = path.parse(original);
+  const base = parsed.name.endsWith("_compressed") ? parsed.name : `${parsed.name}_compressed`;
+  return `${base}${parsed.ext}`;
+}
+
 function mimeTypeFromFilename(filename) {
   const ext = path.extname(String(filename || "")).toLowerCase();
   if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
@@ -464,6 +471,8 @@ function mediaShape(row) {
     uploaded_at: row.uploaded_at,
     compressed_at: row.compressed_at ?? null,
     compressed_from_media_upload_id: row.compressed_from_media_upload_id ?? null,
+    is_public_approved: Boolean(row.is_public_approved),
+    is_social_approved: Boolean(row.is_social_approved),
     view_url: `/api/shows/${row.show_id}/media/${row.id}/content`,
     download_url: `/api/shows/${row.show_id}/media/${row.id}/download`,
     compression_status: compressionStatus,
@@ -640,7 +649,9 @@ async function selectMediaRowById(mediaId) {
         taken_at,
         uploaded_at,
         compressed_at,
-        compressed_from_media_upload_id
+        compressed_from_media_upload_id,
+        is_public_approved
+        , is_social_approved
       from media_uploads
       where id = $1
     `,
@@ -670,7 +681,9 @@ async function selectCompressedVariant(originalMediaId) {
         taken_at,
         uploaded_at,
         compressed_at,
-        compressed_from_media_upload_id
+        compressed_from_media_upload_id,
+        is_public_approved
+        , is_social_approved
       from media_uploads
       where compressed_from_media_upload_id = $1
       limit 1
@@ -981,7 +994,15 @@ async function replaceMediaFileWithCompressedVersion(row) {
       };
     }
 
-    const existingVariant = await selectCompressedVariant(sourceRow.id);
+    let existingVariant = await selectCompressedVariant(sourceRow.id);
+    const compressedDisplayName = compressedOriginalName(sourceRow.original_filename || sourceRow.filename);
+    if (existingVariant && existingVariant.original_filename !== compressedDisplayName) {
+      const renamedResult = await pool.query(
+        `update media_uploads set original_filename = $2 where id = $1 returning *`,
+        [existingVariant.id, compressedDisplayName]
+      );
+      existingVariant = renamedResult.rows[0] ?? existingVariant;
+    }
     let resultRow;
 
     if (existingVariant) {
@@ -1011,7 +1032,8 @@ async function replaceMediaFileWithCompressedVersion(row) {
           update media_uploads
           set byte_size = $1,
               compressed_at = now(),
-              mime_type = $2
+              mime_type = $2,
+              original_filename = $4
           where id = $3
           returning
             id,
@@ -1025,9 +1047,11 @@ async function replaceMediaFileWithCompressedVersion(row) {
             taken_at,
             uploaded_at,
             compressed_at,
-            compressed_from_media_upload_id
+            compressed_from_media_upload_id,
+            is_public_approved,
+            is_social_approved
         `,
-        [compressedStat.size, sourceRow.mime_type || "application/octet-stream", existingVariant.id]
+        [compressedStat.size, sourceRow.mime_type || "application/octet-stream", existingVariant.id, compressedDisplayName]
       );
       resultRow = updateResult.rows[0];
     } else {
@@ -1049,9 +1073,11 @@ async function replaceMediaFileWithCompressedVersion(row) {
             byte_size,
             taken_at,
             compressed_at,
-            compressed_from_media_upload_id
+            compressed_from_media_upload_id,
+            is_public_approved,
+            is_social_approved
           )
-          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10)
+          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10, $11, $12)
           returning
             id,
             venue_id,
@@ -1064,19 +1090,23 @@ async function replaceMediaFileWithCompressedVersion(row) {
             taken_at,
             uploaded_at,
             compressed_at,
-            compressed_from_media_upload_id
+            compressed_from_media_upload_id,
+            is_public_approved,
+            is_social_approved
         `,
         [
           sourceRow.venue_id || null,
           sourceRow.show_id,
           sourceRow.uploaded_by_user_id || null,
           compressedFilename,
-          sourceRow.original_filename || sourceRow.filename,
+          compressedDisplayName,
           compressedStoragePath,
           sourceRow.mime_type || "application/octet-stream",
           compressedStat.size,
           sourceRow.taken_at || null,
           sourceRow.id,
+          Boolean(sourceRow.is_public_approved),
+          Boolean(sourceRow.is_social_approved),
         ]
       );
       resultRow = insertResult.rows[0];
@@ -1144,16 +1174,22 @@ async function selectMediaRowsForCompression({ showId = null, mediaId = null, ex
 
   if (showId) {
     values.push(showId);
-    conditions.push(`show_id = $${values.length}`);
+    conditions.push(`mu.show_id = $${values.length}`);
   }
 
   if (mediaId) {
     values.push(mediaId);
-    conditions.push(`id = $${values.length}`);
+    conditions.push(`mu.id = $${values.length}`);
   }
 
   if (excludeCompressed) {
-    conditions.push("compressed_at is null");
+    conditions.push("mu.compressed_from_media_upload_id is null");
+    conditions.push("mu.compressed_at is null");
+    conditions.push(`not exists (
+      select 1
+      from media_uploads compressed
+      where compressed.compressed_from_media_upload_id = mu.id
+    )`);
   }
 
   const result = await pool.query(
@@ -1171,8 +1207,10 @@ async function selectMediaRowsForCompression({ showId = null, mediaId = null, ex
         taken_at,
         uploaded_at,
         compressed_at,
-        compressed_from_media_upload_id
-      from media_uploads
+        compressed_from_media_upload_id,
+        is_public_approved,
+        is_social_approved
+      from media_uploads mu
       where ${conditions.join(" and ")}
       order by uploaded_at asc, id asc
     `,
@@ -1599,7 +1637,9 @@ async function insertMediaRow({ file, show, uploadedByUserId, takenAt }) {
         taken_at,
         uploaded_at,
         compressed_at,
-        compressed_from_media_upload_id
+        compressed_from_media_upload_id,
+        is_public_approved,
+        is_social_approved
     `,
     [
       show.venue_id || null,
@@ -1880,7 +1920,9 @@ async function listMediaRows(showId) {
         taken_at,
         uploaded_at,
         compressed_at,
-        compressed_from_media_upload_id
+        compressed_from_media_upload_id,
+        is_public_approved,
+        is_social_approved
       from media_uploads
       where show_id = $1
       order by coalesce(taken_at, uploaded_at) desc, uploaded_at desc
@@ -2520,6 +2562,56 @@ export async function listShowMedia(req, res) {
   }
 }
 
+export async function updateShowMediaPublicApproval(req, res) {
+  const showId = String(req.params.id || "");
+  const mediaId = String(req.params.mediaId || "");
+  const isPublicApproved = req.body?.is_public_approved;
+  if (!uuidPattern.test(showId) || !uuidPattern.test(mediaId)) {
+    return res.status(400).json({ error: "invalid_id" });
+  }
+  if (typeof isPublicApproved !== "boolean") {
+    return res.status(400).json({ error: "invalid_is_public_approved" });
+  }
+
+  try {
+    const result = await pool.query(`
+      update media_uploads
+      set is_public_approved = $3
+      where show_id = $1
+        and id = $2
+      returning id
+    `, [showId, mediaId, isPublicApproved]);
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+
+    return res.json({ media: await listMediaRows(showId) });
+  } catch (err) {
+    logRequestError(req, err, "Updating media public approval failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function updateShowMediaSocialApproval(req, res) {
+  const showId = String(req.params.id || "");
+  const mediaId = String(req.params.mediaId || "");
+  const isSocialApproved = req.body?.is_social_approved;
+  if (!uuidPattern.test(showId) || !uuidPattern.test(mediaId)) return res.status(400).json({ error: "invalid_id" });
+  if (typeof isSocialApproved !== "boolean") return res.status(400).json({ error: "invalid_is_social_approved" });
+
+  try {
+    const result = await pool.query(`
+      update media_uploads
+      set is_social_approved = $3
+      where show_id = $1 and id = $2
+      returning id
+    `, [showId, mediaId, isSocialApproved]);
+    if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
+    return res.json({ media: await listMediaRows(showId) });
+  } catch (err) {
+    logRequestError(req, err, "Updating media social approval failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
 export async function uploadShowMedia(req, res) {
   const showId = String(req.params.id || "");
   if (!uuidPattern.test(showId)) {
@@ -3040,37 +3132,35 @@ export async function deleteShowMedia(req, res) {
   }
 
   try {
-    const variantResult = await pool.query(
-      `
-        select id, filename, original_filename, storage_path
-        from media_uploads
-        where compressed_from_media_upload_id = $1
-      `,
-      [mediaId]
+    // Detach generated variants first so deletion remains independent even on
+    // databases that still have the legacy ON DELETE CASCADE constraint.
+    await pool.query(
+      `update media_uploads set compressed_from_media_upload_id = null where compressed_from_media_upload_id = $1 and show_id = $2`,
+      [mediaId, showId]
     );
 
     const result = await pool.query(
       `
         delete from media_uploads
         where id = $1 and show_id = $2
-        returning id, filename, original_filename, storage_path
+        returning id, filename, original_filename, storage_path, compressed_from_media_upload_id
       `,
       [mediaId, showId]
     );
     const media = result.rows[0] ?? null;
     if (!media) return res.status(404).json({ error: "not_found" });
 
+    if (media.compressed_from_media_upload_id) {
+      await pool.query(
+        `update media_uploads set compressed_at = null where id = $1 and show_id = $2`,
+        [media.compressed_from_media_upload_id, showId]
+      );
+    }
+
     const filePath = media.storage_path || path.join(uploadRoot, media.filename);
     await fsp.unlink(filePath).catch((err) => {
       if (err?.code !== "ENOENT") throw err;
     });
-    for (const variant of variantResult.rows) {
-      const variantPath = variant.storage_path || path.join(uploadRoot, variant.filename);
-      await fsp.unlink(variantPath).catch((err) => {
-        if (err?.code !== "ENOENT") throw err;
-      });
-    }
-
     return res.json({
       deleted: {
         id: media.id,

@@ -212,21 +212,19 @@ fi
 URL="http://127.0.0.1:${PORT_TO_USE}"
 printf '[%s] Opening %s\n' "$(date -Is)" "$URL" >> "$BOOT_LOG" 2>&1
 if command -v "$APP_LAUNCH_BROWSER" >/dev/null 2>&1; then
-  FIREFOX_PROFILE="$APP_DIR/data/firefox-profile"
-  mkdir -p "$FIREFOX_PROFILE"
-  "$APP_LAUNCH_BROWSER" --new-instance --profile "$FIREFOX_PROFILE" "$URL" >/dev/null 2>&1
+  # Use the user's normal browser profile. A dedicated Firefox profile can get
+  # stuck during first-run initialization and leave an empty window behind.
+  nohup "$APP_LAUNCH_BROWSER" --new-window "$URL" \
+    >>"$APP_DIR/data/browser-launch.log" 2>&1 &
 elif command -v xdg-open >/dev/null 2>&1; then
-  nohup xdg-open "$URL" >/dev/null 2>&1 &
-  notify_error "The app is open at $URL, but this system opened it with xdg-open, so the launcher cannot tell when the window closes. Install Firefox to make the port close automatically."
-  APP_PID=""
-  exit 0
+  nohup xdg-open "$URL" >>"$APP_DIR/data/browser-launch.log" 2>&1 &
 else
   notify_error "The app started at $URL, but Firefox or xdg-open was not found."
   exit 1
 fi
 
-printf '[%s] Browser closed; shutting down app server\n' "$(date -Is)" >> "$BOOT_LOG" 2>&1
-stop_pid "$APP_PID"
+# The browser may hand the URL to an existing process and return immediately,
+# so keep the server alive. A later launcher run stops and replaces it safely.
+printf '[%s] Browser launch requested; app server remains available\n' "$(date -Is)" >> "$BOOT_LOG" 2>&1
 APP_PID=""
-rm -f "$APP_DIR/data/desktop.pid"
 printf '[%s] Launcher finished successfully\n' "$(date -Is)" >> "$BOOT_LOG" 2>&1

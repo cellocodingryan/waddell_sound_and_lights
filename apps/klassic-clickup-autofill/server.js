@@ -404,6 +404,18 @@ async function getClickupBrowser() {
 }
 
 async function fillClickupForm(payload) {
+  if (!CLICKUP_FORM_URL) {
+    const error = new Error("ClickUp form URL is not configured. Add CLICKUP_FORM_URL to apps/klassic-clickup-autofill/.env and relaunch the app.");
+    error.code = "CLICKUP_FORM_URL_MISSING";
+    throw error;
+  }
+  try {
+    new URL(CLICKUP_FORM_URL);
+  } catch {
+    const error = new Error("CLICKUP_FORM_URL is not a valid URL. Update it in apps/klassic-clickup-autofill/.env and relaunch the app.");
+    error.code = "CLICKUP_FORM_URL_INVALID";
+    throw error;
+  }
   const browser = await getClickupBrowser();
   const page = await browser.newPage();
   await page.goto(CLICKUP_FORM_URL, { waitUntil: "domcontentloaded", timeout: 60_000 });
@@ -916,9 +928,14 @@ app.post("/api/clickup/autofill", async (req, res) => {
       ...result,
     });
   } catch (error) {
-    const status = error.code === "PLAYWRIGHT_MISSING" ? 501 : 500;
+    const isConfigError = ["CLICKUP_FORM_URL_MISSING", "CLICKUP_FORM_URL_INVALID"].includes(error.code);
+    const status = isConfigError ? 503 : error.code === "PLAYWRIGHT_MISSING" ? 501 : 500;
     return res.status(status).json({
-      error: error.code === "PLAYWRIGHT_MISSING" ? "playwright_missing" : "clickup_autofill_failed",
+      error: isConfigError
+        ? "clickup_form_url_not_configured"
+        : error.code === "PLAYWRIGHT_MISSING"
+          ? "playwright_missing"
+          : "clickup_autofill_failed",
       detail: error.message,
       clickup_form_url: CLICKUP_FORM_URL,
     });

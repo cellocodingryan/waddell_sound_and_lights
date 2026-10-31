@@ -397,6 +397,12 @@ const showImportanceOptions: Array<{ value: ShowImportance; label: string; descr
   },
 ];
 
+const marketingServiceOptions = ["A1", "A2", "L1", "L2", "Systems Tech", "Full Production"] as const;
+
+function marketingServiceSelectValue(value: string) {
+  return marketingServiceOptions.some((option) => option === value) ? value : "other";
+}
+
 function showImportanceLabel(value: ShowImportance) {
   return showImportanceOptions.find((option) => option.value === value)?.label ?? "Setup support";
 }
@@ -4537,7 +4543,24 @@ export default function ShowDetailPage() {
                           </label>
                           <label className="text-sm text-white/75 md:col-span-2">
                             Services provided
-                            <input value={eventPageForm.services_provided} onChange={(event) => updateEventPageField("services_provided", event.target.value)} className={fieldClass()} placeholder="Sound, Lighting, Video" />
+                            <select
+                              value={marketingServiceSelectValue(eventPageForm.services_provided)}
+                              onChange={(event) => updateEventPageField("services_provided", event.target.value === "other" ? "" : event.target.value)}
+                              className={fieldClass()}
+                            >
+                              {marketingServiceOptions.map((option) => (
+                                <option key={option} value={option}>{option}</option>
+                              ))}
+                              <option value="other">Other</option>
+                            </select>
+                            {marketingServiceSelectValue(eventPageForm.services_provided) === "other" && (
+                              <input
+                                value={eventPageForm.services_provided}
+                                onChange={(event) => updateEventPageField("services_provided", event.target.value)}
+                                className={fieldClass()}
+                                placeholder="Enter another service"
+                              />
+                            )}
                           </label>
                           <label className="text-sm text-white/75 md:col-span-2">
                             {eventPageFinalizedForApproval ? "Detailed event description" : "Equipment provided"}
@@ -4623,7 +4646,7 @@ export default function ShowDetailPage() {
                               className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               {eventPageFinalizing || eventPageFinalizeJobRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                              {eventPageFinalizeJobRunning ? "AI writing..." : "Write with AI"}
+                              {eventPageFinalizeJobRunning ? "Refining with AI..." : "Refine with AI"}
                             </button>
                           </div>
                         </div>

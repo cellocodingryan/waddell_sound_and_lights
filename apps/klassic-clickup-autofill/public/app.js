@@ -115,8 +115,9 @@ function renderAuth() {
     const displayText = state.config.has_desktop_display
       ? `display ${state.config.display}`
       : "no desktop display";
-    elements.runtimeLabel.textContent = `Autofill browser: ${state.config.clickup_browser}${headless ? " headless" : ""}; ${displayText}.`;
-    elements.runtimeLabel.dataset.tone = state.config.has_desktop_display || headless ? "ok" : "warn";
+    const clickupText = state.config.clickup_form_url ? "ClickUp form configured" : "ClickUp form URL missing";
+    elements.runtimeLabel.textContent = `Autofill browser: ${state.config.clickup_browser}${headless ? " headless" : ""}; ${displayText}; ${clickupText}.`;
+    elements.runtimeLabel.dataset.tone = (state.config.has_desktop_display || headless) && state.config.clickup_form_url ? "ok" : "warn";
   }
 }
 
@@ -370,7 +371,9 @@ async function fillClickUp(show) {
       ? " Stop the Docker service, start this app from a desktop terminal with npm start, then reload this page."
       : "";
     setStatus(`Could not auto-open/fill ClickUp: ${detail}${displayHint} Copied this show's payload; open ClickUp and click the Klassic Autofill bookmarklet.`, "error");
-    window.open(state.config.clickup_form_url, "_blank", "noopener,noreferrer");
+    if (state.config.clickup_form_url) {
+      window.open(state.config.clickup_form_url, "_blank", "noopener,noreferrer");
+    }
   }
 }
 
