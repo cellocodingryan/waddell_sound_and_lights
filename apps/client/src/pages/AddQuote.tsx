@@ -11,6 +11,19 @@ type ParsedSchedule = {
   notes: string;
 };
 
+type ParsedScheduleItem = ParsedSchedule & {
+  item_type: "load in" | "load out" | "show" | "travel day" | "prep";
+  duration_minutes: number | null;
+  labor_rate_id?: string | null;
+  end_time_source?: "explicit" | "duration" | "labor_minimum" | "default" | null;
+};
+
+type LaborRateOption = {
+  id: string;
+  name: string;
+  possible_minimum_hours: Array<string | number> | null;
+};
+
 type ParsedQuote = ParsedSchedule & {
   title: string;
   location_text: string;
@@ -18,6 +31,7 @@ type ParsedQuote = ParsedSchedule & {
   venue_name: string;
   suggested_new_venue: SuggestedVenue | null;
   status: ShowStatus | "";
+  schedule_items: ParsedScheduleItem[];
 };
 
 type SuggestedVenue = {
@@ -62,7 +76,39 @@ function formatParsedDateTime(value: string | null) {
   if (!value) return "Not found";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Not found";
-  return date.toLocaleString();
+  return `${date.toLocaleString("en-US", { timeZone: "America/New_York" })} ET`;
+}
+
+function formatDuration(minutes: number | null) {
+  if (minutes == null || minutes <= 0) return "Not specified";
+  const hours = Math.floor(minutes / 60);
+  const remainder = Math.round((minutes % 60) * 100) / 100;
+  return [hours ? `${hours} hr` : "", remainder ? `${remainder} min` : ""].filter(Boolean).join(" ");
+}
+
+function scheduleNotes(item: ParsedScheduleItem) {
+  return [
+    item.notes,
+    item.duration_minutes && !(item.starts_at && item.ends_at)
+      ? `Duration: ${formatDuration(item.duration_minutes)}`
+      : "",
+  ].filter(Boolean).join("\n");
+}
+
+function withLaborRate(item: ParsedScheduleItem, rateId: string, rates: LaborRateOption[]): ParsedScheduleItem {
+  const next = { ...item, labor_rate_id: rateId || null };
+  const usesDefault = item.end_time_source === "labor_minimum" || item.end_time_source === "default"
+    || (!item.ends_at && !item.duration_minutes);
+  if (!usesDefault || !item.starts_at) return next;
+  const minimums = (rates.find((rate) => rate.id === rateId)?.possible_minimum_hours ?? [])
+    .map(Number).filter((hours) => Number.isFinite(hours) && hours > 0);
+  const hours = minimums.length ? Math.max(...minimums) : 10;
+  return {
+    ...next,
+    ends_at: new Date(new Date(item.starts_at).getTime() + hours * 3_600_000).toISOString(),
+    duration_minutes: hours * 60,
+    end_time_source: minimums.length ? "labor_minimum" : "default",
+  };
 }
 
 function parsedValue(value: string | null | undefined) {
@@ -94,9 +140,10 @@ export default function AddQuotePage() {
   const [locationText, setLocationText] = useState("");
   const [status, setStatus] = useState<ShowStatus>("QUOTE");
   const [venues, setVenues] = useState<VenueOption[]>([]);
+  const [laborRates, setLaborRates] = useState<LaborRateOption[]>([]);
   const [description, setDescription] = useState("");
   const [pendingParsedQuote, setPendingParsedQuote] = useState<ParsedQuote | null>(null);
-  const [parsedSchedule, setParsedSchedule] = useState<ParsedSchedule | null>(null);
+  const [parsedSchedule, setParsedSchedule] = useState<ParsedScheduleItem[]>([]);
   const [parsing, setParsing] = useState(false);
   const [parseMessage, setParseMessage] = useState<string | null>(null);
   const [creatingSuggestedVenue, setCreatingSuggestedVenue] = useState(false);
@@ -131,6 +178,16 @@ export default function AddQuotePage() {
     }
 
     loadVenues();
+    async function loadLaborRates() {
+      try {
+        const res = await fetch("/api/labor-rates", { credentials: "include" });
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok) setLaborRates(data.labor_rates ?? []);
+      } catch {
+        if (!cancelled) setLaborRates([]);
+      }
+    }
+    void loadLaborRates();
 
     return () => {
       cancelled = true;
@@ -138,6 +195,9 @@ export default function AddQuotePage() {
   }, [user, authLoading]);
 
   function applyParsedQuote(quote: Partial<ParsedQuote>) {
+    const scheduleItems: ParsedScheduleItem[] = quote.schedule_items ?? (quote.starts_at || quote.ends_at
+      ? [{ item_type: "show", starts_at: quote.starts_at ?? null, ends_at: quote.ends_at ?? null, duration_minutes: null, notes: quote.notes ?? "" }]
+      : []);
     setPendingParsedQuote({
       title: quote.title ?? "",
       location_text: quote.location_text ?? "",
@@ -148,6 +208,7 @@ export default function AddQuotePage() {
       starts_at: quote.starts_at ?? null,
       ends_at: quote.ends_at ?? null,
       notes: quote.notes ?? "",
+      schedule_items: scheduleItems.map((item) => item.ends_at ? item : withLaborRate(item, item.labor_rate_id ?? "", laborRates)),
     });
   }
 
@@ -287,11 +348,12 @@ export default function AddQuotePage() {
       setLocationText(pendingParsedQuote.location_text);
     }
     if (pendingParsedQuote.status) setStatus(pendingParsedQuote.status);
-    setParsedSchedule({
-      starts_at: pendingParsedQuote.starts_at,
-      ends_at: pendingParsedQuote.ends_at,
-      notes: pendingParsedQuote.notes,
-    });
+    setParsedSchedule(pendingParsedQuote.schedule_items.map((item, index) => ({
+      ...item,
+      notes: index === 0
+        ? [...new Set([item.notes, pendingParsedQuote.notes].filter(Boolean))].join("\n")
+        : item.notes,
+    })));
     setPendingParsedQuote(null);
     setError(null);
   }
@@ -386,19 +448,15 @@ export default function AddQuotePage() {
           status,
           location_text: locationText,
           venue_id: venueId || null,
-          schedule_items: parsedSchedule?.starts_at || parsedSchedule?.ends_at
-            ? [
-                {
-                  id: null,
-                  item_type: "show",
-                  starts_at: parsedSchedule.starts_at,
-                  ends_at: parsedSchedule.ends_at,
-                  labor_rate_id: null,
-                  selected_labor_bonus_ids: [],
-                  notes: parsedSchedule.notes,
-                },
-              ]
-            : [],
+          schedule_items: parsedSchedule.map((item) => ({
+            id: null,
+            item_type: item.item_type,
+            starts_at: item.starts_at,
+            ends_at: item.ends_at,
+            labor_rate_id: item.labor_rate_id || null,
+            selected_labor_bonus_ids: [],
+            notes: scheduleNotes(item),
+          })),
         }),
       });
 
@@ -447,6 +505,7 @@ export default function AddQuotePage() {
             <label className="text-sm text-white/75">
               Paste a text, email, or show description
               <textarea
+                aria-describedby="quote-ai-limits"
                 value={description}
                 onChange={(event) => {
                   setDescription(event.target.value);
@@ -454,16 +513,26 @@ export default function AddQuotePage() {
                   setParseMessage(null);
                 }}
                 className={`${fieldClass()} min-h-32 resize-y`}
-                placeholder="Example: Can you quote audio for the Johnson gala at Union Mills on Sept 14 from 6-10pm?"
+                placeholder="Example: Quote audio for the Johnson gala at Union Mills on Sept 14, 2027. Load in at 2pm for 90 minutes, show 6-10pm, then load out at 10pm for 1 hour."
               />
             </label>
+            <div id="quote-ai-limits" className="mt-3 text-xs leading-relaxed text-white/65">
+              <h2 className="text-sm font-medium text-white/80">What the AI can do and its limits</h2>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                <li>Extract a title, location, status, and notes, plus scheduled events for load in, show, load out, travel day, and prep. Include a date, start time, and end time or duration for each event.</li>
+                <li>Match an existing venue or suggest a new venue in DC, Maryland, or Virginia. New venues require you to select Add venue to save them.</li>
+                <li>Match requested labor to an existing rate for each event. Review or change the rate before approval. It does not add crew, equipment, packages, or custom pricing.</li>
+                <li>Times use Eastern Time. Explicit end times or durations take priority. Otherwise, the end defaults to the labor rate’s largest configured minimum, or 10 hours when no rate/minimum is available. A date without a start time defaults to 8:00 AM.</li>
+                <li>It does not check availability, book an event, or send a quote.</li>
+                <li>AI results can be incomplete or incorrect. Review every field and approve the result before it is applied.</li>
+              </ul>
+            </div>
             <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               {pendingParsedQuote ? (
                 <div className="text-xs text-amber-100/80">Review the parsed result before applying it.</div>
-              ) : parsedSchedule ? (
+              ) : parsedSchedule.length > 0 ? (
                 <div className="text-xs text-white/60">
-                  Approved time: {formatParsedDateTime(parsedSchedule.starts_at)}
-                  {parsedSchedule.ends_at ? ` to ${formatParsedDateTime(parsedSchedule.ends_at)}` : ""}
+                  {parsedSchedule.length} scheduled event{parsedSchedule.length === 1 ? "" : "s"} approved.
                 </div>
               ) : (
                 <div className="text-xs text-white/45">The parser will fill the fields below for review.</div>
@@ -478,6 +547,20 @@ export default function AddQuotePage() {
                 Parse with LLM
               </button>
             </div>
+
+            {parsedSchedule.length > 0 && !pendingParsedQuote && (
+              <div className="mt-4 rounded-xl border border-white/15 p-3" role="region" aria-label="Approved schedule">
+                <h2 className="text-sm font-medium text-white/80">Approved schedule</h2>
+                <ul className="mt-2 space-y-2 text-xs text-white/65">
+                  {parsedSchedule.map((item, index) => (
+                    <li key={index}>
+                      <span className="font-medium capitalize text-white/85">{item.item_type}</span>
+                      {`: ${formatParsedDateTime(item.starts_at)} → ${formatParsedDateTime(item.ends_at)} · ${formatDuration(item.duration_minutes)}`}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {pendingParsedQuote && (
               <div className="mt-4 rounded-xl border border-amber-300/30 bg-amber-300/10 p-4">
@@ -568,34 +651,61 @@ export default function AddQuotePage() {
 		                      </button>
 		                    </div>
 		                  )}
-		                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs uppercase text-white/45">Start</div>
-                      <button
-                        type="button"
-                        onClick={() => removePendingParsedField("starts_at")}
-                        aria-label="Remove parsed start"
-                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
+                  <section className="sm:col-span-2" aria-label="Parsed schedule">
+                    <h2 className="text-xs uppercase text-white/65">Scheduled events</h2>
+                    {pendingParsedQuote.schedule_items.length === 0 && (
+                      <p className="mt-2 text-white/60">No scheduled events found.</p>
+                    )}
+                    <div className="mt-2 space-y-3">
+                      {pendingParsedQuote.schedule_items.map((item, index) => (
+                        <div key={index} className="rounded-xl border border-white/15 bg-black/20 p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="font-medium capitalize">{item.item_type}</h3>
+                            <button
+                              type="button"
+                              onClick={() => setPendingParsedQuote((current) => current ? {
+                                ...current,
+                                schedule_items: current.schedule_items.filter((_, itemIndex) => itemIndex !== index),
+                              } : current)}
+                              aria-label={`Remove parsed ${item.item_type} event`}
+                              className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <dl className="mt-2 grid gap-2 text-xs text-white/75 sm:grid-cols-3">
+                            <div><dt className="text-white/50">Start (Eastern)</dt><dd className="mt-1">{formatParsedDateTime(item.starts_at)}</dd></div>
+                            <div><dt className="text-white/50">End (Eastern)</dt><dd className="mt-1">{formatParsedDateTime(item.ends_at)}</dd></div>
+                            <div><dt className="text-white/50">Duration</dt><dd className="mt-1">{formatDuration(item.duration_minutes)}</dd></div>
+                          </dl>
+                          <label className="mt-3 block text-xs text-white/65">
+                            Labor rate for {item.item_type}
+                            <select
+                              value={item.labor_rate_id ?? ""}
+                              onChange={(event) => {
+                                const rateId = event.target.value;
+                                setPendingParsedQuote((current) => current ? {
+                                  ...current,
+                                  schedule_items: current.schedule_items.map((entry, itemIndex) => itemIndex === index
+                                    ? withLaborRate(entry, rateId, laborRates) : entry),
+                                } : current);
+                              }}
+                              className={fieldClass()}
+                            >
+                              <option value="">No rate</option>
+                              {laborRates.map((rate) => <option key={rate.id} value={rate.id}>{rate.name}</option>)}
+                            </select>
+                          </label>
+                          {(item.end_time_source === "labor_minimum" || item.end_time_source === "default") && (
+                            <p className="mt-2 text-xs text-white/55">
+                              End defaulted to {formatDuration(item.duration_minutes)}{item.end_time_source === "labor_minimum" ? " using the labor rate minimum." : " because no labor minimum is available."}
+                            </p>
+                          )}
+                          {item.notes && <p className="mt-2 whitespace-pre-wrap text-xs text-white/65">{item.notes}</p>}
+                        </div>
+                      ))}
                     </div>
-                    <div className="mt-1 text-white">{formatParsedDateTime(pendingParsedQuote.starts_at)}</div>
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs uppercase text-white/45">End</div>
-                      <button
-                        type="button"
-                        onClick={() => removePendingParsedField("ends_at")}
-                        aria-label="Remove parsed end"
-                        className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <div className="mt-1 text-white">{formatParsedDateTime(pendingParsedQuote.ends_at)}</div>
-                  </div>
+                  </section>
 	                  <div className="sm:col-span-2">
 	                    <div className="flex items-center justify-between gap-2">
 	                      <div className="text-xs uppercase text-white/45">Notes</div>

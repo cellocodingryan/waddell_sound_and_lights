@@ -19,6 +19,7 @@ import { sendEmail } from "../email/sendEmail.js";
 import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCalendar.sync.js";
 import { findInventoryStockConflicts, resolveShowInventory } from "../inventory/inventoryMath.js";
 import { getDocumentDisplayLines } from "../shows/documentLines.js";
+import { normalizeQuoteSchedule } from "./quoteSchedule.js";
 
 const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
@@ -3931,6 +3932,7 @@ export async function parseQuoteDescription(req, res) {
 
 async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
   const model = await quoteCreationLlmModel();
+  const { rows: laborRates } = await pool.query("select id, name, possible_minimum_hours from labor_rates order by name");
   const now = new Date();
 
   const llmStartedAt = Date.now();
@@ -3941,10 +3943,11 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
       workflow: "quoteParse",
       model,
       temperature: 0,
-      max_tokens: 500,
+      max_tokens: 2500,
       messages: buildPromptMessages("quoteParse", {
         current_date: now.toISOString(),
         possible_venues: possibleVenues,
+        possible_labor_rates: laborRates,
         description,
       }),
     });
@@ -4014,7 +4017,17 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
       throw new Error("llm_parse_failed_invalid_payload_shape");
     }
 
-    const parsed = await applyLlmVenueMatch(normalized, possibleVenues, model);
+    const scheduleItems = normalizeQuoteSchedule(Array.isArray(extracted.schedule_items)
+      ? extracted.schedule_items
+      : normalized.starts_at || normalized.ends_at
+        ? [{ item_type: "show", starts_at: normalized.starts_at, ends_at: normalized.ends_at, notes: normalized.notes }]
+        : [], laborRates);
+    const parsed = await applyLlmVenueMatch({
+      ...normalized,
+      schedule_items: scheduleItems,
+      starts_at: scheduleItems[0]?.starts_at ?? null,
+      ends_at: scheduleItems[0]?.ends_at ?? null,
+    }, possibleVenues, model);
 
     return parsed;
   } catch (err) {

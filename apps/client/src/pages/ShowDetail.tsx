@@ -723,7 +723,7 @@ function addHoursToDatetimeLocal(value: string, hours: number) {
 }
 
 function autoScheduleEndAt(item: ScheduleItemForm, laborRates: LaborRate[]) {
-  const hours = maxMinimumHours(laborRates.find((rate) => rate.id === item.labor_rate_id));
+  const hours = maxMinimumHours(laborRates.find((rate) => rate.id === item.labor_rate_id)) || 10;
   return addHoursToDatetimeLocal(item.starts_at, hours);
 }
 

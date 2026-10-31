@@ -190,6 +190,7 @@ Existing venues:
       output_schema: "Expected JSON response shape, supplied automatically by outputSchema.",
       current_date: "Current ISO 8601 timestamp used to interpret dates.",
       possible_venues: "Existing venues eligible for matching.",
+      possible_labor_rates: "Existing labor rates eligible for matching to scheduled activities.",
       description: "The user-provided show description or update.",
     },
     outputSchema: {
@@ -202,6 +203,7 @@ Existing venues:
       starts_at: null,
       ends_at: null,
       notes: null,
+      schedule_items: [{ item_type: "show", starts_at: null, ends_at: null, duration_minutes: null, labor_rate_id: null, notes: null }],
     },
     system: `Extract event show quote details from the description.
 Return this JSON object only; no markdown, explanation, or extra keys:
@@ -214,13 +216,22 @@ Rules:
 - Match a listed venue only when clearly the same place; copy its exact venue_id and venue_name.
 - For a clearly identified unlisted venue in DC/Maryland/Virginia, suggested_new_venue may contain name, address_line1, address_line2, city, state, postal_code, contact_name, contact_email, contact_phone. Leave unknown parts null; never invent an address.
 - Use ISO 8601 timestamps with the America/New_York offset for that date.
-- A date without a start time means 08:00. Without a stated end time, ends_at stays null; do not infer duration.
+- schedule_items: one entry per stated activity, in the requested order. Use [] if no schedule is mentioned. item_type must be "load in", "load out", "show", "travel day", or "prep". Map setup to load in and strike/teardown to load out; other event activities use show, with their name in notes.
+- Capture each activity's own date and start/end times. A shared event date may apply to several activities; preserve different dates and overnight ranges. Do not collapse multiple activities into one range.
+- duration_minutes: convert an explicitly stated duration to minutes (e.g. 1.5 hours = 90). A start time plus duration determines the end; a stated time range determines duration. Explicit start/end times take precedence over a conflicting duration.
+- Resolve shorthand ranges such as 6-10pm and words such as noon or midnight. Use the America/New_York offset at each endpoint, including daylight saving changes.
+- A date without a start time means 08:00. If neither an end time nor a duration is stated, return null for both; the application will default the end to the matched labor rate's largest configured minimum, or 10 hours if no rate/minimum is available. Missing dates stay null; retain a stated duration even if the date is unknown.
+- Match labor_rate_id only to a supplied rate clearly requested for that activity; copy its exact id. Otherwise use null. Never invent a rate or choose one just to fill the field. Full/half-day wording may identify a matching named rate; do not turn it into an invented duration.
+- Mirror the first schedule item's starts_at and ends_at in the top-level fields for compatibility. Keep activity-specific notes with that item.
 - Put labor roles (A1, A2, FOH, stagehand, full/half day) in notes, not in times.`,
     user: `Current date: {{current_date}}
 Timezone: America/New_York
 
 Existing venues:
 {{possible_venues}}
+
+Existing labor rates:
+{{possible_labor_rates}}
 
 Description:
 {{description}}`,

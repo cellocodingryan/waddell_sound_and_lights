@@ -8,6 +8,25 @@ test("ShowDetail page renders", async ({ page }) => {
   });
 });
 
+test("scheduled event end defaults to ten hours and follows labor minimums until manually edited", async ({ page }) => {
+  await expectPageToRender(page, { path: "/shows/show_test", expectedText: "Test Show" });
+  await page.route("**/api/shows/show_test", (route) => route.fulfill({ json: { show: {
+    id: "show_test", title: "Test Show", status: "QUOTE", parameters: [], schedule_items: [], labor_entries: [],
+    labor_rates: [{ id: "a1", name: "A1", rate_cents: 10000, possible_minimum_hours: [4, "8"], bonuses: [] }],
+  } } }));
+  await page.reload();
+  await page.getByRole("button", { name: /Scheduled Events/ }).click();
+  await page.getByRole("button", { name: "Add event", exact: true }).click();
+  await page.getByLabel("Start date", { exact: true }).fill("09/14");
+  await page.getByLabel("Start time", { exact: true }).fill("08:00");
+  await expect(page.getByLabel("End time", { exact: true })).toHaveValue("18:00");
+  await page.getByRole("combobox", { name: /^Labor rate/ }).selectOption("a1");
+  await expect(page.getByLabel("End time", { exact: true })).toHaveValue("16:00");
+  await page.getByLabel("End time", { exact: true }).fill("12:30");
+  await page.getByRole("combobox", { name: /^Labor rate/ }).selectOption("");
+  await expect(page.getByLabel("End time", { exact: true })).toHaveValue("12:30");
+});
+
 const inventory = [
   { id: "speaker", name: "Speaker", total_quantity: 8, default_rental_price_cents: 1000, linked_items: [{ inventory_item_id: "cable", quantity: 1 }] },
   { id: "mic", name: "Microphone", total_quantity: 5, default_rental_price_cents: 3000 },

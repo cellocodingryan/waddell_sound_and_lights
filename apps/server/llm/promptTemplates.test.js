@@ -12,6 +12,7 @@ const examples = {
   revision_instructions: "Make this shorter.",
   venue_text: "Gaylord",
   possible_venues: [{ venue_id: "venue_test", venue_name: "Gaylord National Harbor" }],
+  possible_labor_rates: [{ id: "rate_test", name: "A1", possible_minimum_hours: [5, 10] }],
   current_date: "2026-10-30T12:00:00.000Z",
   description: "Confirmed community concert at 8am.",
   output_schema: { social_posts: [{ platform: "Instagram", post_type: "Feed caption", text: "", notes: "" }] },
