@@ -5,10 +5,10 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 
 const connectionString = process.env.INVENTORY_TEST_DATABASE_URL;
-const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
-async function invoke(handler, body = {}, id) {
+const response = () => ({ statusCode: 200, setHeader() {}, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
+async function invoke(handler, body = {}, id, query = {}) {
   const res = response();
-  await handler({ body, params: { id }, session: { user: {} } }, res);
+  await handler({ body, params: { id }, query, session: { user: {} } }, res);
   return res;
 }
 
@@ -21,7 +21,7 @@ test("schema.sql upgrades existing inventory and inventory/package/show API roun
   const { pool } = await import("../db/pool.js");
   const inventoryApi = await import("./inventory.controller.js");
   const packageApi = await import("../packages/packages.controller.js");
-  const { updateShow, getShow, buildShowDocument } = await import("../quote/quotes.controller.js");
+  const { updateShow, getShow, getShowDocument, buildShowDocument } = await import("../quote/quotes.controller.js");
   if (previousToken === undefined) delete process.env.MAILTRAP_TOKEN;
   t.mock.method(pool, "query", (...args) => db.query(...args));
   t.mock.method(pool, "connect", (...args) => db.connect(...args));
@@ -51,7 +51,7 @@ test("schema.sql upgrades existing inventory and inventory/package/show API roun
     const power = await create("Power cable", { is_rentable: false, barcodes: ["POWER-001"] });
     const xlr = await create("XLR", { is_rentable: false });
     const mic = await create("Microphone");
-    const roadCase = await create("Cable case", { is_container: true, is_rentable: true, total_quantity: 1, contents: [
+    const roadCase = await create("Cable case", { is_container: true, is_rentable: true, total_quantity: 4, contents: [
       { inventory_item_id: xlr.id, quantity: 2 }, { inventory_item_id: mic.id, quantity: 1 },
     ] });
     assert.equal(roadCase.is_rentable, false);
@@ -81,7 +81,7 @@ test("schema.sql upgrades existing inventory and inventory/package/show API roun
     const removal = await invoke(inventoryApi.deleteInventoryItem, {}, xlr.id);
     assert.equal(removal.statusCode, 409);
     // Older editors that omit the new fields preserve flags, contents, and links.
-    const oldClient = await invoke(inventoryApi.updateInventoryItem, { ...base, total_quantity: 1, contents: undefined, linked_items: undefined, name: "Updated case" }, roadCase.id);
+    const oldClient = await invoke(inventoryApi.updateInventoryItem, { ...base, total_quantity: 4, contents: undefined, linked_items: undefined, name: "Updated case" }, roadCase.id);
     assert.equal(oldClient.statusCode, 200, JSON.stringify(oldClient.body));
     assert.equal(oldClient.body.inventory_item.is_container, true);
     assert.equal(oldClient.body.inventory_item.is_rentable, false);
@@ -102,6 +102,9 @@ test("schema.sql upgrades existing inventory and inventory/package/show API roun
     const doc = buildShowDocument(show, "quote");
     assert.equal(doc.totals.calculated_subtotal_cents, 20000);
     assert.equal(doc.lines.filter((line) => line.kind === "equipment").length, 1);
+    assert.deepEqual(doc.lines.find((line) => line.kind === "equipment").package_items, [
+      { name: "Speaker", quantity: 4, unit_price_cents: 5000, total_cents: 20000 },
+    ]);
     const reloaded = await invoke(getShow, {}, showId);
     assert.deepEqual(reloaded.body.show.show_inventory_items, show.show_inventory_items);
     // Repeated saves, quantity edits, and removals never leave stale support rows.
@@ -112,6 +115,47 @@ test("schema.sql upgrades existing inventory and inventory/package/show API roun
     const cleared = await invoke(updateShow, { ...showBody, show_equipment_items: [] }, showId);
     assert.equal(cleared.statusCode, 200);
     assert.deepEqual(cleared.body.show.show_inventory_items, []);
+
+    const twoSpeakers = await create("Package stock speakers", { total_quantity: 2 });
+    const packageInput = (name, quantity) => ({ package_name: name, items: [{ inventory_item_id: twoSpeakers.id, quantity }] });
+    const firstBundle = await invoke(packageApi.createPackage, packageInput("Full PA", 2));
+    const secondBundle = await invoke(packageApi.createPackage, packageInput("Full DJ", 2));
+    assert.equal(firstBundle.statusCode, 201);
+    assert.equal(secondBundle.statusCode, 201);
+    const oversizedPackage = await invoke(packageApi.createPackage, packageInput("Too large", 3));
+    assert.equal(oversizedPackage.statusCode, 409);
+    const oversizedUpdate = await invoke(packageApi.updatePackage, packageInput("Full PA", 3), firstBundle.body.package.id);
+    assert.equal(oversizedUpdate.statusCode, 409);
+    const smallerInventory = await invoke(inventoryApi.updateInventoryItem, { ...twoSpeakers, total_quantity: 1 }, twoSpeakers.id);
+    assert.equal(smallerInventory.statusCode, 409);
+    assert.equal(smallerInventory.body.error, "package_quantity_exceeds_stock");
+    for (const extra of [
+      { package_id: secondBundle.body.package.id, quantity: 1 },
+      { equipment_id: twoSpeakers.id, quantity: 1 },
+    ]) {
+      const overbooked = await invoke(updateShow, { ...showBody, title: "Must roll back", show_equipment_items: [
+        { package_id: firstBundle.body.package.id, quantity: 1 }, extra,
+      ] }, showId);
+      assert.equal(overbooked.statusCode, 409, JSON.stringify(overbooked.body));
+      assert.equal(overbooked.body.error, "show_quantity_exceeds_stock");
+      assert.equal(overbooked.body.stock_conflicts[0].inventory_item_id, twoSpeakers.id);
+      const unchanged = await invoke(getShow, {}, showId);
+      assert.equal(unchanged.body.show.title, "Inventory test");
+      assert.deepEqual(unchanged.body.show.show_equipment_items, []);
+    }
+    const atLimit = await invoke(updateShow, { ...showBody, show_equipment_items: [{ package_id: firstBundle.body.package.id, quantity: 1 }] }, showId);
+    assert.equal(atLimit.statusCode, 200);
+    assert.equal(atLimit.body.show.show_inventory_items.find((item) => item.inventory_item_id === twoSpeakers.id).quantity, 2);
+    for (const type of ["quote", "contract", "invoice"]) {
+      const lines = buildShowDocument(atLimit.body.show, type).lines.filter((line) => line.kind === "equipment");
+      assert.equal(lines.length, 1);
+      assert.equal(lines[0].description, "Full PA");
+      assert.deepEqual(lines[0].package_items, [{ name: "Package stock speakers", quantity: 2, unit_price_cents: 5000, total_cents: 10000 }]);
+      const preview = await invoke(getShowDocument, {}, showId, { type, package_pricing: "items", show_line_costs: "false" });
+      assert.equal(preview.statusCode, 200);
+      assert.deepEqual(preview.body.document.display_options, { show_line_costs: false, package_pricing: "items" });
+      assert.deepEqual(preview.body.document.lines[0].package_items, lines[0].package_items);
+    }
 
     const limitedItem = await create("Two speakers", { total_quantity: 2 });
     const content = (quantity) => [{ inventory_item_id: limitedItem.id, quantity }];

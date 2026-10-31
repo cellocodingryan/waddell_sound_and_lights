@@ -3,17 +3,9 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Loader2, Mail, Printer } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { OWNER_NAME } from "../config/site";
+import { getDocumentDisplayLines, type DocumentLine } from "../../../shared/documents.js";
 
 type DocumentType = "quote" | "invoice" | "contract";
-
-type DocumentLine = {
-  kind: "labor" | "labor_bonus" | "equipment";
-  quantity: number;
-  description: string;
-  unit_price_cents: number;
-  total_cents: number;
-  is_sub_item?: boolean;
-};
 
 type ScheduledLaborItem = {
   type: string;
@@ -57,6 +49,7 @@ type DocumentSend = {
 
 type DocumentDisplayOptions = {
   showLineCosts: boolean;
+  packagePricing: "package" | "items";
 };
 
 type ShowDocument = {
@@ -73,6 +66,7 @@ type ShowDocument = {
   };
   display_options?: {
     show_line_costs: boolean;
+    package_pricing?: "package" | "items";
   };
   client: {
     name: string;
@@ -132,6 +126,20 @@ function formatDate(value: string | null | undefined) {
 function quantityLabel(value: number) {
   if (!Number.isFinite(value) || value <= 0) return "";
   return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
+}
+
+function DocumentLineDescription({ line }: { line: DocumentLine }) {
+  return <>
+    {line.description}
+    {Boolean(line.package_items?.length) && (
+      <div className="mt-1.5 text-xs text-neutral-600">
+        Included equipment (total)
+        <ul aria-label={`Contents of ${line.description}`} className="mt-1 list-disc space-y-0.5 pl-5">
+          {line.package_items?.map((item, index) => <li key={index}>{quantityLabel(item.quantity)} × {item.name}</li>)}
+        </ul>
+      </div>
+    )}
+  </>;
 }
 
 function formatPercent(value: number) {
@@ -289,6 +297,7 @@ function InvoiceDocument({ document, displayOptions }: { document: ShowDocument;
   const reimbursableExpenses = document.reimbursable_expenses ?? [];
   const paymentMethods = document.payment_methods ?? [];
   const showLineCosts = displayOptions.showLineCosts;
+  const documentLines = getDocumentDisplayLines(document.lines, displayOptions.packagePricing);
 
   const invoicePageClassName = "document-page print-page mx-auto min-h-[11in] w-full max-w-[8.5in] bg-white px-8 py-10 font-['Times_New_Roman',Times,serif] text-[#111] shadow-2xl sm:px-[60px] print:min-h-0 print:max-w-none print:shadow-none";
   const receiptExpenses = reimbursableExpenses.filter((expense) => expense.receipt_image_data_url);
@@ -296,6 +305,7 @@ function InvoiceDocument({ document, displayOptions }: { document: ShowDocument;
   return (
     <>
     <PaginatedDocument
+      key={`${displayOptions.packagePricing}-${displayOptions.showLineCosts}`}
       document={document}
       pageClassName={invoicePageClassName}
     >
@@ -360,20 +370,20 @@ function InvoiceDocument({ document, displayOptions }: { document: ShowDocument;
             )}
           </tr>
 
-          {document.lines.map((line, index) => (
+          {documentLines.map((line, index) => (
             <tr key={`${line.kind}-${index}`} className="document-keep-together">
               <td className="border border-[#d9d9d9] px-2 py-[10px]">
                 {line.is_sub_item ? "" : quantityLabel(line.quantity)}
               </td>
-              <td className={`border border-[#d9d9d9] px-2 py-[10px] ${line.is_sub_item ? "pl-7 text-neutral-600" : ""}`}>
-                {line.description}
+              <td className={`border border-[#d9d9d9] px-2 py-[10px] ${line.is_sub_item || line.is_package_item ? "pl-7 text-neutral-600" : ""}`}>
+                <DocumentLineDescription line={line} />
               </td>
               {showLineCosts && (
                 <>
                   <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">
-                    {line.is_sub_item ? "" : formatCurrency(line.unit_price_cents)}
+                    {line.is_sub_item || line.hide_price ? "" : formatCurrency(line.unit_price_cents)}
                   </td>
-                  <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">{formatCurrency(line.total_cents)}</td>
+                  <td className="border border-[#d9d9d9] px-2 py-[10px] text-right">{line.hide_price ? "" : formatCurrency(line.total_cents)}</td>
                 </>
               )}
             </tr>
@@ -546,10 +556,13 @@ export default function ShowDocumentPage() {
   const [sendingRecipientId, setSendingRecipientId] = useState<string | null>(null);
   const [sendMessage, setSendMessage] = useState("");
   const [showDocumentLineCosts, setShowDocumentLineCosts] = useState(true);
+  const [packagePricing, setPackagePricing] = useState<"package" | "items">("package");
   const showPath = useMemo(() => (id ? `/shows/${id}` : "/upcoming-shows"), [id]);
   const displayOptions = useMemo(() => ({
     showLineCosts: showDocumentLineCosts,
-  }), [showDocumentLineCosts]);
+    packagePricing,
+  }), [showDocumentLineCosts, packagePricing]);
+  const documentLines = useMemo(() => getDocumentDisplayLines(document?.lines ?? [], packagePricing), [document, packagePricing]);
   const documentRecipients = useMemo(() => {
     if (!document) return [];
     if (document.recipients?.length) return document.recipients;
@@ -657,6 +670,7 @@ export default function ShowDocumentPage() {
           type: documentType,
           recipient_id: recipient.id,
           show_line_costs: showDocumentLineCosts,
+          package_pricing: packagePricing,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -724,6 +738,19 @@ export default function ShowDocumentPage() {
                 />
                 Line costs
               </label>
+              {document?.lines.some((line) => line.package_items?.length) && (
+                <label className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75">
+                  Package pricing
+                  <select
+                    value={packagePricing}
+                    onChange={(event) => setPackagePricing(event.target.value as "package" | "items")}
+                    className="rounded-lg border border-white/15 bg-neutral-900 px-2 py-1 text-white"
+                  >
+                    <option value="package">Package totals</option>
+                    <option value="items">Individual item prices</option>
+                  </select>
+                </label>
+              )}
             </div>
 
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
@@ -795,6 +822,7 @@ export default function ShowDocumentPage() {
           <InvoiceDocument document={document} displayOptions={displayOptions} />
         ) : (
           <PaginatedDocument
+            key={`${displayOptions.packagePricing}-${displayOptions.showLineCosts}`}
             document={document}
             pageClassName="document-page print-page mx-auto min-h-[11in] w-full max-w-[8.5in] bg-white p-8 text-neutral-900 shadow-2xl print:min-h-0 print:max-w-none print:shadow-none"
           >
@@ -873,18 +901,18 @@ export default function ShowDocumentPage() {
                   )}
                 </tr>
 
-                {document.lines.map((line, index) => (
+                {documentLines.map((line, index) => (
                   <tr key={`${line.kind}-${index}`} className={`document-keep-together ${index % 2 === 0 ? "document-soft-row bg-neutral-50" : "bg-white"}`}>
                     <td className="border border-teal-200 px-3 py-2">{line.is_sub_item ? "" : quantityLabel(line.quantity)}</td>
-                    <td className={`border border-teal-200 px-3 py-2 ${line.is_sub_item ? "pl-8 text-neutral-600" : ""}`}>
-                      {line.description}
+                    <td className={`border border-teal-200 px-3 py-2 ${line.is_sub_item || line.is_package_item ? "pl-8 text-neutral-600" : ""}`}>
+                      <DocumentLineDescription line={line} />
                     </td>
                     {displayOptions.showLineCosts && (
                       <>
                         <td className="border border-teal-200 px-3 py-2 text-right">
-                          {line.is_sub_item ? "" : formatCurrency(line.unit_price_cents)}
+                          {line.is_sub_item || line.hide_price ? "" : formatCurrency(line.unit_price_cents)}
                         </td>
-                        <td className="border border-teal-200 px-3 py-2 text-right">{formatCurrency(line.total_cents)}</td>
+                        <td className="border border-teal-200 px-3 py-2 text-right">{line.hide_price ? "" : formatCurrency(line.total_cents)}</td>
                       </>
                     )}
                   </tr>

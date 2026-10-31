@@ -4,6 +4,7 @@ WORKDIR /app
 COPY apps/client/package*.json apps/client/
 RUN cd apps/client && npm ci
 COPY apps/client apps/client
+COPY apps/shared apps/shared
 RUN cd apps/client && npm run build
 
 # Build server
@@ -29,6 +30,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 ENV CHROME_PATH=/usr/bin/chromium
 COPY --from=srv /app/apps/server/ apps/server/
+COPY apps/shared apps/shared
 COPY --from=web /app/apps/client/dist apps/client/dist
 EXPOSE 3000
 CMD ["node","apps/server/server.js"]

@@ -62,6 +62,55 @@ test("packages offer only rentable inventory", async ({ page }) => {
   await expect(options).toHaveText(["Choose an item", "Speaker"]);
 });
 
+test("package quantities are limited to owned inventory and reset availability for each package", async ({ page }) => {
+  await expectPageToRender(page, { path: "/settings", expectedText: "Settings" });
+  const records = [{ ...fixtures()[0], total_quantity: 2, linked_items: [] }];
+  const saved: Record<string, unknown>[] = [];
+  await page.route("**/api/inventory-items", (route) => route.fulfill({ json: { inventory_items: records } }));
+  await page.route("**/api/packages", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { packages: [] } });
+    const payload = route.request().postDataJSON();
+    saved.push(payload);
+    return route.fulfill({ json: { package: { ...payload, id: `pkg_${saved.length}`, default_rental_price_cents: 10000 } } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Packages", exact: true }).click();
+  for (const name of ["PA", "DJ"]) {
+    await page.getByRole("button", { name: "Add package", exact: true }).click();
+    await page.getByLabel("Package name", { exact: true }).fill(name);
+    await page.getByRole("button", { name: "Add item", exact: true }).click();
+    const quantity = page.getByLabel("Quantity", { exact: true });
+    await expect(quantity).toHaveAttribute("max", "2");
+    await quantity.fill("3");
+    await expect(quantity).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByRole("alert")).toContainText("Speaker: 3 required, but only 2 owned.");
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await quantity.fill("2");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Package saved.", { exact: true })).toBeVisible();
+  }
+  expect(saved).toHaveLength(2);
+  for (const payload of saved) expect(payload.items).toEqual([{ inventory_item_id: speakerId, quantity: 2 }]);
+});
+
+test("package Add item explains inventory load failures and works after retry", async ({ page }) => {
+  await expectPageToRender(page, { path: "/settings", expectedText: "Settings" });
+  let failed = true;
+  await page.route("**/api/inventory-items", (route) => route.fulfill(failed
+    ? { status: 500, json: { error: "server_error" } }
+    : { json: { inventory_items: fixtures() } }));
+  await page.reload();
+  await page.getByRole("button", { name: "Packages", exact: true }).click();
+  await page.getByRole("button", { name: "Add package", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Unable to load inventory.");
+  await expect(page.getByRole("button", { name: "Add item", exact: true })).toBeDisabled();
+  failed = false;
+  await page.getByRole("button", { name: "Retry inventory", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Add item", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Add item", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Item", exact: true })).toHaveValue(speakerId);
+});
+
 test("container barcodes only select containers and create new containers", async ({ page }) => {
   await expectPageToRender(page, { path: "/settings", expectedText: "Settings" });
   const saved: { id: string; payload: Record<string, unknown> }[] = [];

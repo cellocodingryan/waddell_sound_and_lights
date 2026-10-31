@@ -31,7 +31,7 @@ import { useAuth } from "../AuthContext";
 import InventoryRelationsEditor, { type InventoryRelationForm } from "../components/InventoryRelationsEditor";
 import InventoryVerificationModal from "../components/InventoryVerificationModal";
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
-import { findContainerStockConflict, resolveShowInventory, type ContainerStockConflict, type InventoryRelation } from "../../../shared/inventory.js";
+import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../../../shared/inventory.js";
 
 type CalendarStatus = {
   configured: boolean;
@@ -561,7 +561,10 @@ function inventoryItemPayload(form: InventoryItemForm) {
   };
 }
 
-function inventorySaveError(error: string | undefined, stockConflict?: ContainerStockConflict) {
+function inventorySaveError(error: string | undefined, stockConflict?: ContainerStockConflict, stockConflicts?: InventoryStockConflict[]) {
+  if (error === "package_quantity_exceeds_stock" && stockConflicts?.length) {
+    return stockConflicts.map((item) => `${item.name}: ${item.requested_quantity} required, but only ${item.total_quantity} owned.`).join(" ");
+  }
   if (error === "container_quantity_exceeds_stock" && stockConflict) {
     return `${stockConflict.name}: ${stockConflict.allocated_quantity} assigned across containers, but only ${stockConflict.total_quantity} owned. Reduce container contents or increase the owned quantity.`;
   }
@@ -717,6 +720,27 @@ function calculatePackagePartsTotal(packageForm: PackageForm, inventoryItems: In
   }, 0);
 }
 
+function packageStockError(form: PackageForm, inventory: InventoryItemForm[]) {
+  if (form.items.some((item) => !item.inventory_item_id || !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity) <= 0)) {
+    return "Choose an item and a positive whole-number quantity for each package line.";
+  }
+  if (new Set(form.items.map((item) => item.inventory_item_id)).size !== form.items.length) {
+    return "Each inventory item can appear only once in a package.";
+  }
+  const catalog = inventory.filter((item) => item.id).map((item) => ({
+    ...item, id: item.id!, total_quantity: Number(item.total_quantity) || 0,
+    linked_items: item.linked_items.map((part) => ({ ...part, quantity: Number(part.quantity) })),
+    contents: item.contents.map((part) => ({ ...part, quantity: Number(part.quantity) })),
+  }));
+  try {
+    const requirements = resolveShowInventory(form.items.map((part) => ({ equipment_id: part.inventory_item_id, quantity: Number(part.quantity) })), catalog, []);
+    return findInventoryStockConflicts(requirements, catalog)
+      .map((item) => `${item.name}: ${item.requested_quantity} required, but only ${item.total_quantity} owned.`).join(" ") || null;
+  } catch {
+    return "Unable to check package stock. Check inventory links and quantities.";
+  }
+}
+
 function barcodeVideoConstraints(): FocusableMediaTrackConstraints {
   return {
     facingMode: { ideal: "environment" },
@@ -811,6 +835,8 @@ export default function SettingsPage() {
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => item.is_container === showingContainers);
   const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryLoadError, setInventoryLoadError] = useState<string | null>(null);
+  const [inventoryLoadAttempt, setInventoryLoadAttempt] = useState(0);
   const [inventorySavingId, setInventorySavingId] = useState<string | null>(null);
   const [inventoryMessage, setInventoryMessage] = useState<string | null>(null);
   const [expandedInventoryItemId, setExpandedInventoryItemId] = useState<string | null>(null);
@@ -1112,6 +1138,7 @@ export default function SettingsPage() {
 
     async function loadInventoryItems() {
       setInventoryLoading(true);
+      setInventoryLoadError(null);
 
       try {
         const res = await fetch("/api/inventory-items", {
@@ -1120,10 +1147,14 @@ export default function SettingsPage() {
         const data = await res.json();
 
         if (!cancelled) {
+          if (!res.ok) {
+            setInventoryLoadError("Unable to load inventory. Retry to load items for packages.");
+            return;
+          }
           setInventoryItems((data.inventory_items ?? []).map(inventoryItemToForm));
         }
       } catch {
-        if (!cancelled) setInventoryMessage("Unable to load inventory.");
+        if (!cancelled) setInventoryLoadError("Unable to load inventory. Retry to load items for packages.");
       } finally {
         if (!cancelled) setInventoryLoading(false);
       }
@@ -1134,7 +1165,7 @@ export default function SettingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading]);
+  }, [user, authLoading, inventoryLoadAttempt]);
 
   useEffect(() => {
     if (!user || authLoading) return;
@@ -1793,7 +1824,7 @@ export default function SettingsPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setInventoryMessage(inventorySaveError(data.error, data.stock_conflict));
+        setInventoryMessage(inventorySaveError(data.error, data.stock_conflict, data.stock_conflicts));
         return false;
       }
 
@@ -2398,19 +2429,13 @@ export default function SettingsPage() {
   }
 
   function addPackageItem(packageIndex: number) {
-    const firstInventoryItemId = inventoryItems.find((item) => item.id && item.is_rentable && !item.is_container)?.id ?? "";
-
-    setPackages((current) => current.map((packageForm, currentPackageIndex) => (
-      currentPackageIndex === packageIndex
-        ? {
-            ...packageForm,
-            items: [
-              ...packageForm.items,
-              { inventory_item_id: firstInventoryItemId, quantity: "1" },
-            ],
-          }
-        : packageForm
-    )));
+    setPackages((current) => current.map((packageForm, currentPackageIndex) => {
+      if (currentPackageIndex !== packageIndex) return packageForm;
+      const firstItem = inventoryItems.find((item) => item.id && item.is_rentable && !item.is_container
+        && Number(item.total_quantity) > 0 && !packageForm.items.some((part) => part.inventory_item_id === item.id));
+      if (!firstItem?.id) return packageForm;
+      return { ...packageForm, items: [...packageForm.items, { inventory_item_id: firstItem.id, quantity: "1" }] };
+    }));
   }
 
   function deletePackageItem(packageIndex: number, itemIndex: number) {
@@ -2427,6 +2452,11 @@ export default function SettingsPage() {
   async function savePackage(index: number) {
     const form = packages[index];
     if (!form) return;
+    const stockError = packageStockError(form, inventoryItems);
+    if (stockError) {
+      setPackagesMessage(stockError);
+      return;
+    }
 
     setPackagesSavingId(form.id ?? `new-${index}`);
     setPackagesMessage(null);
@@ -2442,7 +2472,7 @@ export default function SettingsPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setPackagesMessage(inventorySaveError(data.error));
+        setPackagesMessage(inventorySaveError(data.error, undefined, data.stock_conflicts));
         return;
       }
 
@@ -4077,6 +4107,12 @@ export default function SettingsPage() {
                   {inventoryMessage}
                 </p>
               )}
+              {inventoryLoadError && (
+                <div role="alert" className="mb-4 text-sm text-red-200">
+                  {inventoryLoadError}
+                  <button type="button" onClick={() => setInventoryLoadAttempt((attempt) => attempt + 1)} className="ml-3 underline">Retry inventory</button>
+                </div>
+              )}
 
               {inventoryLoading ? (
                 <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
@@ -4305,6 +4341,12 @@ export default function SettingsPage() {
                   {packagesMessage}
                 </p>
               )}
+              {inventoryLoadError && (
+                <div role="alert" className="mb-4 text-sm text-red-200">
+                  {inventoryLoadError}
+                  <button type="button" onClick={() => setInventoryLoadAttempt((attempt) => attempt + 1)} className="ml-3 underline">Retry inventory</button>
+                </div>
+              )}
 
               {packagesLoading ? (
                 <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/65">
@@ -4323,6 +4365,9 @@ export default function SettingsPage() {
                     const expanded = expandedPackageId === packageKey;
                     const partsTotal = calculatePackagePartsTotal(packageForm, inventoryItems);
                     const itemCount = packageForm.items.reduce((total, item) => total + (Number(item.quantity) || 0), 0);
+                    const stockError = inventoryLoading || inventoryLoadError ? null : packageStockError(packageForm, inventoryItems);
+                    const availableItems = inventoryItems.filter((item) => item.id && item.is_rentable && !item.is_container && Number(item.total_quantity) > 0);
+                    const canAddItem = availableItems.some((item) => !packageForm.items.some((part) => part.inventory_item_id === item.id));
 
                     return (
                       <div key={packageKey} className="rounded-xl border border-white/15 bg-black/25 p-4">
@@ -4381,13 +4426,20 @@ export default function SettingsPage() {
                                 <button
                                   type="button"
                                   onClick={() => addPackageItem(packageIndex)}
-                                  disabled={inventoryItems.every((item) => !item.id || !item.is_rentable || item.is_container)}
+                                  disabled={inventoryLoading || Boolean(inventoryLoadError) || !canAddItem}
                                   className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <Plus className="h-4 w-4" />
                                   Add item
                                 </button>
                               </div>
+                              {inventoryLoading && <p className="px-3 py-3 text-sm text-white/55">Loading inventory…</p>}
+                              {!inventoryLoading && !inventoryLoadError && !canAddItem && (
+                                <p className="px-3 py-3 text-sm text-white/55">
+                                  {availableItems.length === 0 ? "Save a rentable inventory item with an owned quantity above zero before adding package items." : "All available items are already in this package. Edit their quantities below."}
+                                  {availableItems.length === 0 && <button type="button" onClick={() => selectInventoryTab("inventory")} className="ml-2 underline">Manage inventory</button>}
+                                </p>
+                              )}
 
                               {packageForm.items.length === 0 ? (
                                 <div className="px-3 py-4 text-sm text-white/55">
@@ -4409,8 +4461,9 @@ export default function SettingsPage() {
                                             className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition focus:border-white/45"
                                           >
                                             <option value="">Choose an item</option>
-                                            {inventoryItems.filter((item) => item.id && item.is_rentable && !item.is_container).map((item) => (
-                                              <option key={item.id} value={item.id ?? ""}>
+                                            {inventoryItems.filter((item) => item.id && item.is_rentable && !item.is_container
+                                              && !packageForm.items.some((part, index) => index !== itemIndex && part.inventory_item_id === item.id)).map((item) => (
+                                              <option key={item.id} value={item.id ?? ""} disabled={Number(item.total_quantity) <= 0}>
                                                 {item.name || "Unnamed item"}
                                               </option>
                                             ))}
@@ -4424,6 +4477,11 @@ export default function SettingsPage() {
                                             onChange={(event) => updatePackageItem(packageIndex, itemIndex, { quantity: event.target.value })}
                                             className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
                                             inputMode="numeric"
+                                            type="number"
+                                            min="1"
+                                            max={selectedInventoryItem ? Number(selectedInventoryItem.total_quantity) : undefined}
+                                            step="1"
+                                            aria-invalid={selectedInventoryItem && Number(packageItem.quantity) > Number(selectedInventoryItem.total_quantity) || undefined}
                                             placeholder="1"
                                           />
                                         </label>
@@ -4448,6 +4506,7 @@ export default function SettingsPage() {
                               )}
                             </div>
 
+                            {stockError && <p role="alert" className="mt-3 text-sm text-red-200">{stockError}</p>}
                             <div className="mt-4 flex flex-wrap justify-end gap-2">
                               <button
                                 type="button"
@@ -4461,7 +4520,7 @@ export default function SettingsPage() {
                               <button
                                 type="button"
                                 onClick={() => savePackage(packageIndex)}
-                                disabled={saving}
+                                disabled={saving || inventoryLoading || Boolean(inventoryLoadError) || Boolean(stockError)}
                                 className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Archive, ArrowLeft, Check, ChevronDown, Clipboard, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
+import { Archive, ArrowLeft, Check, ChevronDown, Clipboard, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Minus, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
-import { resolveShowInventory, type InventoryRecord, type InventoryRelation, type PackingItem } from "../../../shared/inventory.js";
+import { findInventoryStockConflicts, resolveShowInventory, type InventoryRecord, type InventoryRelation, type InventoryStockConflict, type PackingItem } from "../../../shared/inventory.js";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
 type ShowImportance = "setup_support" | "a2" | "v1" | "l1" | "l2" | "a1" | "monitor_tech_a2" | "unimportant_stagehand" | "support_role" | "standard_support" | "featured_production" | "full_waddell_production";
@@ -1457,6 +1457,20 @@ function showEquipmentPrice(item: ShowEquipmentItemForm, inventory: InventoryIte
   return centsFromDollars(item.price) ?? defaultPrice ?? 0;
 }
 
+function resolveEquipmentItems(items: ShowEquipmentItemForm[], inventory: InventoryItemOption[], packages: PackageOption[]) {
+  return resolveShowInventory(items
+    .filter((item) => item.target_id && Number.isInteger(Number(item.quantity)) && Number(item.quantity) > 0)
+    .map((item) => ({
+      equipment_id: item.target_type === "equipment" ? item.target_id : null,
+      package_id: item.target_type === "package" ? item.target_id : null,
+      quantity: Number(item.quantity),
+    })), inventory, packages);
+}
+
+function stockConflictMessage(conflicts: InventoryStockConflict[]) {
+  return conflicts.map((item) => `${item.name}: ${item.requested_quantity} required, but only ${item.total_quantity} owned.`).join(" ");
+}
+
 export default function ShowDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -1468,6 +1482,7 @@ export default function ShowDetailPage() {
   const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItemOption[]>([]);
   const [packages, setPackages] = useState<PackageOption[]>([]);
+  const [equipmentAddError, setEquipmentAddError] = useState<string | null>(null);
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [selectedClientId, setSelectedClientId] = useState("");
   const [addingClient, setAddingClient] = useState(false);
@@ -1549,19 +1564,14 @@ export default function ShowDetailPage() {
     }, 0)
   ), [form.show_equipment_items, inventoryItems, packages]);
   const packingList = useMemo((): { items: PackingItem[]; error: string | null } => {
-    const lines = form.show_equipment_items
-      .filter((item) => item.target_id && Number.isInteger(Number(item.quantity)) && Number(item.quantity) > 0)
-      .map((item) => ({
-        equipment_id: item.target_type === "equipment" ? item.target_id : null,
-        package_id: item.target_type === "package" ? item.target_id : null,
-        quantity: Number(item.quantity),
-      }));
     try {
-      return { items: resolveShowInventory(lines, inventoryItems, packages), error: null };
+      return { items: resolveEquipmentItems(form.show_equipment_items, inventoryItems, packages), error: null };
     } catch {
       return { items: [], error: "Unable to expand this equipment list. Check inventory links and quantities in Settings." };
     }
   }, [form.show_equipment_items, inventoryItems, packages]);
+  const equipmentStockConflicts = findInventoryStockConflicts(packingList.items, inventoryItems);
+  const equipmentStockError = packingList.error || stockConflictMessage(equipmentStockConflicts);
   const scheduleLaborCosts = useMemo(
     () => laborCostByChainedItems(form.schedule_items, laborRates),
     [form.schedule_items, laborRates]
@@ -3186,24 +3196,30 @@ export default function ShowDetailPage() {
   }
 
   function addShowEquipmentItem(targetType: ShowEquipmentTargetType = "equipment") {
-    const targetId = targetType === "package" ? packages[0]?.id ?? "" : inventoryItems[0]?.id ?? "";
-
-    setForm((current) => ({
-      ...current,
-      show_equipment_items: [
-        ...current.show_equipment_items,
-        {
-          id: null,
-          target_type: targetType,
-          target_id: targetId,
-          quantity: "1",
-          price: "",
-        },
-      ],
-    }));
+    const candidates = targetType === "package" ? packages : inventoryItems;
+    let message = "No stock is available to add to this show.";
+    for (const candidate of candidates) {
+      if (targetType === "package" && !packages.find((pkg) => pkg.id === candidate.id)?.items?.length) continue;
+      const line: ShowEquipmentItemForm = { id: null, target_type: targetType, target_id: candidate.id, quantity: "1", price: "" };
+      try {
+        const requirements = resolveEquipmentItems([...form.show_equipment_items, line], inventoryItems, packages);
+        const conflicts = findInventoryStockConflicts(requirements, inventoryItems);
+        if (conflicts.length) {
+          message = stockConflictMessage(conflicts);
+          continue;
+        }
+        setEquipmentAddError(null);
+        setForm((current) => ({ ...current, show_equipment_items: [...current.show_equipment_items, line] }));
+        return;
+      } catch {
+        message = "Unable to expand this equipment. Check inventory links and quantities in Settings.";
+      }
+    }
+    setEquipmentAddError(message);
   }
 
   function updateShowEquipmentItem(index: number, updates: Partial<ShowEquipmentItemForm>) {
+    setEquipmentAddError(null);
     setForm((current) => ({
       ...current,
       show_equipment_items: current.show_equipment_items.map((item, itemIndex) => (
@@ -3218,10 +3234,43 @@ export default function ShowDetailPage() {
   }
 
   function removeShowEquipmentItem(index: number) {
+    setEquipmentAddError(null);
     setForm((current) => ({
       ...current,
       show_equipment_items: current.show_equipment_items.filter((_, itemIndex) => itemIndex !== index),
     }));
+  }
+
+  function updateShowPackageItemQuantity(index: number, inventoryItemId: string, nextQuantity: number) {
+    setEquipmentAddError(null);
+    setForm((current) => {
+      const line = current.show_equipment_items[index];
+      if (line?.target_type !== "package") return current;
+      const pkg = packages.find((entry) => entry.id === line.target_id);
+      const quantity = Number(line.quantity);
+      const selectedPart = pkg?.items?.find((part) => part.inventory_item_id === inventoryItemId);
+      if (!selectedPart || !pkg?.items
+        || !Number.isSafeInteger(quantity) || quantity <= 0
+        || !Number.isSafeInteger(nextQuantity) || nextQuantity < 0 || nextQuantity >= selectedPart.quantity * quantity
+        || pkg.items.some((part) => !Number.isSafeInteger(part.quantity * quantity) || part.quantity * quantity > 2147483647)) return current;
+
+      const remainingItems: ShowEquipmentItemForm[] = pkg.items
+        .map((part): ShowEquipmentItemForm => ({
+          id: null,
+          target_type: "equipment",
+          target_id: part.inventory_item_id,
+          quantity: String(part.inventory_item_id === inventoryItemId ? nextQuantity : part.quantity * quantity),
+          price: "",
+        }))
+        .filter((part) => Number(part.quantity) > 0);
+
+      return {
+        ...current,
+        show_equipment_items: current.show_equipment_items.flatMap((item, itemIndex) => (
+          itemIndex === index ? remainingItems : [item]
+        )),
+      };
+    });
   }
 
   function showEquipmentDefaultPrice(item: ShowEquipmentItemForm) {
@@ -3272,6 +3321,10 @@ export default function ShowDetailPage() {
 
   async function saveShow({ stayOnPage }: { stayOnPage: boolean }) {
     if (!id) return false;
+    if (equipmentStockError) {
+      setError(equipmentStockError);
+      return false;
+    }
     if (pendingParsedQuote) {
       setError("Approve or reject the parsed result before saving the show.");
       return false;
@@ -3329,12 +3382,13 @@ export default function ShowDetailPage() {
         }),
       });
 
+      const data = await res.json();
       if (!res.ok) {
-        setError("Failed to save show.");
+        setError(data.error === "show_quantity_exceeds_stock" && Array.isArray(data.stock_conflicts)
+          ? stockConflictMessage(data.stock_conflicts) : "Failed to save show.");
         return false;
       }
 
-      const data = await res.json();
       const show: ShowResponse = data.show;
       setForm(formFromShow(show));
       setParameters(show.parameters ?? []);
@@ -5071,7 +5125,7 @@ export default function ShowDetailPage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold">Equipment & Packages</h2>
-                  <p className="mt-1 text-sm text-white/55">Add inventory or rental packages. Linked gear and container contents appear automatically in the packing list.</p>
+                  <p className="mt-1 text-sm text-white/55">Package items appear below each package and in the packing list. Intact packages keep their package name and price on paperwork.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -5095,6 +5149,8 @@ export default function ShowDetailPage() {
                 </div>
               </div>
 
+              {equipmentAddError && <p role="alert" className="mt-3 text-sm text-red-200">{equipmentAddError}</p>}
+              {equipmentStockError && <p role="alert" className="mt-3 text-sm text-red-200">{equipmentStockError} Reduce quantities before saving.</p>}
               <div className="mt-4 space-y-4">
                 {form.show_equipment_items.length === 0 && (
                   <div className="rounded-xl border border-dashed border-white/20 bg-black/20 px-4 py-6 text-center text-sm text-white/55">
@@ -5108,6 +5164,10 @@ export default function ShowDetailPage() {
                   const quantity = Number(item.quantity) || 0;
                   const effectivePriceCents = showEquipmentPrice(item, inventoryItems, packages);
                   const lineTotalCents = effectivePriceCents * quantity;
+                  const selectedPackage = item.target_type === "package" ? packages.find((pkg) => pkg.id === item.target_id) : undefined;
+                  const packageItems = selectedPackage?.items ?? [];
+                  const canCustomizePackageItems = Number.isSafeInteger(quantity) && quantity > 0
+                    && packageItems.every((part) => Number.isSafeInteger(part.quantity * quantity) && part.quantity * quantity <= 2147483647);
 
                   return (
                     <div key={item.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">
@@ -5191,6 +5251,43 @@ export default function ShowDetailPage() {
                       <p className="mt-2 text-xs text-white/45">
                         {showEquipmentIsRentable(item) ? `Blank price uses default ${formatCurrencyFromCents(defaultPriceCents)}.` : "Non-rentable inventory is included at no charge."}
                       </p>
+                      {packageItems.length > 0 && (
+                        <section aria-label={`Package contents: ${selectedPackage?.package_name}`} className="mt-4 border-t border-white/10 pt-3">
+                          <h3 className="text-sm font-medium text-white/80">Package items</h3>
+                          <p className="mt-1 text-xs text-white/55">Use − to bring one fewer, then edit the individual quantities as needed. Reducing or removing an item replaces this package with individual equipment at individual rental prices.</p>
+                          <ul className="mt-2 divide-y divide-white/10">
+                            {packageItems.map((part) => {
+                              const name = inventoryItems.find((equipment) => equipment.id === part.inventory_item_id)?.name ?? "Unknown item";
+                              return (
+                                <li key={part.inventory_item_id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                                  <span>{name} <span className="text-white/55">× {part.quantity * quantity}</span></span>
+                                  <div className="flex shrink-0 gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => updateShowPackageItemQuantity(index, part.inventory_item_id, part.quantity * quantity - 1)}
+                                      disabled={!canCustomizePackageItems}
+                                      aria-label={`Decrease ${name} quantity in package`}
+                                      title="Bring one fewer"
+                                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                      <Minus className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateShowPackageItemQuantity(index, part.inventory_item_id, 0)}
+                                      disabled={!canCustomizePackageItems}
+                                      aria-label={`Remove ${name} from package`}
+                                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-red-300/25 bg-red-500/10 text-red-100 transition hover:border-red-200/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </section>
+                      )}
                     </div>
                   );
                 })}
@@ -5203,12 +5300,13 @@ export default function ShowDetailPage() {
                 {packingList.items.length > 0 && (
                   <div className="mt-3 overflow-x-auto">
                     <table className="w-full text-left text-sm">
-                      <thead className="text-white/55"><tr><th className="py-2 pr-4">Item</th><th className="pr-4">Quantity</th><th className="pr-4">Type</th><th>Included / packed in</th></tr></thead>
+                      <thead className="text-white/55"><tr><th className="py-2 pr-4">Item</th><th className="pr-4">Quantity</th><th className="pr-4">Owned</th><th className="pr-4">Type</th><th>Included / packed in</th></tr></thead>
                       <tbody className="divide-y divide-white/10">
                         {packingList.items.map((item) => (
                           <tr key={item.inventory_item_id}>
                             <td className="py-3 pr-4">{item.name}</td>
                             <td className="pr-4">{item.quantity}</td>
+                            <td className={`pr-4 ${equipmentStockConflicts.some((conflict) => conflict.inventory_item_id === item.inventory_item_id) ? "text-red-200" : "text-white/65"}`}>{inventoryItems.find((entry) => entry.id === item.inventory_item_id)?.total_quantity ?? 0}</td>
                             <td className="pr-4 text-white/65">{item.is_container ? "Container" : item.is_rentable ? "Rentable" : "Non-rentable"}</td>
                             <td className="text-white/65">{[
                               item.automatic_quantity > 0 ? `${item.automatic_quantity} automatically included` : "",
@@ -5492,7 +5590,7 @@ export default function ShowDetailPage() {
               <button
                 type="button"
                 onClick={() => saveShow({ stayOnPage: true })}
-                disabled={saving}
+                disabled={saving || Boolean(equipmentStockError)}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white transition hover:border-white/40 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -5500,7 +5598,7 @@ export default function ShowDetailPage() {
               </button>
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || Boolean(equipmentStockError)}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

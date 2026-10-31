@@ -23,6 +23,16 @@ export type ContainerStockConflict = {
   total_quantity: number;
   allocated_quantity: number;
 };
+export type InventoryStockConflict = {
+  inventory_item_id: string;
+  name: string;
+  total_quantity: number;
+  requested_quantity: number;
+};
+export function findInventoryStockConflicts(
+  requirements: { inventory_item_id: string; quantity: number }[],
+  inventory: InventoryRecord[],
+): InventoryStockConflict[];
 export function getContainerStockUsage(inventory: InventoryRecord[]): Map<string, number>;
 export function findContainerStockConflict(inventory: (InventoryRecord & { total_quantity: number })[]): ContainerStockConflict | null;
 export function resolveShowInventory(

@@ -44,7 +44,7 @@ const show = {
   media: [],
 };
 
-const documentFixture = {
+export const documentFixture = {
   type: "contract",
   title: "Contract",
   number: "CON-TEST",

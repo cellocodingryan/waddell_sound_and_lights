@@ -22,6 +22,24 @@ export function findContainerStockConflict(inventory) {
   } : null;
 }
 
+// Compare the combined requirement for one package or show with owned stock.
+export function findInventoryStockConflicts(requirements, inventory) {
+  const quantities = new Map();
+  for (const item of requirements) {
+    quantities.set(item.inventory_item_id, (quantities.get(item.inventory_item_id) ?? 0) + item.quantity);
+  }
+  return inventory.flatMap((item) => {
+    const requested = quantities.get(item.id) ?? 0;
+    const owned = item.total_quantity ?? 0;
+    return requested > owned ? [{
+      inventory_item_id: item.id,
+      name: item.name,
+      total_quantity: owned,
+      requested_quantity: requested,
+    }] : [];
+  });
+}
+
 // Both the show editor and API use the same quantity expansion rules.
 export function resolveShowInventory(lines, inventory, packages) {
   const items = new Map(inventory.map((item) => [item.id, item]));

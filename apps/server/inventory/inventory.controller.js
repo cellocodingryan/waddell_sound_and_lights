@@ -1,10 +1,11 @@
 import { pool } from "../db/pool.js";
 import { logRequestError } from "../utils/logging.js";
-import { findContainerStockConflict, resolveShowInventory } from "../../shared/inventory.js";
+import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory } from "../../shared/inventory.js";
 import {
   cleanText,
   inventoryItemSelect,
   normalizeInventoryItem,
+  packageSelect,
 } from "../quote/quotes.controller.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -31,9 +32,19 @@ async function replaceInventoryRelations(client, id, item) {
   resolveShowInventory(catalog.rows.map((entry) => ({ equipment_id: entry.id, quantity: 1 })), catalog.rows, []);
   const stockConflict = findContainerStockConflict(catalog.rows);
   if (stockConflict) throw Object.assign(new Error("container_quantity_exceeds_stock"), { stockConflict });
+  const packages = await client.query(`${packageSelect} group by p.id`);
+  for (const pkg of packages.rows) {
+    const requirements = resolveShowInventory([{ package_id: pkg.id, quantity: 1 }], catalog.rows, packages.rows);
+    if (!requirements.some((part) => part.inventory_item_id === id)) continue;
+    const stockConflicts = findInventoryStockConflicts(requirements, catalog.rows);
+    if (stockConflicts.length) throw Object.assign(new Error("package_quantity_exceeds_stock"), { stockConflicts, packageName: pkg.package_name });
+  }
 }
 
 function inventoryError(res, err) {
+  if (err?.message === "package_quantity_exceeds_stock") {
+    return res.status(409).json({ error: err.message, stock_conflicts: err.stockConflicts, package_name: err.packageName });
+  }
   if (err?.message === "container_quantity_exceeds_stock") {
     return res.status(409).json({ error: err.message, stock_conflict: err.stockConflict });
   }

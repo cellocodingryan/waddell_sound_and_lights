@@ -1,14 +1,22 @@
 import { pool } from "../db/pool.js";
 import { logRequestError } from "../utils/logging.js";
+import { findInventoryStockConflicts, resolveShowInventory } from "../../shared/inventory.js";
 import {
   cleanText,
   getPackageItemPriceSum,
+  inventoryItemSelect,
   normalizePackage,
   packageSelect,
   replacePackageItems,
 } from "../quote/quotes.controller.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+async function packageStockConflicts(client, items) {
+  const catalog = await client.query(inventoryItemSelect);
+  const requirements = resolveShowInventory(items.map((item) => ({ equipment_id: item.inventoryItemId, quantity: item.quantity })), catalog.rows, []);
+  return findInventoryStockConflicts(requirements, catalog.rows);
+}
 
 export async function listPackages(req, res) {
   try {
@@ -39,6 +47,12 @@ export async function createPackage(req, res) {
     if (summedPriceCents === undefined) {
       await client.query("rollback");
       return res.status(400).json({ error: "package_requires_rentable_items" });
+    }
+
+    const conflicts = await packageStockConflicts(client, packageInput.items);
+    if (conflicts.length) {
+      await client.query("rollback");
+      return res.status(409).json({ error: "package_quantity_exceeds_stock", stock_conflicts: conflicts });
     }
 
     const result = await client.query(
@@ -99,6 +113,12 @@ export async function updatePackage(req, res) {
     if (summedPriceCents === undefined) {
       await client.query("rollback");
       return res.status(400).json({ error: "package_requires_rentable_items" });
+    }
+
+    const conflicts = await packageStockConflicts(client, packageInput.items);
+    if (conflicts.length) {
+      await client.query("rollback");
+      return res.status(409).json({ error: "package_quantity_exceeds_stock", stock_conflicts: conflicts });
     }
 
     const updateResult = await client.query(

@@ -17,7 +17,8 @@ import { assessGarbageSpam } from "../contact/spamFilter.js";
 import { sendAdminNotification } from "../email/adminNotifications.js";
 import { sendEmail } from "../email/sendEmail.js";
 import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCalendar.sync.js";
-import { resolveShowInventory } from "../../shared/inventory.js";
+import { findInventoryStockConflicts, resolveShowInventory } from "../../shared/inventory.js";
+import { getDocumentDisplayLines } from "../../shared/documents.js";
 
 const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
@@ -724,7 +725,7 @@ function normalizeShowEquipmentItems(value) {
     if (Boolean(packageId) === Boolean(equipmentId)) return { error: "invalid_show_equipment_target" };
     if (packageId && !uuidPattern.test(packageId)) return { error: "invalid_package_id" };
     if (equipmentId && !uuidPattern.test(equipmentId)) return { error: "invalid_inventory_item_id" };
-    if (!Number.isInteger(quantity) || quantity <= 0) return { error: "invalid_quantity" };
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 2147483647) return { error: "invalid_quantity" };
     if (priceCents === undefined) return { error: "invalid_price" };
 
     items.push({
@@ -1397,6 +1398,14 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
       ? Number(item.package_default_rental_price_cents ?? 0)
       : Number(item.equipment_default_rental_price_cents ?? 0);
     const unitPriceCents = item.price_cents == null ? defaultPrice : Number(item.price_cents);
+    const packageItems = item.package_id
+      ? ((show.packages ?? []).find((pkg) => pkg.id === item.package_id)?.items ?? []).map((part) => {
+          const equipment = (show.inventory_items ?? []).find((entry) => entry.id === part.inventory_item_id);
+          const partQuantity = Number(part.quantity) * quantity;
+          const partPrice = Number(part.default_rental_price_cents ?? equipment?.default_rental_price_cents ?? 0);
+          return { name: part.name || equipment?.name || "Equipment", quantity: partQuantity, unit_price_cents: partPrice, total_cents: partPrice * partQuantity };
+        })
+      : [];
 
     return {
       kind: "equipment",
@@ -1404,6 +1413,7 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
       description,
       unit_price_cents: unitPriceCents,
       total_cents: unitPriceCents * quantity,
+      ...(packageItems.length ? { package_items: packageItems } : {}),
     };
   });
 
@@ -1655,6 +1665,7 @@ function documentTypeLabel(documentType) {
 function documentDisplayOptionsFromSource(source = {}) {
   return {
     show_line_costs: source.show_line_costs !== false && source.show_line_costs !== "false",
+    package_pricing: source.package_pricing === "items" ? "items" : "package",
   };
 }
 
@@ -1722,18 +1733,21 @@ async function masterBccRecipient() {
   return user;
 }
 
-function documentHtml(document) {
+export function documentHtml(document) {
   const isInvoice = document.type === "invoice";
   const showLineCosts = document.display_options?.show_line_costs !== false;
   const accent = isInvoice ? "#cfe6fb" : "#0d9488";
   const accentText = isInvoice ? "#111" : "#fff";
   const border = isInvoice ? "#d9d9d9" : "#99f6e4";
-  const rows = document.lines.map((line, index) => `
+  const rows = getDocumentDisplayLines(document.lines, document.display_options?.package_pricing).map((line, index) => `
     <tr class="${!isInvoice && index % 2 === 0 ? "soft-row" : ""}">
       <td>${line.is_sub_item ? "" : escapeHtml(formatDocumentQuantity(line.quantity))}</td>
-      <td class="${line.is_sub_item ? "sub-item" : ""}">${escapeHtml(line.description)}</td>
-      ${showLineCosts ? `<td class="right">${line.is_sub_item ? "" : escapeHtml(formatDocumentCurrency(line.unit_price_cents))}</td>
-      <td class="right">${escapeHtml(formatDocumentCurrency(line.total_cents))}</td>` : ""}
+      <td class="${line.is_sub_item || line.is_package_item ? "sub-item" : ""}">${escapeHtml(line.description)}${line.package_items?.length ? `
+        <div class="package-contents">Included equipment (total)
+          <ul>${line.package_items.map((part) => `<li>${escapeHtml(formatDocumentQuantity(part.quantity))} × ${escapeHtml(part.name)}</li>`).join("")}</ul>
+        </div>` : ""}</td>
+      ${showLineCosts ? `<td class="right">${line.is_sub_item || line.hide_price ? "" : escapeHtml(formatDocumentCurrency(line.unit_price_cents))}</td>
+      <td class="right">${line.hide_price ? "" : escapeHtml(formatDocumentCurrency(line.total_cents))}</td>` : ""}
     </tr>
   `).join("");
   const reimbursementRows = (document.reimbursable_expenses ?? []).map((expense, index) => `
@@ -1858,6 +1872,8 @@ function documentHtml(document) {
     .right { text-align: right; }
     .center { text-align: center; }
     .sub-item { color: #525252; padding-left: 28px; }
+    .package-contents { color: #525252; font-size: 12px; margin-top: 6px; }
+    .package-contents ul { margin: 4px 0 0; padding-left: 18px; }
     .soft-row { background: #fafafa; }
     h2 { font-size: 14px; margin: 24px 0 8px; }
     .totals { border: 1px solid ${border}; font-size: 14px; margin: 24px 0 0 auto; max-width: 360px; width: 100%; }
@@ -2777,7 +2793,7 @@ export function normalizePackage(body) {
     const quantity = Number(rawItem?.quantity);
 
     if (!uuidPattern.test(inventoryItemId)) return { error: "invalid_inventory_item_id" };
-    if (!Number.isInteger(quantity) || quantity <= 0) return { error: "invalid_quantity" };
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 2147483647) return { error: "invalid_quantity" };
     if (seenItemIds.has(inventoryItemId)) return { error: "duplicate_inventory_item" };
 
     seenItemIds.add(inventoryItemId);
@@ -5346,11 +5362,16 @@ export async function updateShow(req, res) {
       const catalog = await client.query(inventoryItemSelect);
       const packageCatalog = await client.query(`${packageSelect} group by p.id`);
       try {
-        resolveShowInventory(showEquipmentItems.map((item) => ({
+        const requirements = resolveShowInventory(showEquipmentItems.map((item) => ({
           equipment_id: item.equipmentId,
           package_id: item.packageId,
           quantity: item.quantity,
         })), catalog.rows, packageCatalog.rows);
+        const conflicts = findInventoryStockConflicts(requirements, catalog.rows);
+        if (conflicts.length) {
+          await client.query("rollback");
+          return res.status(409).json({ error: "show_quantity_exceeds_stock", stock_conflicts: conflicts });
+        }
       } catch (err) {
         await client.query("rollback");
         return res.status(400).json({ error: err.message });

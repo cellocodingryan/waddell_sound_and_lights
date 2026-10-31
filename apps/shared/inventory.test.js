@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findContainerStockConflict, getContainerStockUsage, resolveShowInventory } from "./inventory.js";
+import { findContainerStockConflict, findInventoryStockConflicts, getContainerStockUsage, resolveShowInventory } from "./inventory.js";
 
 const relation = (id, quantity = 1) => ({ inventory_item_id: id, quantity });
 const inventory = [
@@ -81,4 +81,30 @@ test("missing targets and overflowing expanded quantities are rejected", () => {
   assert.throws(() => resolveShowInventory([{ equipment_id: "missing", quantity: 1 }], inventory, packages), /invalid_inventory_item_id/);
   assert.throws(() => resolveShowInventory([{ package_id: "missing", quantity: 1 }], inventory, packages), /invalid_package_id/);
   assert.throws(() => resolveShowInventory([{ equipment_id: "speaker", quantity: 2147483647 }], inventory, packages), /invalid_quantity/);
+});
+
+test("separate packages can each use full stock but their combined show cannot", () => {
+  const stock = [{ id: "speaker", name: "Speaker", total_quantity: 2 }];
+  const bundles = ["pa", "dj"].map((id) => ({ id, items: [relation("speaker", 2)] }));
+  for (const pkg of bundles) {
+    assert.deepEqual(findInventoryStockConflicts(resolveShowInventory([{ package_id: pkg.id, quantity: 1 }], stock, bundles), stock), []);
+  }
+  const combined = bundles.map((pkg) => ({ package_id: pkg.id, quantity: 1 }));
+  assert.deepEqual(findInventoryStockConflicts(resolveShowInventory(combined, stock, bundles), stock), [
+    { inventory_item_id: "speaker", name: "Speaker", total_quantity: 2, requested_quantity: 4 },
+  ]);
+});
+
+test("stock limits include manual equipment, linked gear, container contents, and repeated lines", () => {
+  const stock = inventory.map((item) => ({ ...item, total_quantity: item.id === "power" ? 3 : 10 }));
+  const lines = [{ package_id: "pa", quantity: 1 }, { equipment_id: "power", quantity: 1 }];
+  assert.deepEqual(findInventoryStockConflicts(resolveShowInventory(lines, stock, packages), stock), [
+    { inventory_item_id: "power", name: "Power cable", total_quantity: 3, requested_quantity: 5 },
+  ]);
+  assert.deepEqual(findInventoryStockConflicts([relation("speaker", 6), relation("speaker", 5)], stock), [
+    { inventory_item_id: "speaker", name: "Speaker", total_quantity: 10, requested_quantity: 11 },
+  ]);
+  const containers = stock.map((item) => ({ ...item, total_quantity: item.id === "xlr" ? 2 : item.total_quantity }));
+  assert.equal(findInventoryStockConflicts(resolveShowInventory([{ equipment_id: "case", quantity: 1 }], containers, []), containers)[0].inventory_item_id, "xlr");
+  assert.deepEqual(findInventoryStockConflicts([], stock), []);
 });
