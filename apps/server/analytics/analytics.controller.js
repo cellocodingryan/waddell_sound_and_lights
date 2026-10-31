@@ -19,6 +19,7 @@ const VALID_PAGE_PATTERNS = [
   /^\/packages\/?$/,
   /^\/about\/?$/,
   /^\/request-quote\/?$/,
+  /^\/ballpark-quote\/?$/,
   /^\/quote\/?$/,
   /^\/services\/[^/?#]+\/?$/,
   /^\/learn(?:\/[^/?#]+)?\/?$/,

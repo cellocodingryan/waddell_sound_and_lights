@@ -346,6 +346,9 @@ export default function RequestQuote() {
           <div className="mb-5">
             <p className="text-sm uppercase tracking-[0.2em] text-white/55">Request a quote</p>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Tell me what the event needs.</h1>
+            <Link to="/ballpark-quote" className="mt-3 inline-flex items-center gap-2 text-sm text-white/70 underline hover:text-white">
+              Want a quick budget first? Build a ballpark quote <ArrowRight className="h-4 w-4" />
+            </Link>
           </div>
           <AnimatePresence>
             {status.state === "success" && (

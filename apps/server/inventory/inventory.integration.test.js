@@ -129,6 +129,26 @@ test("schema.sql upgrades existing inventory and inventory/package/show API roun
     const smallerInventory = await invoke(inventoryApi.updateInventoryItem, { ...twoSpeakers, total_quantity: 1 }, twoSpeakers.id);
     assert.equal(smallerInventory.statusCode, 409);
     assert.equal(smallerInventory.body.error, "package_quantity_exceeds_stock");
+
+    // Legacy shortages elsewhere in a package must not block stock corrections.
+    const legacySpeaker = await create("Legacy package speaker", { total_quantity: 2 });
+    const legacyConsole = await create("Yamaha LS9-32", { total_quantity: 2 });
+    const legacyBundle = await invoke(packageApi.createPackage, { package_name: "Legacy console PA", items: [
+      { inventory_item_id: legacySpeaker.id, quantity: 1 },
+      { inventory_item_id: legacyConsole.id, quantity: 2 },
+    ] });
+    assert.equal(legacyBundle.statusCode, 201);
+    await db.query(`update inventory_item set total_quantity = 0 where id = $1`, [legacyConsole.id]);
+    const moreSpeakers = await invoke(inventoryApi.updateInventoryItem, { ...legacySpeaker, total_quantity: 3 }, legacySpeaker.id);
+    assert.equal(moreSpeakers.statusCode, 200, JSON.stringify(moreSpeakers.body));
+    const partialCorrection = await invoke(inventoryApi.updateInventoryItem, { ...legacyConsole, total_quantity: 1 }, legacyConsole.id);
+    assert.equal(partialCorrection.statusCode, 200, JSON.stringify(partialCorrection.body));
+    assert.equal((await db.query(`select total_quantity from inventory_item where id = $1`, [legacyConsole.id])).rows[0].total_quantity, 1);
+    const worsenShortage = await invoke(inventoryApi.updateInventoryItem, { ...legacyConsole, total_quantity: 0 }, legacyConsole.id);
+    assert.equal(worsenShortage.statusCode, 409);
+    assert.equal(worsenShortage.body.package_name, "Legacy console PA");
+    assert.equal((await db.query(`select total_quantity from inventory_item where id = $1`, [legacyConsole.id])).rows[0].total_quantity, 1);
+
     for (const extra of [
       { package_id: secondBundle.body.package.id, quantity: 1 },
       { equipment_id: twoSpeakers.id, quantity: 1 },

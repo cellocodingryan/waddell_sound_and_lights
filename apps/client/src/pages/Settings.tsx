@@ -30,6 +30,7 @@ import {
 import { useAuth } from "../AuthContext";
 import InventoryRelationsEditor, { type InventoryRelationForm } from "../components/InventoryRelationsEditor";
 import InventoryVerificationModal from "../components/InventoryVerificationModal";
+import BallparkQuoteSettings from "../components/BallparkQuoteSettings";
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
 import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../utils/inventory";
 
@@ -46,7 +47,7 @@ type LlmWorkflowSetting = {
   model: string;
 };
 
-type SettingsTab = "integrations" | "llm" | "show-parameters" | "labor-rates" | "inventory" | "containers" | "packages" | "venues" | "clients";
+type SettingsTab = "integrations" | "llm" | "ballpark" | "show-parameters" | "labor-rates" | "inventory" | "containers" | "packages" | "venues" | "clients";
 
 type LaborRate = {
   id: string;
@@ -561,9 +562,10 @@ function inventoryItemPayload(form: InventoryItemForm) {
   };
 }
 
-function inventorySaveError(error: string | undefined, stockConflict?: ContainerStockConflict, stockConflicts?: InventoryStockConflict[]) {
+function inventorySaveError(error: string | undefined, stockConflict?: ContainerStockConflict, stockConflicts?: InventoryStockConflict[], packageName?: string) {
   if (error === "package_quantity_exceeds_stock" && stockConflicts?.length) {
-    return stockConflicts.map((item) => `${item.name}: ${item.requested_quantity} required, but only ${item.total_quantity} owned.`).join(" ");
+    const details = stockConflicts.map((item) => `${item.name}: ${item.requested_quantity} required, but only ${item.total_quantity} owned.`).join(" ");
+    return packageName ? `Package “${packageName}”: ${details}` : details;
   }
   if (error === "container_quantity_exceeds_stock" && stockConflict) {
     return `${stockConflict.name}: ${stockConflict.allocated_quantity} assigned across containers, but only ${stockConflict.total_quantity} owned. Reduce container contents or increase the owned quantity.`;
@@ -806,7 +808,7 @@ export default function SettingsPage() {
   const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [syncingShows, setSyncingShows] = useState(false);
-  const [activeTab, setActiveTab] = useState<SettingsTab>("integrations");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => searchParams.get("tab") === "ballpark" ? "ballpark" : "integrations");
   const [llmWorkflows, setLlmWorkflows] = useState<LlmWorkflowSetting[]>([]);
   const [llmAvailableModels, setLlmAvailableModels] = useState<string[]>([]);
   const [llmModelsBaseUrl, setLlmModelsBaseUrl] = useState("");
@@ -1797,6 +1799,7 @@ export default function SettingsPage() {
   }
 
   function updateInventoryItemForm(index: number, patch: Partial<InventoryItemForm>) {
+    setInventoryMessage(null);
     setInventoryItems((current) => current.map((item, itemIndex) => (
       itemIndex === index ? { ...item, ...patch } : item
     )));
@@ -1810,6 +1813,11 @@ export default function SettingsPage() {
   }
 
   async function persistInventoryItem(form: InventoryItemForm, index: number, successMessage = "Inventory item saved.") {
+    const quantity = form.total_quantity.trim();
+    if (!/^\d+$/.test(quantity) || !Number.isSafeInteger(Number(quantity)) || Number(quantity) > 2147483647) {
+      setInventoryMessage("Owned quantity must be a whole number from 0 to 2,147,483,647. Enter 0 explicitly if none are owned.");
+      return false;
+    }
     setInventorySavingId(form.id ?? `new-${index}`);
     setInventoryMessage(null);
 
@@ -1824,7 +1832,7 @@ export default function SettingsPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setInventoryMessage(inventorySaveError(data.error, data.stock_conflict, data.stock_conflicts));
+        setInventoryMessage(inventorySaveError(data.error, data.stock_conflict, data.stock_conflicts, data.package_name));
         return false;
       }
 
@@ -2905,6 +2913,12 @@ export default function SettingsPage() {
         </div>
 
         <div className="mb-4 flex flex-wrap gap-2">
+          <button type="button" onClick={() => setActiveTab("ballpark")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${activeTab === "ballpark"
+              ? "border-white/30 bg-white text-black" : "border-white/15 bg-white/10 text-white/75 hover:text-white"}`}>
+            <DollarSign className="h-4 w-4" />
+            Ballpark Quotes
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab("integrations")}
@@ -3014,6 +3028,8 @@ export default function SettingsPage() {
             Clients
           </button>
         </div>
+
+        {activeTab === "ballpark" && <BallparkQuoteSettings />}
 
         {activeTab === "integrations" && (
         <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">

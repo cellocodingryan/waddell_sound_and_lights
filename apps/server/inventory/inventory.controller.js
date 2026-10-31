@@ -10,7 +10,7 @@ import {
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-async function replaceInventoryRelations(client, id, item) {
+async function replaceInventoryRelations(client, id, item, previousCatalog = null) {
   for (const [type, relations] of [["linked", item.linkedItems], ["contents", item.contents]]) {
     if (relations === null) continue;
     await client.query(`delete from inventory_item_relations where inventory_item_id = $1 and relation_type = $2`, [id, type]);
@@ -36,7 +36,15 @@ async function replaceInventoryRelations(client, id, item) {
   for (const pkg of packages.rows) {
     const requirements = resolveShowInventory([{ package_id: pkg.id, quantity: 1 }], catalog.rows, packages.rows);
     if (!requirements.some((part) => part.inventory_item_id === id)) continue;
-    const stockConflicts = findInventoryStockConflicts(requirements, catalog.rows);
+    const previousShortages = previousCatalog
+      ? new Map(findInventoryStockConflicts(
+          resolveShowInventory([{ package_id: pkg.id, quantity: 1 }], previousCatalog, packages.rows), previousCatalog
+        ).map((conflict) => [conflict.inventory_item_id, conflict.requested_quantity - conflict.total_quantity]))
+      : new Map();
+    // Existing shortages must not prevent unrelated edits or stock corrections.
+    const stockConflicts = findInventoryStockConflicts(requirements, catalog.rows).filter((conflict) => (
+      conflict.requested_quantity - conflict.total_quantity > (previousShortages.get(conflict.inventory_item_id) ?? 0)
+    ));
     if (stockConflicts.length) throw Object.assign(new Error("package_quantity_exceeds_stock"), { stockConflicts, packageName: pkg.package_name });
   }
 }
@@ -174,6 +182,7 @@ export async function updateInventoryItem(req, res) {
       }
     }
 
+    const { rows: previousCatalog } = await client.query(inventoryItemSelect);
     const result = await client.query(
       `
         update inventory_item
@@ -205,7 +214,7 @@ export async function updateInventoryItem(req, res) {
     }
 
     await replaceInventoryItemBarcodes(client, id, item.barcodes);
-    await replaceInventoryRelations(client, id, item);
+    await replaceInventoryRelations(client, id, item, previousCatalog);
     const inventoryItem = await getInventoryItem(client, id);
 
     await client.query("commit");
