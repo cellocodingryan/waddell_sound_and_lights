@@ -136,7 +136,11 @@ export const openApiSpec = {
         properties: {
           id: { type: "string", format: "uuid" },
           name: { type: "string" },
-          barcodes: { type: "array", items: { type: "string" } },
+          is_rentable: { type: "boolean" },
+          is_container: { type: "boolean" },
+          linked_items: { type: "array", items: { $ref: "#/components/schemas/InventoryRelation" } },
+          contents: { type: "array", items: { $ref: "#/components/schemas/InventoryRelation" } },
+          barcodes: { type: "array", items: { type: "string" }, description: "Unit barcodes for inventory items; at most one identifying barcode for a container." },
           total_quantity: { type: "integer" },
           cost_cents: { type: "integer" },
           default_rental_price_cents: { type: "integer" },
@@ -319,6 +323,7 @@ export const openApiSpec = {
               labor_entries: { type: "array", items: { $ref: "#/components/schemas/LaborEntry" } },
               labor_rates: { type: "array", items: { $ref: "#/components/schemas/LaborRate" } },
               show_equipment_items: { type: "array", items: { $ref: "#/components/schemas/ShowEquipmentItem" } },
+              show_inventory_items: { type: "array", readOnly: true, items: { $ref: "#/components/schemas/ShowInventoryItem" }, description: "Expanded packing list using current inventory links and contents. No additional rental charges." },
               inventory_items: { type: "array", items: { $ref: "#/components/schemas/InventoryItem" } },
               packages: { type: "array", items: { $ref: "#/components/schemas/Package" } },
               venues: { type: "array", items: { $ref: "#/components/schemas/Venue" } },
@@ -833,12 +838,36 @@ export const openApiSpec = {
 };
 
 Object.assign(openApiSpec.components.schemas, {
+  InventoryRelation: {
+    type: "object",
+    required: ["inventory_item_id", "quantity"],
+    properties: {
+      inventory_item_id: { type: "string", format: "uuid" },
+      quantity: { type: "integer", minimum: 1 },
+    },
+  },
+  ShowInventoryItem: {
+    type: "object",
+    properties: {
+      inventory_item_id: { type: "string", format: "uuid" },
+      name: { type: "string" },
+      quantity: { type: "integer" },
+      automatic_quantity: { type: "integer" },
+      is_container: { type: "boolean" },
+      is_rentable: { type: "boolean" },
+      container_ids: { type: "array", items: { type: "string", format: "uuid" } },
+    },
+  },
   InventoryItemInput: {
     type: "object",
     required: ["name"],
     properties: {
       name: { type: "string" },
-      barcodes: { type: "array", items: { type: "string" } },
+      is_rentable: { type: "boolean", default: true, description: "Containers always have is_rentable=false. Non-rentable inventory has zero rental price." },
+      is_container: { type: "boolean", default: false },
+      linked_items: { type: "array", items: { $ref: "#/components/schemas/InventoryRelation" }, description: "Automatically included per unit on shows, without extra rental charges. Circular links are rejected." },
+      contents: { type: "array", items: { $ref: "#/components/schemas/InventoryRelation" }, description: "Only containers have contents. Quantities are per owned container and contents are included on shows. Total allocated across all owned containers cannot exceed item stock; conflicting inventory edits return 409 container_quantity_exceeds_stock with stock_conflict details." },
+      barcodes: { type: "array", items: { type: "string" }, description: "Unit barcodes for inventory items; at most one identifying barcode for a container." },
       total_quantity: { type: "integer", default: 0 },
       cost_cents: { type: "integer", default: 0 },
       default_rental_price_cents: { type: "integer", default: 0 },

@@ -33,6 +33,17 @@ npm install
 npm run dev
 ```
 
+With `NODE_ENV=development` (the default), other devices on the local network can
+open `http://<server-lan-ip>:3000` for the built client or
+`http://<server-lan-ip>:5173` for Vite. Development CORS allows this machine's
+network addresses on the configured API `PORT` and Vite's port `5173`, including
+login requests. Restart the API after its network address changes.
+
+In production, list each permitted browser origin (including scheme and port) in
+`CLIENT_ORIGINS`, separated by commas, or use `CLIENT_ORIGIN` for one origin.
+For example, `CLIENT_ORIGINS=https://waddellsoundandlights.com,http://192.168.1.69:3000`.
+`0.0.0.0` is a listen address; it does not allow every browser origin in CORS.
+
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).

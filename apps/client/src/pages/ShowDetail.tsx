@@ -4,6 +4,7 @@ import { Archive, ArrowLeft, Check, ChevronDown, Clipboard, Clock, Download, Ext
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
+import { resolveShowInventory, type InventoryRecord, type InventoryRelation, type PackingItem } from "../../../shared/inventory.js";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
 type ShowImportance = "setup_support" | "a2" | "v1" | "l1" | "l2" | "a1" | "monitor_tech_a2" | "unimportant_stagehand" | "support_role" | "standard_support" | "featured_production" | "full_waddell_production";
@@ -197,9 +198,7 @@ type LaborRateBonus = {
   amount_cents: number;
 };
 
-type InventoryItemOption = {
-  id: string;
-  name: string;
+type InventoryItemOption = InventoryRecord & {
   default_rental_price_cents: number;
 };
 
@@ -207,6 +206,7 @@ type PackageOption = {
   id: string;
   package_name: string;
   default_rental_price_cents: number;
+  items?: InventoryRelation[];
 };
 
 type VenueOption = {
@@ -1448,6 +1448,15 @@ function withSavedParam(path: string) {
   return query ? `${pathname}?${query}` : pathname;
 }
 
+function showEquipmentPrice(item: ShowEquipmentItemForm, inventory: InventoryItemOption[], packages: PackageOption[]) {
+  const equipment = inventory.find((entry) => entry.id === item.target_id);
+  if (item.target_type === "equipment" && (equipment?.is_rentable === false || equipment?.is_container)) return 0;
+  const defaultPrice = item.target_type === "package"
+    ? packages.find((pkg) => pkg.id === item.target_id)?.default_rental_price_cents
+    : equipment?.default_rental_price_cents;
+  return centsFromDollars(item.price) ?? defaultPrice ?? 0;
+}
+
 export default function ShowDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -1535,10 +1544,24 @@ export default function ShowDetailPage() {
   const equipmentCostCents = useMemo(() => (
     form.show_equipment_items.reduce((total, item) => {
       const quantity = Number(item.quantity) || 0;
-      const effectivePriceCents = centsFromDollars(item.price) ?? showEquipmentDefaultPrice(item);
+      const effectivePriceCents = showEquipmentPrice(item, inventoryItems, packages);
       return total + effectivePriceCents * quantity;
     }, 0)
   ), [form.show_equipment_items, inventoryItems, packages]);
+  const packingList = useMemo((): { items: PackingItem[]; error: string | null } => {
+    const lines = form.show_equipment_items
+      .filter((item) => item.target_id && Number.isInteger(Number(item.quantity)) && Number(item.quantity) > 0)
+      .map((item) => ({
+        equipment_id: item.target_type === "equipment" ? item.target_id : null,
+        package_id: item.target_type === "package" ? item.target_id : null,
+        quantity: Number(item.quantity),
+      }));
+    try {
+      return { items: resolveShowInventory(lines, inventoryItems, packages), error: null };
+    } catch {
+      return { items: [], error: "Unable to expand this equipment list. Check inventory links and quantities in Settings." };
+    }
+  }, [form.show_equipment_items, inventoryItems, packages]);
   const scheduleLaborCosts = useMemo(
     () => laborCostByChainedItems(form.schedule_items, laborRates),
     [form.schedule_items, laborRates]
@@ -3184,7 +3207,7 @@ export default function ShowDetailPage() {
     setForm((current) => ({
       ...current,
       show_equipment_items: current.show_equipment_items.map((item, itemIndex) => (
-        itemIndex === index ? { ...item, ...updates } : item
+        itemIndex === index ? { ...item, ...updates, ...(updates.target_id !== undefined || updates.target_type !== undefined ? { price: "" } : {}) } : item
       )),
     }));
   }
@@ -3207,6 +3230,12 @@ export default function ShowDetailPage() {
     }
 
     return inventoryItems.find((equipment) => equipment.id === item.target_id)?.default_rental_price_cents ?? 0;
+  }
+
+  function showEquipmentIsRentable(item: ShowEquipmentItemForm) {
+    if (item.target_type === "package") return true;
+    const equipment = inventoryItems.find((entry) => entry.id === item.target_id);
+    return equipment?.is_rentable !== false && !equipment?.is_container;
   }
 
   function addShowExpense() {
@@ -3287,7 +3316,7 @@ export default function ShowDetailPage() {
             package_id: item.target_type === "package" ? item.target_id : null,
             equipment_id: item.target_type === "equipment" ? item.target_id : null,
             quantity: Number(item.quantity),
-            price_cents: centsFromDollars(item.price),
+            price_cents: showEquipmentIsRentable(item) ? centsFromDollars(item.price) : 0,
           })),
           show_expenses: form.show_expenses
             .filter((expense) => expense.name.trim() || expense.amount.trim() || expense.receipt_media_upload_id)
@@ -5042,7 +5071,7 @@ export default function ShowDetailPage() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold">Equipment & Packages</h2>
-                  <p className="mt-1 text-sm text-white/55">Add rental equipment or packages with quantity and optional custom pricing.</p>
+                  <p className="mt-1 text-sm text-white/55">Add inventory or rental packages. Linked gear and container contents appear automatically in the packing list.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -5077,7 +5106,7 @@ export default function ShowDetailPage() {
                   const options = item.target_type === "package" ? packages : inventoryItems;
                   const defaultPriceCents = showEquipmentDefaultPrice(item);
                   const quantity = Number(item.quantity) || 0;
-                  const effectivePriceCents = centsFromDollars(item.price) ?? defaultPriceCents;
+                  const effectivePriceCents = showEquipmentPrice(item, inventoryItems, packages);
                   const lineTotalCents = effectivePriceCents * quantity;
 
                   return (
@@ -5113,7 +5142,7 @@ export default function ShowDetailPage() {
                                 ))
                               : inventoryItems.map((equipment) => (
                                   <option key={equipment.id} value={equipment.id}>
-                                    {equipment.name}
+                                    {equipment.name}{equipment.is_container ? " (container)" : equipment.is_rentable === false ? " (non-rentable)" : ""}
                                   </option>
                                 ))}
                           </select>
@@ -5132,7 +5161,8 @@ export default function ShowDetailPage() {
                         <label className="text-sm text-white/75">
                           Price
                           <input
-                            value={item.price}
+                            disabled={!showEquipmentIsRentable(item)}
+                            value={showEquipmentIsRentable(item) ? item.price : "0.00"}
                             onChange={(event) => updateShowEquipmentItem(index, { price: event.target.value })}
                             className={`${fieldClass()} h-10`}
                             inputMode="decimal"
@@ -5159,12 +5189,38 @@ export default function ShowDetailPage() {
                       </div>
 
                       <p className="mt-2 text-xs text-white/45">
-                        Blank price uses default {formatCurrencyFromCents(defaultPriceCents)}.
+                        {showEquipmentIsRentable(item) ? `Blank price uses default ${formatCurrencyFromCents(defaultPriceCents)}.` : "Non-rentable inventory is included at no charge."}
                       </p>
                     </div>
                   );
                 })}
               </div>
+              <section aria-label="Show packing list" className="mt-6 rounded-xl border border-white/15 bg-black/20 p-4">
+                <h3 className="font-semibold text-white">Show packing list</h3>
+                <p className="mt-1 text-xs text-white/55">Includes package items, linked gear, and container contents using current inventory settings. Quantities scale with each line. Automatically included gear adds no rental charges.</p>
+                {packingList.error && <p role="alert" className="mt-3 text-sm text-red-200">{packingList.error}</p>}
+                {!packingList.error && packingList.items.length === 0 && <p className="mt-3 text-sm text-white/55">Add equipment or a package to build the packing list.</p>}
+                {packingList.items.length > 0 && (
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="text-white/55"><tr><th className="py-2 pr-4">Item</th><th className="pr-4">Quantity</th><th className="pr-4">Type</th><th>Included / packed in</th></tr></thead>
+                      <tbody className="divide-y divide-white/10">
+                        {packingList.items.map((item) => (
+                          <tr key={item.inventory_item_id}>
+                            <td className="py-3 pr-4">{item.name}</td>
+                            <td className="pr-4">{item.quantity}</td>
+                            <td className="pr-4 text-white/65">{item.is_container ? "Container" : item.is_rentable ? "Rentable" : "Non-rentable"}</td>
+                            <td className="text-white/65">{[
+                              item.automatic_quantity > 0 ? `${item.automatic_quantity} automatically included` : "",
+                              ...item.container_ids.map((id) => inventoryItems.find((entry) => entry.id === id)?.name ?? ""),
+                            ].filter(Boolean).join(" · ") || "Added to show"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
             </div>
             </CollapsibleSection>
 

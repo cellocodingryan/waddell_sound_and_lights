@@ -28,6 +28,10 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../AuthContext";
+import InventoryRelationsEditor, { type InventoryRelationForm } from "../components/InventoryRelationsEditor";
+import InventoryVerificationModal from "../components/InventoryVerificationModal";
+import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
+import { findContainerStockConflict, resolveShowInventory, type ContainerStockConflict, type InventoryRelation } from "../../../shared/inventory.js";
 
 type CalendarStatus = {
   configured: boolean;
@@ -42,7 +46,7 @@ type LlmWorkflowSetting = {
   model: string;
 };
 
-type SettingsTab = "integrations" | "llm" | "show-parameters" | "labor-rates" | "inventory" | "packages" | "venues" | "clients";
+type SettingsTab = "integrations" | "llm" | "show-parameters" | "labor-rates" | "inventory" | "containers" | "packages" | "venues" | "clients";
 
 type LaborRate = {
   id: string;
@@ -130,6 +134,10 @@ type InventoryItem = {
   total_quantity: number;
   cost_cents: number;
   default_rental_price_cents: number;
+  is_rentable: boolean;
+  is_container: boolean;
+  linked_items: InventoryRelation[];
+  contents: InventoryRelation[];
 };
 
 type InventoryItemForm = {
@@ -139,6 +147,10 @@ type InventoryItemForm = {
   total_quantity: string;
   cost: string;
   default_rental_price: string;
+  is_rentable: boolean;
+  is_container: boolean;
+  linked_items: InventoryRelationForm[];
+  contents: InventoryRelationForm[];
 };
 
 type FocusableMediaTrackConstraints = MediaTrackConstraints & {
@@ -303,6 +315,10 @@ const emptyInventoryItemForm: InventoryItemForm = {
   total_quantity: "0",
   cost: "",
   default_rental_price: "",
+  is_rentable: true,
+  is_container: false,
+  linked_items: [],
+  contents: [],
 };
 
 const emptyPackageForm: PackageForm = {
@@ -408,6 +424,10 @@ function inventoryItemToForm(item: InventoryItem): InventoryItemForm {
     total_quantity: String(item.total_quantity),
     cost: String((item.cost_cents / 100).toFixed(2)),
     default_rental_price: String((item.default_rental_price_cents / 100).toFixed(2)),
+    is_rentable: item.is_rentable !== false && !item.is_container,
+    is_container: item.is_container === true,
+    linked_items: (item.linked_items ?? []).map((relation) => ({ ...relation, quantity: String(relation.quantity) })),
+    contents: (item.contents ?? []).map((relation) => ({ ...relation, quantity: String(relation.quantity) })),
   };
 }
 
@@ -533,8 +553,30 @@ function inventoryItemPayload(form: InventoryItemForm) {
     barcodes: inventoryItemBarcodes(form),
     total_quantity: Number(form.total_quantity),
     cost_cents: toCents(form.cost),
-    default_rental_price_cents: toCents(form.default_rental_price),
+    default_rental_price_cents: form.is_rentable ? toCents(form.default_rental_price) : 0,
+    is_rentable: form.is_rentable,
+    is_container: form.is_container,
+    linked_items: form.linked_items.map((relation) => ({ ...relation, quantity: Number(relation.quantity) })),
+    contents: form.contents.map((relation) => ({ ...relation, quantity: Number(relation.quantity) })),
   };
+}
+
+function inventorySaveError(error: string | undefined, stockConflict?: ContainerStockConflict) {
+  if (error === "container_quantity_exceeds_stock" && stockConflict) {
+    return `${stockConflict.name}: ${stockConflict.allocated_quantity} assigned across containers, but only ${stockConflict.total_quantity} owned. Reduce container contents or increase the owned quantity.`;
+  }
+  const messages: Record<string, string> = {
+    inventory_link_cycle: "These links form a circle. Remove a link or container content that leads back to this item.",
+    inventory_item_in_package: "Remove this item from its packages before making it non-rentable or a container.",
+    inventory_item_in_use: "This item is used by a show, package, link, or container. Remove those references first.",
+    invalid_inventory_item_id: "Choose a saved item for every link and container content.",
+    invalid_quantity: "Each linked item and container content needs a positive whole-number quantity.",
+    duplicate_inventory_relation: "Each linked item or container content can appear only once in its list.",
+    container_requires_single_barcode: "A container can have only one identifying barcode. Replace its barcode or remove the extras before saving.",
+    package_requires_rentable_items: "Packages can contain only saved rentable items.",
+    container_quantity_exceeds_stock: "The total assigned across all containers cannot exceed the quantity owned.",
+  };
+  return error ? messages[error] ?? `Could not save: ${error}` : "Could not save inventory.";
 }
 
 function packagePayload(form: PackageForm) {
@@ -761,16 +803,31 @@ export default function SettingsPage() {
   const [laborRatesMessage, setLaborRatesMessage] = useState<string | null>(null);
   const [expandedLaborRateId, setExpandedLaborRateId] = useState<string | null>(null);
   const [inventoryItems, setInventoryItems] = useState<InventoryItemForm[]>([]);
+  const inventoryItemsRef = useRef(inventoryItems);
+  const [verification, setVerification] = useState<InventoryVerification | null>(null);
+  const verificationRef = useRef<InventoryVerification | null>(null);
+  const showingContainers = activeTab === "containers";
+  const visibleInventoryItems = inventoryItems
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.is_container === showingContainers);
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventorySavingId, setInventorySavingId] = useState<string | null>(null);
   const [inventoryMessage, setInventoryMessage] = useState<string | null>(null);
   const [expandedInventoryItemId, setExpandedInventoryItemId] = useState<string | null>(null);
+  const [barcodeFocusKey, setBarcodeFocusKey] = useState<string | null>(null);
+  const [barcodeScanMode, setBarcodeScanMode] = useState<"identity" | "contents">("identity");
+  const scannedContentsRef = useRef(new Set<string>());
+  const focusedBarcodeItem = inventoryItems.find((item, index) => inventoryItemFormKey(item, index) === barcodeFocusKey);
+  const manualBarcodeRef = useRef<HTMLInputElement | null>(null);
+  const barcodeHandlerRef = useRef<(value: string) => Promise<void>>(async () => {});
+  const barcodeHandlingRef = useRef(false);
   const barcodeVideoRef = useRef<HTMLVideoElement | null>(null);
   const barcodeStreamRef = useRef<MediaStream | null>(null);
   const barcodeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const quaggaScanIntervalRef = useRef<number | null>(null);
   const quaggaDecodeBusyRef = useRef(false);
   const barcodeScanStopRef = useRef(false);
+  const barcodeScanSessionRef = useRef(0);
   const barcodeScannerControlsRef = useRef<IScannerControls | null>(null);
   const barcodeScanMessageRef = useRef<string | null>(null);
   const [barcodeScanning, setBarcodeScanning] = useState(false);
@@ -778,6 +835,8 @@ export default function SettingsPage() {
   const [manualBarcode, setManualBarcode] = useState("");
   const [scannedBarcode, setScannedBarcode] = useState("");
   const [barcodeExistingItemIndex, setBarcodeExistingItemIndex] = useState("");
+  const selectedBarcodeItem = barcodeExistingItemIndex === "" ? undefined : inventoryItems[Number(barcodeExistingItemIndex)];
+  const barcodeTargetMatchesTab = selectedBarcodeItem?.is_container === showingContainers;
   const [lastBarcodeInventoryItemId, setLastBarcodeInventoryItemId] = useState<string | null>(null);
   const [packages, setPackages] = useState<PackageForm[]>([]);
   const [packagesLoading, setPackagesLoading] = useState(false);
@@ -858,14 +917,23 @@ export default function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    if (!barcodeScanning) return;
-
-    void startBarcodeScan();
-  }, [barcodeScanning]);
-
-  useEffect(() => {
     barcodeScanMessageRef.current = barcodeScanMessage;
   }, [barcodeScanMessage]);
+
+  useEffect(() => {
+    barcodeHandlerRef.current = handleScannedBarcode;
+    inventoryItemsRef.current = inventoryItems;
+  });
+
+  useEffect(() => {
+    if (barcodeFocusKey || verification) manualBarcodeRef.current?.focus({ preventScroll: true });
+  }, [barcodeFocusKey, barcodeScanMode, verification?.title]);
+
+  useEffect(() => {
+    if (activeTab !== "inventory" && activeTab !== "containers") {
+      finishFocusedBarcodeScan();
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     const calendarResult = searchParams.get("calendar");
@@ -1704,9 +1772,10 @@ export default function SettingsPage() {
   }
 
   function addInventoryItem() {
-    setActiveTab("inventory");
+    finishFocusedBarcodeScan();
     setExpandedInventoryItemId("new-0");
-    setInventoryItems((current) => [{ ...emptyInventoryItemForm }, ...current]);
+    setInventoryItems((current) => [{ ...emptyInventoryItemForm, is_container: showingContainers, is_rentable: !showingContainers,
+      total_quantity: showingContainers ? "1" : emptyInventoryItemForm.total_quantity }, ...current]);
   }
 
   async function persistInventoryItem(form: InventoryItemForm, index: number, successMessage = "Inventory item saved.") {
@@ -1724,7 +1793,7 @@ export default function SettingsPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setInventoryMessage(data.error ? `Could not save inventory item: ${data.error}` : "Could not save inventory item.");
+        setInventoryMessage(inventorySaveError(data.error, data.stock_conflict));
         return false;
       }
 
@@ -1749,6 +1818,7 @@ export default function SettingsPage() {
     const form = inventoryItems[index];
     if (!form) return;
 
+    finishFocusedBarcodeScan();
     await persistInventoryItem(form, index);
   }
 
@@ -1756,6 +1826,7 @@ export default function SettingsPage() {
     const form = inventoryItems[index];
     if (!form) return;
 
+    finishFocusedBarcodeScan();
     if (!form.id) {
       setInventoryItems((current) => current.filter((_, itemIndex) => itemIndex !== index));
       setExpandedInventoryItemId(null);
@@ -1772,7 +1843,8 @@ export default function SettingsPage() {
       });
 
       if (!res.ok) {
-        setInventoryMessage("Could not delete inventory item.");
+        const data = await res.json().catch(() => ({}));
+        setInventoryMessage(inventorySaveError(data.error));
         return;
       }
 
@@ -1804,17 +1876,20 @@ export default function SettingsPage() {
 
   function stopBarcodeScan(updateState = true) {
     barcodeScanStopRef.current = true;
+    barcodeScanSessionRef.current += 1;
     releaseBarcodeScannerResources();
     if (updateState) setBarcodeScanning(false);
   }
 
-  function finishBarcodeScan(code: string) {
-    if (barcodeScanStopRef.current) return;
+  async function finishBarcodeScan(code: string) {
+    if (barcodeScanStopRef.current || barcodeHandlingRef.current) return;
 
-    barcodeScanStopRef.current = true;
-    stopBarcodeScan();
-    setBarcodeScanning(false);
-    void handleScannedBarcode(code);
+    barcodeHandlingRef.current = true;
+    try {
+      await barcodeHandlerRef.current(code);
+    } finally {
+      barcodeHandlingRef.current = false;
+    }
   }
 
   function handleDecodedBarcodeCandidate(value: string, source: "ZXing" | "Quagga") {
@@ -1840,14 +1915,14 @@ export default function SettingsPage() {
     finishBarcodeScan(code);
   }
 
-  function startQuaggaFrameScanner(video: HTMLVideoElement) {
+  function startQuaggaFrameScanner(video: HTMLVideoElement, session: number) {
     if (quaggaScanIntervalRef.current != null) return;
 
     const canvas = barcodeCanvasRef.current ?? document.createElement("canvas");
     barcodeCanvasRef.current = canvas;
 
     quaggaScanIntervalRef.current = window.setInterval(() => {
-      if (barcodeScanStopRef.current || quaggaDecodeBusyRef.current) return;
+      if (session !== barcodeScanSessionRef.current || quaggaDecodeBusyRef.current) return;
       if (!video.videoWidth || !video.videoHeight) return;
 
       const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -1880,31 +1955,39 @@ export default function SettingsPage() {
           ],
         },
       }, (result) => {
+        if (session !== barcodeScanSessionRef.current) return;
         quaggaDecodeBusyRef.current = false;
         handleDecodedBarcodeCandidate(result?.codeResult?.code ?? "", "Quagga");
       }).catch(() => {
-        quaggaDecodeBusyRef.current = false;
+        if (session === barcodeScanSessionRef.current) quaggaDecodeBusyRef.current = false;
       });
     }, 150);
   }
 
-  async function openBarcodeCameraStream() {
+  async function openBarcodeCameraStream(session: number) {
     try {
       return await navigator.mediaDevices.getUserMedia({
         video: barcodeVideoConstraints(),
         audio: false,
       });
     } catch (preferredError) {
+      if (session !== barcodeScanSessionRef.current) throw preferredError;
+      if (preferredError instanceof Error && ["NotAllowedError", "SecurityError"].includes(preferredError.name)) {
+        throw preferredError;
+      }
+
       try {
         return await navigator.mediaDevices.getUserMedia({
           video: true,
           audio: false,
         });
       } catch (fallbackError) {
+        if (session !== barcodeScanSessionRef.current) throw fallbackError;
         const error = fallbackError instanceof Error ? fallbackError : preferredError;
         if (error instanceof Error && ["AbortError", "NotReadableError", "OverconstrainedError"].includes(error.name)) {
           releaseBarcodeScannerResources();
           await wait(300);
+          if (session !== barcodeScanSessionRef.current) throw error;
           return navigator.mediaDevices.getUserMedia({
             video: true,
             audio: false,
@@ -1940,18 +2023,29 @@ export default function SettingsPage() {
 
   async function startBarcodeScan() {
     if (!navigator.mediaDevices?.getUserMedia) {
-      setBarcodeScanMessage("Camera access is not available in this browser. Enter the barcode number instead.");
+      setBarcodeScanMessage(window.isSecureContext
+        ? "Camera access is not available in this browser. Enter the barcode number instead."
+        : "Camera access requires HTTPS or localhost. Open this site over HTTPS, then try Scan barcode again.");
       setBarcodeScanning(false);
       return;
     }
 
     barcodeScanStopRef.current = false;
-    setBarcodeScanMessage(null);
+    const session = ++barcodeScanSessionRef.current;
+    setBarcodeScanMessage("Requesting camera access. Allow access in your browser to scan barcodes.");
     setBarcodeScanning(true);
 
     try {
       releaseBarcodeScannerResources();
+      const stream = await openBarcodeCameraStream(session);
+      if (session !== barcodeScanSessionRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      barcodeStreamRef.current = stream;
+      setBarcodeScanMessage(null);
       await nextAnimationFrame();
+      if (session !== barcodeScanSessionRef.current) return;
       const video = barcodeVideoRef.current;
       if (!video) {
         setBarcodeScanMessage("Camera preview was not ready. Try Scan barcode again.");
@@ -1959,18 +2053,17 @@ export default function SettingsPage() {
         return;
       }
 
-      const stream = await openBarcodeCameraStream();
-      barcodeStreamRef.current = stream;
       video.srcObject = stream;
       await video.play();
-      startQuaggaFrameScanner(video);
+      if (session !== barcodeScanSessionRef.current) return;
+      startQuaggaFrameScanner(video, session);
 
       const reader = new BrowserMultiFormatReader(barcodeReaderHints(), {
         delayBetweenScanAttempts: 75,
         delayBetweenScanSuccess: 300,
       });
       const controls = await reader.decodeFromVideoElement(video, (result, error) => {
-        if (barcodeScanStopRef.current) return;
+        if (session !== barcodeScanSessionRef.current) return;
 
         const code = result?.getText() ?? "";
         if (code) {
@@ -1983,8 +2076,10 @@ export default function SettingsPage() {
         }
       });
 
-      barcodeScannerControlsRef.current = controls;
+      if (session !== barcodeScanSessionRef.current) controls.stop();
+      else barcodeScannerControlsRef.current = controls;
     } catch (err) {
+      if (session !== barcodeScanSessionRef.current) return;
       setBarcodeScanMessage(cameraErrorMessage(err));
       stopBarcodeScan(false);
       setBarcodeScanning(false);
@@ -1992,6 +2087,8 @@ export default function SettingsPage() {
   }
 
   async function handleScannedBarcode(value: string) {
+    const inventoryItems = inventoryItemsRef.current;
+    const focusedBarcodeItem = inventoryItems.find((item, index) => inventoryItemFormKey(item, index) === barcodeFocusKey);
     const barcode = normalizeBarcodeNumber(value);
     if (!barcode) return;
     if (!/^\d+$/.test(barcode)) {
@@ -1999,26 +2096,119 @@ export default function SettingsPage() {
       return;
     }
 
+    const currentVerification = verificationRef.current;
+    if (currentVerification) {
+      if (currentVerification.scans.some((scan) => scan.barcode === barcode)) {
+        setBarcodeScanMessage(`Barcode ${barcode} has already been counted. Scan the next unit.`);
+        return;
+      }
+      const owner = currentVerification.catalog.find((item) => item.barcodes.includes(barcode));
+      updateVerification({ ...currentVerification, scans: [...currentVerification.scans, {
+        barcode, itemId: owner?.id ?? null, name: owner?.name ?? `Unknown barcode ${barcode}`,
+      }] });
+      setBarcodeScanMessage(!owner
+        ? `Unknown barcode ${barcode}. Recorded as an extra; register it to an inventory item to identify it.`
+        : currentVerification.expected.some((item) => item.id === owner.id)
+          ? `Counted one ${owner.name}. Scan the next unit.`
+          : `${owner.name} is not expected here. Recorded as an extra.`);
+      return;
+    }
+
+    if (focusedBarcodeItem && barcodeFocusKey) {
+      const owner = inventoryItems.find((item) => inventoryItemBarcodes(item).includes(barcode));
+      if (barcodeScanMode === "contents" && focusedBarcodeItem.is_container) {
+        if (!owner?.id) {
+          setBarcodeScanMessage(`Barcode ${barcode} is not registered. Add it to an inventory item first, then scan it here.`);
+          return;
+        }
+        if (owner.is_container) {
+          setBarcodeScanMessage(`Barcode ${barcode} identifies a container. Scan an item's barcode to add its contents.`);
+          return;
+        }
+        if (scannedContentsRef.current.has(barcode)) {
+          setBarcodeScanMessage(`Barcode ${barcode} was already scanned in this session. Scan the next item.`);
+          return;
+        }
+        if (!(Number(focusedBarcodeItem.total_quantity) > 0)) {
+          setBarcodeScanMessage("Set the container quantity to at least 1 before scanning items inside.");
+          return;
+        }
+        const nextItems = inventoryItems.map((item, index) => {
+          if (inventoryItemFormKey(item, index) !== barcodeFocusKey) return item;
+          const existing = item.contents.find((content) => content.inventory_item_id === owner.id);
+          return { ...item, contents: existing
+            ? item.contents.map((content) => content === existing ? { ...content, quantity: String((Number(content.quantity) || 0) + 1) } : content)
+            : [...item.contents, { inventory_item_id: owner.id!, quantity: "1" }] };
+        });
+        const catalog = nextItems.map((item, index) => ({
+          ...inventoryItemPayload(item), id: item.id ?? inventoryItemFormKey(item, index),
+        }));
+        const conflict = findContainerStockConflict(catalog);
+        if (conflict) {
+          setBarcodeScanMessage(inventorySaveError("container_quantity_exceeds_stock", conflict));
+          return;
+        }
+        try {
+          resolveShowInventory([{ equipment_id: focusedBarcodeItem.id ?? barcodeFocusKey, quantity: 1 }], catalog, []);
+        } catch {
+          setBarcodeScanMessage("This item links back to the container and cannot be added to its contents.");
+          return;
+        }
+        scannedContentsRef.current.add(barcode);
+        inventoryItemsRef.current = nextItems;
+        setInventoryItems(nextItems);
+        setBarcodeScanMessage(`Added one ${owner.name} to ${focusedBarcodeItem.name || "this container"}. Scan the next item, then save your changes.`);
+        return;
+      }
+      if (owner) {
+        setBarcodeScanMessage(inventoryItemBarcodes(focusedBarcodeItem).includes(barcode)
+          ? `Barcode ${barcode} is already associated with ${focusedBarcodeItem.name || "this record"}. Scan the next barcode.`
+          : `Barcode ${barcode} belongs to ${owner.name || "another record"} and was not added. Scan the next barcode.`);
+        return;
+      }
+      if (focusedBarcodeItem.is_container) {
+        setInventoryItems((current) => current.map((item, index) => inventoryItemFormKey(item, index) === barcodeFocusKey
+          ? { ...item, barcode_text: barcode } : item));
+        stopBarcodeScan();
+        setBarcodeScanMessage(`Container barcode set to ${barcode}. Save your changes.`);
+        return;
+      }
+      setInventoryItems((current) => {
+        if (current.some((item) => inventoryItemBarcodes(item).includes(barcode))) return current;
+        return current.map((item, index) => inventoryItemFormKey(item, index) === barcodeFocusKey ? {
+          ...item,
+          barcode_text: appendInventoryItemBarcode(item, barcode),
+          total_quantity: String((Number(item.total_quantity) || 0) + 1),
+        } : item);
+      });
+      setBarcodeScanMessage(`Added barcode ${barcode}. Scan the next barcode, then save your changes.`);
+      return;
+    }
+
+    stopBarcodeScan();
     setScannedBarcode("");
     setBarcodeExistingItemIndex("");
 
     const existingIndex = inventoryItems.findIndex((item) => inventoryItemBarcodes(item).includes(barcode));
     if (existingIndex >= 0) {
       const item = inventoryItems[existingIndex];
-      if (item.id) setLastBarcodeInventoryItemId(item.id);
+      const matchesTab = item.is_container === showingContainers;
+      if (matchesTab && item.id) setLastBarcodeInventoryItemId(item.id);
       setScannedBarcode(barcode);
-      setBarcodeExistingItemIndex(String(existingIndex));
-      setBarcodeScanMessage(`Barcode ${barcode} is already assigned to ${item.name || "this inventory item"}. Choose another item to move it.`);
+      setBarcodeExistingItemIndex(matchesTab ? String(existingIndex) : "");
+      setBarcodeScanMessage(`Barcode ${barcode} is already assigned to ${item.name || "this inventory item"}. Choose ${showingContainers ? "a container" : "an item"} to move it.`);
       return;
     }
 
     const lastItemIndex = lastBarcodeInventoryItemId
-      ? inventoryItems.findIndex((item) => item.id === lastBarcodeInventoryItemId)
+      ? inventoryItems.findIndex((item) => item.id === lastBarcodeInventoryItemId && item.is_container === showingContainers)
       : -1;
 
     setScannedBarcode(barcode);
     setBarcodeExistingItemIndex(lastItemIndex >= 0 ? String(lastItemIndex) : "");
-    setBarcodeScanMessage("Barcode scanned. Choose an existing item to increase its quantity, or create a new equipment item.");
+    setBarcodeScanMessage(showingContainers
+      ? "Barcode scanned. Set it as a container's identifying barcode, or create a new container."
+      : "Barcode scanned. Choose an existing item to increase its quantity, or create a new equipment item.");
   }
 
   async function submitManualBarcode() {
@@ -2030,12 +2220,49 @@ export default function SettingsPage() {
 
     setManualBarcode("");
     await handleScannedBarcode(barcode);
+    if (barcodeFocusKey || verificationRef.current) manualBarcodeRef.current?.focus({ preventScroll: true });
+  }
+
+  function updateVerification(value: InventoryVerification | null) {
+    verificationRef.current = value;
+    setVerification(value);
+  }
+
+  function beginVerification(itemKey?: string) {
+    finishFocusedBarcodeScan();
+    setManualBarcode("");
+    const catalog = inventoryItems.map((item, index) => ({
+      ...inventoryItemPayload(item), id: item.id ?? inventoryItemFormKey(item, index),
+    }));
+    updateVerification(createInventoryVerification(catalog, itemKey));
+  }
+
+  function closeVerification() {
+    stopBarcodeScan();
+    updateVerification(null);
+    cancelScannedBarcode();
+    setManualBarcode("");
+  }
+
+  function resetVerification() {
+    stopBarcodeScan();
+    const current = verificationRef.current;
+    if (current) updateVerification({ ...current, scans: [] });
+    cancelScannedBarcode();
+    setManualBarcode("");
+    manualBarcodeRef.current?.focus({ preventScroll: true });
+  }
+
+  function removeVerificationScan(barcode: string) {
+    const current = verificationRef.current;
+    if (current) updateVerification({ ...current, scans: current.scans.filter((scan) => scan.barcode !== barcode) });
+    setBarcodeScanMessage(`Removed barcode ${barcode} from this count.`);
   }
 
   async function applyBarcodeToExistingItem() {
     const index = Number(barcodeExistingItemIndex);
     const item = inventoryItems[index];
-    if (!item || !scannedBarcode) return;
+    if (!item || !scannedBarcode || !barcodeTargetMatchesTab) return;
 
     const currentOwnerIndex = inventoryItems.findIndex((inventoryItem) => inventoryItemBarcodes(inventoryItem).includes(scannedBarcode));
     const currentOwner = currentOwnerIndex >= 0 ? inventoryItems[currentOwnerIndex] : null;
@@ -2047,9 +2274,9 @@ export default function SettingsPage() {
 
     const saved = await persistInventoryItem({
       ...item,
-      barcode_text: appendInventoryItemBarcode(item, scannedBarcode),
-      total_quantity: String((Number(item.total_quantity) || 0) + 1),
-    }, index, "Unit barcode saved to the existing item and quantity was increased.");
+      barcode_text: item.is_container ? scannedBarcode : appendInventoryItemBarcode(item, scannedBarcode),
+      total_quantity: item.is_container ? item.total_quantity : String((Number(item.total_quantity) || 0) + 1),
+    }, index, item.is_container ? "Container barcode saved." : "Unit barcode saved to the existing item and quantity was increased.");
     if (saved) {
       if (item.id) setLastBarcodeInventoryItemId(item.id);
       setScannedBarcode("");
@@ -2060,7 +2287,7 @@ export default function SettingsPage() {
   async function overrideBarcodeAssignment() {
     const index = Number(barcodeExistingItemIndex);
     const item = inventoryItems[index];
-    if (!item || !scannedBarcode) return;
+    if (!item || !scannedBarcode || !barcodeTargetMatchesTab) return;
 
     const currentOwnerIndex = inventoryItems.findIndex((inventoryItem) => inventoryItemBarcodes(inventoryItem).includes(scannedBarcode));
     const currentOwner = currentOwnerIndex >= 0 ? inventoryItems[currentOwnerIndex] : null;
@@ -2079,7 +2306,7 @@ export default function SettingsPage() {
       const oldOwnerSaved = await persistInventoryItem({
         ...currentOwner,
         barcode_text: removeInventoryItemBarcode(currentOwner, scannedBarcode),
-        total_quantity: String(Math.max(0, (Number(currentOwner.total_quantity) || 0) - 1)),
+        total_quantity: currentOwner.is_container ? currentOwner.total_quantity : String(Math.max(0, (Number(currentOwner.total_quantity) || 0) - 1)),
       }, currentOwnerIndex, "Unit barcode moved from its previous item.");
 
       if (!oldOwnerSaved) return;
@@ -2087,8 +2314,8 @@ export default function SettingsPage() {
 
     const saved = await persistInventoryItem({
       ...item,
-      barcode_text: appendInventoryItemBarcode(item, scannedBarcode),
-      total_quantity: String((Number(item.total_quantity) || 0) + 1),
+      barcode_text: item.is_container ? scannedBarcode : appendInventoryItemBarcode(item, scannedBarcode),
+      total_quantity: item.is_container ? item.total_quantity : String((Number(item.total_quantity) || 0) + 1),
     }, index, "Unit barcode reassigned to the selected item.");
     if (saved) {
       if (item.id) setLastBarcodeInventoryItemId(item.id);
@@ -2100,14 +2327,17 @@ export default function SettingsPage() {
   function createInventoryItemFromBarcode() {
     if (!scannedBarcode) return;
 
-    setActiveTab("inventory");
     setExpandedInventoryItemId("new-0");
     setInventoryItems((current) => [{
       ...emptyInventoryItemForm,
+      is_container: showingContainers,
+      is_rentable: !showingContainers,
       barcode_text: scannedBarcode,
       total_quantity: "1",
     }, ...current]);
-    setInventoryMessage("Barcode added to a new inventory item. Add its equipment details, then save.");
+    setInventoryMessage(showingContainers
+      ? "Barcode added to a new container. Add its details, then save."
+      : "Barcode added to a new inventory item. Add its equipment details, then save.");
     setScannedBarcode("");
     setBarcodeExistingItemIndex("");
   }
@@ -2116,6 +2346,30 @@ export default function SettingsPage() {
     setScannedBarcode("");
     setBarcodeExistingItemIndex("");
     setBarcodeScanMessage(null);
+  }
+
+  function selectInventoryTab(tab: "inventory" | "containers") {
+    finishFocusedBarcodeScan();
+    cancelScannedBarcode();
+    setManualBarcode("");
+    setActiveTab(tab);
+  }
+
+  function finishFocusedBarcodeScan() {
+    stopBarcodeScan();
+    setBarcodeFocusKey(null);
+    scannedContentsRef.current.clear();
+    cancelScannedBarcode();
+  }
+
+  function focusBarcodeScan(itemKey: string, mode: "identity" | "contents" = "identity") {
+    stopBarcodeScan();
+    cancelScannedBarcode();
+    setManualBarcode("");
+    setBarcodeFocusKey(itemKey);
+    setBarcodeScanMode(mode);
+    scannedContentsRef.current.clear();
+    setExpandedInventoryItemId(itemKey);
   }
 
   function updatePackageForm(index: number, patch: Partial<PackageForm>) {
@@ -2144,7 +2398,7 @@ export default function SettingsPage() {
   }
 
   function addPackageItem(packageIndex: number) {
-    const firstInventoryItemId = inventoryItems.find((item) => item.id)?.id ?? "";
+    const firstInventoryItemId = inventoryItems.find((item) => item.id && item.is_rentable && !item.is_container)?.id ?? "";
 
     setPackages((current) => current.map((packageForm, currentPackageIndex) => (
       currentPackageIndex === packageIndex
@@ -2188,7 +2442,7 @@ export default function SettingsPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        setPackagesMessage(data.error ? `Could not save package: ${data.error}` : "Could not save package.");
+        setPackagesMessage(inventorySaveError(data.error));
         return;
       }
 
@@ -2451,6 +2705,156 @@ export default function SettingsPage() {
     }
   }
 
+  const barcodeScannerPanel = (
+    <div className="space-y-5 rounded-xl border border-white/15 bg-black/25 p-4 sm:p-5"
+      role={focusedBarcodeItem ? "region" : undefined}
+      aria-label={focusedBarcodeItem ? "Focused barcode scanning" : undefined}>
+      {focusedBarcodeItem && (
+        <div className="space-y-3">
+          <div className="space-y-2">
+            <div className="text-sm font-semibold leading-6">{barcodeScanMode === "contents" ? "Scanning items inside" : focusedBarcodeItem.is_container ? "Setting container barcode for" : "Scanning barcodes for"} {focusedBarcodeItem.name.trim() || (showingContainers ? "New container" : "New inventory item")}</div>
+            <p className="text-sm leading-6 text-white/60">{barcodeScanMode === "contents"
+              ? "Scan registered item barcodes to add one of each item to this container's contents. Repeated barcodes count once per scanning session. Save your changes when finished."
+              : focusedBarcodeItem.is_container
+                ? "Scan one identifying barcode for this container. A new barcode replaces its previous barcode. Save your changes when finished."
+                : "Each new barcode adds one unit. Use the camera or enter barcodes below, then save your changes."}</p>
+            <div className="rounded-lg bg-white/5 px-3 py-2 text-xs leading-5 text-white/75">{barcodeScanMode === "contents"
+              ? `${focusedBarcodeItem.contents.reduce((sum, content) => sum + (Number(content.quantity) || 0), 0)} items inside per container`
+              : focusedBarcodeItem.is_container
+                ? `Container barcode: ${inventoryItemBarcodes(focusedBarcodeItem).join(", ") || "Not set"}`
+                : `${inventoryItemBarcodes(focusedBarcodeItem).length} barcodes associated · Quantity ${focusedBarcodeItem.total_quantity || "0"}`}</div>
+          </div>
+          <button type="button" onClick={finishFocusedBarcodeScan}
+            className="inline-flex h-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 px-4 text-sm text-white/75">
+            Finish scanning
+          </button>
+        </div>
+      )}
+      <div className="space-y-4">
+        <label className="grid min-w-0 gap-2 text-sm leading-5 text-white/75">
+          Barcode number
+          <input
+            ref={manualBarcodeRef}
+            value={manualBarcode}
+            onChange={(event) => setManualBarcode(normalizeScannedBarcodeNumber(event.target.value))}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void submitManualBarcode();
+              }
+            }}
+            className="h-10 min-w-0 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+            inputMode="numeric"
+            placeholder="Enter barcode number"
+          />
+        </label>
+
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
+          <button
+            type="button"
+            onClick={submitManualBarcode}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+          >
+            <Barcode className="h-4 w-4" />
+            Use barcode
+          </button>
+          <button
+            type="button"
+            onClick={barcodeScanning ? () => stopBarcodeScan() : () => { void startBarcodeScan(); }}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm font-medium text-white transition hover:border-white/35 hover:bg-white/15"
+          >
+            {barcodeScanning ? <X className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
+            {barcodeScanning ? "Stop scan" : "Scan barcode"}
+          </button>
+        </div>
+      </div>
+
+      <div className={`${barcodeScanning ? "block" : "hidden"} relative aspect-video w-full max-w-xl overflow-hidden rounded-xl border border-white/15 bg-black`}>
+        <video
+          ref={barcodeVideoRef}
+          className="h-full w-full object-cover"
+          autoPlay
+          muted
+          playsInline
+        />
+        <div className="pointer-events-none absolute left-[8%] right-[8%] top-1/2 h-24 -translate-y-1/2 rounded-lg border border-white/70 shadow-[0_0_0_999px_rgba(0,0,0,0.28)]" />
+        <div className="pointer-events-none absolute left-[10%] right-[10%] top-1/2 h-px -translate-y-1/2 bg-red-300/90" />
+      </div>
+
+      {barcodeScanMessage && (
+        <p className="text-sm leading-6 text-white/60">{barcodeScanMessage}</p>
+      )}
+
+      {!focusedBarcodeItem && scannedBarcode && (
+        <div className="space-y-4 rounded-xl border border-white/15 bg-white/10 p-4">
+          <div className="text-sm font-medium text-white">Scanned {scannedBarcode}</div>
+          {(() => {
+            const scannedBarcodeOwnerIndex = inventoryItems.findIndex((item) => inventoryItemBarcodes(item).includes(scannedBarcode));
+            const movingBarcode = scannedBarcodeOwnerIndex >= 0 && barcodeTargetMatchesTab && Number(barcodeExistingItemIndex) !== scannedBarcodeOwnerIndex;
+            const sameAssignedItem = scannedBarcodeOwnerIndex >= 0 && barcodeTargetMatchesTab && Number(barcodeExistingItemIndex) === scannedBarcodeOwnerIndex;
+
+            return (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid min-w-0 gap-2 text-sm leading-5 text-white/75 sm:col-span-2">
+              {showingContainers ? "Assign to container" : "This is another of"}
+              <select
+                value={barcodeTargetMatchesTab ? barcodeExistingItemIndex : ""}
+                onChange={(event) => setBarcodeExistingItemIndex(event.target.value)}
+                className="h-10 min-w-0 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition focus:border-white/45"
+              >
+                <option value="">{showingContainers ? "Select existing container" : "Select existing item"}</option>
+                {visibleInventoryItems.map(({ item, index }) => (
+                  <option key={inventoryItemFormKey(item, index)} value={index}>
+                    {item.name.trim() || `${showingContainers ? "Container" : "Inventory item"} ${index + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="button"
+              onClick={applyBarcodeToExistingItem}
+              disabled={!barcodeTargetMatchesTab || scannedBarcodeOwnerIndex >= 0}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {sameAssignedItem ? "Already assigned" : showingContainers ? "Set container barcode" : "Add to existing"}
+            </button>
+
+            {movingBarcode && (
+              <button
+                type="button"
+                onClick={overrideBarcodeAssignment}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-300/40 bg-red-500/15 px-3 py-2 text-sm font-medium text-red-100 transition hover:border-red-200/70 hover:bg-red-500/25"
+              >
+                Override assignment
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={createInventoryItemFromBarcode}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
+            >
+              <Plus className="h-4 w-4" />
+              {showingContainers ? "New container" : "New item"}
+            </button>
+
+            <button
+              type="button"
+              onClick={cancelScannedBarcode}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-white/35 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+              Cancel
+            </button>
+          </div>
+            );
+          })()}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-black px-4 pb-12 pt-8 text-white md:px-6">
       <main className="mx-auto max-w-5xl">
@@ -2521,7 +2925,7 @@ export default function SettingsPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("inventory")}
+            onClick={() => selectInventoryTab("inventory")}
             className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
               activeTab === "inventory"
                 ? "border-white/30 bg-white text-black"
@@ -2530,6 +2934,18 @@ export default function SettingsPage() {
           >
             <Package className="h-4 w-4" />
             Inventory
+          </button>
+          <button
+            type="button"
+            onClick={() => selectInventoryTab("containers")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+              activeTab === "containers"
+                ? "border-white/30 bg-white text-black"
+                : "border-white/15 bg-white/10 text-white/75 hover:text-white"
+            }`}
+          >
+            <Boxes className="h-4 w-4" />
+            Containers
           </button>
           <button
             type="button"
@@ -3625,147 +4041,36 @@ export default function SettingsPage() {
           </section>
         )}
 
-        {activeTab === "inventory" && (
+        {(activeTab === "inventory" || activeTab === "containers") && (
           <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 md:px-6">
               <div>
-                <h2 className="text-lg font-semibold">Inventory</h2>
+                <h2 className="text-lg font-semibold">{showingContainers ? "Containers" : "Inventory"}</h2>
                 <p className="mt-1 text-sm text-white/60">
-                  Track rentable items by quantity, MSRP cost, and default rental price.
+                  {showingContainers
+                    ? "Manage containers and the gear packed inside them."
+                    : "Manage rentable items, support items, and the gear automatically included on shows."}
                 </p>
               </div>
+              <div className="flex flex-wrap gap-3">
+              {!showingContainers && <button type="button" onClick={() => beginVerification()}
+                disabled={inventoryLoading || visibleInventoryItems.length === 0}
+                className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/80 disabled:opacity-50">
+                <CheckCircle2 className="h-4 w-4" /> Verify inventory
+              </button>}
               <button
                 type="button"
                 onClick={addInventoryItem}
                 className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
               >
                 <Plus className="h-4 w-4" />
-                Add item
+                {showingContainers ? "Add container" : "Add item"}
               </button>
-              <button
-                type="button"
-                onClick={barcodeScanning ? () => stopBarcodeScan() : () => setBarcodeScanning(true)}
-                className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm font-medium text-white transition hover:border-white/35 hover:bg-white/15"
-              >
-                {barcodeScanning ? <X className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
-                {barcodeScanning ? "Stop scan" : "Scan barcode"}
-              </button>
+              </div>
             </div>
 
             <div className="p-4 md:p-6">
-              <div className="mb-4 rounded-xl border border-white/15 bg-black/25 p-4">
-                <div className="flex flex-wrap items-end gap-3">
-                  <label className="min-w-0 flex-1 text-sm text-white/75">
-                    Barcode number
-                    <input
-                      value={manualBarcode}
-                      onChange={(event) => setManualBarcode(normalizeScannedBarcodeNumber(event.target.value))}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          void submitManualBarcode();
-                        }
-                      }}
-                      className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
-                      inputMode="numeric"
-                      placeholder="Enter barcode number"
-                    />
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={submitManualBarcode}
-                    className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
-                  >
-                    <Barcode className="h-4 w-4" />
-                    Use barcode
-                  </button>
-                </div>
-
-                <div className={`${barcodeScanning ? "mt-4 block" : "hidden"} relative aspect-video w-full max-w-xl overflow-hidden rounded-xl border border-white/15 bg-black`}>
-                  <video
-                    ref={barcodeVideoRef}
-                    className="h-full w-full object-cover"
-                    autoPlay
-                    muted
-                    playsInline
-                  />
-                  <div className="pointer-events-none absolute left-[8%] right-[8%] top-1/2 h-24 -translate-y-1/2 rounded-lg border border-white/70 shadow-[0_0_0_999px_rgba(0,0,0,0.28)]" />
-                  <div className="pointer-events-none absolute left-[10%] right-[10%] top-1/2 h-px -translate-y-1/2 bg-red-300/90" />
-                </div>
-
-                {barcodeScanMessage && (
-                  <p className="mt-3 text-sm text-white/60">{barcodeScanMessage}</p>
-                )}
-
-                {scannedBarcode && (
-                  <div className="mt-4 rounded-xl border border-white/15 bg-white/10 p-3">
-                    <div className="text-sm font-medium text-white">Scanned {scannedBarcode}</div>
-                    {(() => {
-                      const scannedBarcodeOwnerIndex = inventoryItems.findIndex((item) => inventoryItemBarcodes(item).includes(scannedBarcode));
-                      const movingBarcode = scannedBarcodeOwnerIndex >= 0 && barcodeExistingItemIndex !== "" && Number(barcodeExistingItemIndex) !== scannedBarcodeOwnerIndex;
-                      const sameAssignedItem = scannedBarcodeOwnerIndex >= 0 && barcodeExistingItemIndex !== "" && Number(barcodeExistingItemIndex) === scannedBarcodeOwnerIndex;
-
-                      return (
-                    <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] md:items-end">
-                      <label className="text-sm text-white/75">
-                        This is another of
-                        <select
-                          value={barcodeExistingItemIndex}
-                          onChange={(event) => setBarcodeExistingItemIndex(event.target.value)}
-                          className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition focus:border-white/45"
-                        >
-                          <option value="">Select existing item</option>
-                          {inventoryItems.map((item, index) => (
-                            <option key={inventoryItemFormKey(item, index)} value={index}>
-                              {item.name.trim() || `Inventory item ${index + 1}`}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={applyBarcodeToExistingItem}
-                        disabled={barcodeExistingItemIndex === "" || scannedBarcodeOwnerIndex >= 0}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {sameAssignedItem ? "Already assigned" : "Add to existing"}
-                      </button>
-
-                      {movingBarcode && (
-                        <button
-                          type="button"
-                          onClick={overrideBarcodeAssignment}
-                          className="inline-flex items-center justify-center gap-2 rounded-xl border border-red-300/40 bg-red-500/15 px-3 py-2 text-sm font-medium text-red-100 transition hover:border-red-200/70 hover:bg-red-500/25"
-                        >
-                          Override assignment
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={createInventoryItemFromBarcode}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90"
-                      >
-                        <Plus className="h-4 w-4" />
-                        New item
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={cancelScannedBarcode}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-white/35 hover:text-white"
-                      >
-                        <X className="h-4 w-4" />
-                        Cancel
-                      </button>
-                    </div>
-                      );
-                    })()}
-                  </div>
-                )}
-              </div>
+              {!focusedBarcodeItem && !verification && <div className="mb-6">{barcodeScannerPanel}</div>}
 
               {inventoryMessage && (
                 <p className="mb-4 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm text-white/75">
@@ -3778,13 +4083,13 @@ export default function SettingsPage() {
                   <Loader2 className="h-4 w-4 animate-spin" />
                   Loading inventory
                 </div>
-              ) : inventoryItems.length === 0 ? (
+              ) : visibleInventoryItems.length === 0 ? (
                 <div className="rounded-xl border border-white/15 bg-black/25 px-4 py-6 text-sm text-white/60">
-                  No inventory items yet.
+                  {showingContainers ? "No containers yet." : "No inventory items yet."}
                 </div>
               ) : (
                 <div className="overflow-hidden rounded-xl border border-white/15 bg-black/25">
-                  <div className="hidden grid-cols-[minmax(0,1fr)_9rem_7rem_9rem_11rem_5rem] gap-3 border-b border-white/10 px-4 py-3 text-xs uppercase tracking-wide text-white/45 md:grid">
+                  <div className="hidden grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_11rem] gap-4 border-b border-white/10 px-4 py-4 text-xs uppercase tracking-wide text-white/45 md:grid md:px-5">
                     <div>Name</div>
                     <div>Barcodes</div>
                     <div>Quantity</div>
@@ -3794,19 +4099,21 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="divide-y divide-white/10">
-                    {inventoryItems.map((item, index) => {
+                    {visibleInventoryItems.map(({ item, index }) => {
                       const itemKey = inventoryItemFormKey(item, index);
                       const saving = inventorySavingId === itemKey;
                       const expanded = expandedInventoryItemId === itemKey;
                       const itemBarcodes = inventoryItemBarcodes(item);
 
                       return (
-                        <div key={itemKey} className="px-4 py-4">
-                          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_9rem_7rem_9rem_11rem_5rem] md:items-center">
-                            <div>
-                              <div className="text-sm font-semibold text-white">
-                                {item.name.trim() || "New inventory item"}
+                        <div key={itemKey} className="px-4 py-5 md:p-5" role="region"
+                          aria-label={`${item.is_container ? "Container" : "Inventory item"}: ${item.name.trim() || "New"}`}>
+                          <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))_11rem] md:items-center">
+                            <div className="min-w-0">
+                              <div className="break-words text-sm font-semibold leading-5 text-white">
+                                {item.name.trim() || (showingContainers ? "New container" : "New inventory item")}
                               </div>
+                              <div className="mt-1 text-xs text-white/55">{item.is_container ? "Container" : item.is_rentable ? "Rentable" : "Non-rentable"}</div>
                               <div className="mt-1 text-xs text-white/45 md:hidden">
                                 {itemBarcodes.length} barcode{itemBarcodes.length === 1 ? "" : "s"} / Qty {item.total_quantity || "0"} / MSRP {formatCurrency(item.cost)} / Rental {formatCurrency(item.default_rental_price)}
                               </div>
@@ -3815,100 +4122,153 @@ export default function SettingsPage() {
                             <div className="hidden text-sm text-white/70 md:block">{item.total_quantity || "0"}</div>
                             <div className="hidden text-sm text-white/70 md:block">{formatCurrency(item.cost)}</div>
                             <div className="hidden text-sm text-white/70 md:block">{formatCurrency(item.default_rental_price)}</div>
+                            <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={() => beginVerification(itemKey)} disabled={saving}
+                              aria-label={`Verify ${item.is_container ? "contents of " : ""}${item.name.trim() || (item.is_container ? "New container" : "New inventory item")}`}
+                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/75 disabled:opacity-50">
+                              <CheckCircle2 className="h-4 w-4" /> Verify
+                            </button>
                             <button
                               type="button"
-                              onClick={() => setExpandedInventoryItemId(expanded ? null : itemKey)}
-                              className="inline-flex w-fit items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
+                              onClick={() => {
+                                finishFocusedBarcodeScan();
+                                setExpandedInventoryItemId(expanded ? null : itemKey);
+                              }}
+                              className="inline-flex h-10 w-fit items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 text-sm text-white/75 transition hover:border-white/35 hover:text-white"
                             >
                               {expanded ? "Done" : "Edit"}
                             </button>
+                            </div>
                           </div>
 
                           {expanded && (
-                            <>
-                              <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_11rem_8rem_10rem_10rem]">
-                                <label className="text-sm text-white/75">
-                                  Name
-                                  <input
-                                    value={item.name}
-                                    onChange={(event) => updateInventoryItemForm(index, { name: event.target.value })}
-                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
-                                    placeholder="QSC K12.2"
-                                  />
-                                </label>
-
-                                <div className="text-sm text-white/75">
-                                  Unit barcodes
-                                  <div className="mt-1 min-h-[5.75rem] rounded-xl border border-white/15 bg-black/20 px-3 py-2 text-sm text-white/70">
+                            <div className="mt-6 grid items-start gap-6 border-t border-white/10 pt-6 md:grid-cols-2">
+                              <div className="min-w-0 space-y-6">
+                                <section aria-label={item.is_container ? "Container barcode" : "Unit barcodes"} className="space-y-4 rounded-xl border border-white/15 bg-black/20 p-4 sm:p-5">
+                                  <div className="flex min-h-10 items-center justify-between gap-4">
+                                    <h3 className="text-sm font-medium text-white">{item.is_container ? "Container barcode" : "Unit barcodes"}</h3>
+                                    <button type="button" onClick={() => focusBarcodeScan(itemKey)} disabled={saving}
+                                      aria-label={`${item.is_container ? "Set container barcode for" : "Scan barcodes for"} ${item.name.trim() || (showingContainers ? "New container" : "New inventory item")}`}
+                                      className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/75 disabled:opacity-60">
+                                      <Barcode className="h-4 w-4" /> {item.is_container ? itemBarcodes.length ? "Replace barcode" : "Set barcode" : "Scan barcodes"}
+                                    </button>
+                                  </div>
+                                  <div className="min-h-20 rounded-xl border border-white/10 bg-black/20 p-3 text-sm leading-6 text-white/70">
                                     {itemBarcodes.length === 0 ? (
-                                      <span className="text-white/35">No unit barcodes scanned.</span>
+                                      <span className="text-white/35">{item.is_container ? "No container barcode set." : "No unit barcodes scanned."}</span>
                                     ) : (
                                       <div className="flex flex-wrap gap-2">
                                         {itemBarcodes.map((barcode) => (
-                                          <span key={barcode} className="rounded-lg border border-white/15 bg-white/10 px-2 py-1 font-mono text-xs text-white/75">
+                                          <span key={barcode} className="break-all rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 font-mono text-xs text-white/75">
                                             {barcode}
+                                            {item.is_container && <button type="button" aria-label={`Remove container barcode ${barcode}`}
+                                              onClick={() => updateInventoryItemForm(index, { barcode_text: removeInventoryItemBarcode(item, barcode) })}
+                                              className="ml-2 inline-flex align-middle text-white/55 hover:text-white"><X className="h-3 w-3" /></button>}
                                           </span>
                                         ))}
                                       </div>
                                     )}
                                   </div>
+                                </section>
+
+                                {barcodeFocusKey === itemKey && barcodeScanMode === "identity" && barcodeScannerPanel}
+
+                                <InventoryRelationsEditor title="Linked items" description="Included automatically for each unit on a show. Set the quantity per unit."
+                                  itemId={item.id} inventory={inventoryItems} value={item.linked_items}
+                                  onChange={(linked_items) => updateInventoryItemForm(index, { linked_items })} />
+                              </div>
+                              <div className="min-w-0 space-y-6">
+                                <section aria-label="Details" className="space-y-4 rounded-xl border border-white/15 bg-black/20 p-4 sm:p-5">
+                                  <h3 className="flex min-h-10 items-center text-sm font-medium text-white">Details</h3>
+                                  <div className="grid grid-cols-2 gap-x-4 gap-y-5">
+                                    <label className="col-span-2 grid min-w-0 gap-2 text-sm leading-5 text-white/75">
+                                      Name
+                                      <input
+                                        value={item.name}
+                                        onChange={(event) => updateInventoryItemForm(index, { name: event.target.value })}
+                                        className="h-10 min-w-0 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                        placeholder="QSC K12.2"
+                                      />
+                                    </label>
+
+                                    <label className="grid min-w-0 gap-2 text-sm leading-5 text-white/75">
+                                      Quantity
+                                      <input
+                                        value={item.total_quantity}
+                                        onChange={(event) => updateInventoryItemForm(index, { total_quantity: event.target.value })}
+                                        className="h-10 min-w-0 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                        inputMode="numeric"
+                                        placeholder="2"
+                                      />
+                                    </label>
+
+                                    <label className="grid min-w-0 gap-2 text-sm leading-5 text-white/75">
+                                      MSRP cost
+                                      <input
+                                        value={item.cost}
+                                        onChange={(event) => updateInventoryItemForm(index, { cost: event.target.value })}
+                                        className="h-10 min-w-0 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                        inputMode="decimal"
+                                        placeholder="999.00"
+                                      />
+                                    </label>
+
+                                    <div className="col-span-2 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-4">
+                                      <label className="grid min-w-0 gap-2 text-sm leading-5 text-white/75">
+                                        Rental price
+                                        <input
+                                          disabled={!item.is_rentable}
+                                          value={item.default_rental_price}
+                                          onChange={(event) => updateInventoryItemForm(index, { default_rental_price: event.target.value })}
+                                          className="h-10 min-w-0 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
+                                          inputMode="decimal"
+                                          placeholder="125.00"
+                                        />
+                                      </label>
+                                      <label className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 text-sm text-white/75">
+                                        <input type="checkbox" role="switch" checked={item.is_rentable} disabled={item.is_container}
+                                          onChange={(event) => updateInventoryItemForm(index, {
+                                            is_rentable: event.target.checked,
+                                            default_rental_price: event.target.checked ? item.default_rental_price : "0.00",
+                                          })} />
+                                        Rentable
+                                      </label>
+                                    </div>
+                                    {item.is_container && <p className="col-span-2 text-xs leading-5 text-white/55">Containers are never rentable.</p>}
+                                  </div>
+                                </section>
+
+                                {item.is_container && (
+                                  <InventoryRelationsEditor title="Container contents" description="Quantities are per container. Total contents across all owned containers cannot exceed stock. Contents are included on shows."
+                                    itemId={item.id} inventory={inventoryItems} value={item.contents}
+                                    containerQuantity={Number(item.total_quantity) || 0}
+                                    onScanBarcodes={() => focusBarcodeScan(itemKey, "contents")}
+                                    scanner={barcodeFocusKey === itemKey && barcodeScanMode === "contents" ? barcodeScannerPanel : undefined}
+                                    onChange={(contents) => updateInventoryItemForm(index, { contents })} />
+                                )}
+
+                                <div className="flex flex-wrap justify-end gap-3 border-t border-white/10 pt-5">
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteInventoryItem(index)}
+                                    disabled={saving}
+                                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/30 px-4 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                    Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => saveInventoryItem(index)}
+                                    disabled={saving}
+                                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
+                                  >
+                                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                                    Save
+                                  </button>
                                 </div>
-
-                                <label className="text-sm text-white/75">
-                                  Quantity
-                                  <input
-                                    value={item.total_quantity}
-                                    onChange={(event) => updateInventoryItemForm(index, { total_quantity: event.target.value })}
-                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
-                                    inputMode="numeric"
-                                    placeholder="2"
-                                  />
-                                </label>
-
-                                <label className="text-sm text-white/75">
-                                  MSRP cost
-                                  <input
-                                    value={item.cost}
-                                    onChange={(event) => updateInventoryItemForm(index, { cost: event.target.value })}
-                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
-                                    inputMode="decimal"
-                                    placeholder="999.00"
-                                  />
-                                </label>
-
-                                <label className="text-sm text-white/75">
-                                  Rental price
-                                  <input
-                                    value={item.default_rental_price}
-                                    onChange={(event) => updateInventoryItemForm(index, { default_rental_price: event.target.value })}
-                                    className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition placeholder:text-white/35 focus:border-white/45"
-                                    inputMode="decimal"
-                                    placeholder="125.00"
-                                  />
-                                </label>
                               </div>
-
-                              <div className="mt-4 flex flex-wrap justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => deleteInventoryItem(index)}
-                                  disabled={saving}
-                                  className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-sm text-white/70 transition hover:border-red-300/50 hover:text-red-100 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                  Delete
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => saveInventoryItem(index)}
-                                  disabled={saving}
-                                  className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white px-3 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                                  Save
-                                </button>
-                              </div>
-                            </>
+                            </div>
                           )}
                         </div>
                       );
@@ -3926,7 +4286,7 @@ export default function SettingsPage() {
               <div>
                 <h2 className="text-lg font-semibold">Packages</h2>
                 <p className="mt-1 text-sm text-white/60">
-                  Build rental packages from inventory items with quantities and package-level pricing.
+                  Build packages from rentable items with quantities and package pricing. Their linked gear is included automatically on shows.
                 </p>
               </div>
               <button
@@ -4021,7 +4381,7 @@ export default function SettingsPage() {
                                 <button
                                   type="button"
                                   onClick={() => addPackageItem(packageIndex)}
-                                  disabled={inventoryItems.every((item) => !item.id)}
+                                  disabled={inventoryItems.every((item) => !item.id || !item.is_rentable || item.is_container)}
                                   className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/75 transition hover:border-white/35 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <Plus className="h-4 w-4" />
@@ -4049,7 +4409,7 @@ export default function SettingsPage() {
                                             className="mt-1 w-full rounded-xl border border-white/15 bg-black/35 px-3 py-2 text-sm text-white outline-none transition focus:border-white/45"
                                           >
                                             <option value="">Choose an item</option>
-                                            {inventoryItems.filter((item) => item.id).map((item) => (
+                                            {inventoryItems.filter((item) => item.id && item.is_rentable && !item.is_container).map((item) => (
                                               <option key={item.id} value={item.id ?? ""}>
                                                 {item.name || "Unnamed item"}
                                               </option>
@@ -4533,6 +4893,8 @@ export default function SettingsPage() {
           </section>
         )}
       </main>
+      {verification && <InventoryVerificationModal verification={verification} scanner={barcodeScannerPanel}
+        onClose={closeVerification} onReset={resetVerification} onRemoveScan={removeVerificationScan} />}
     </div>
   );
 }

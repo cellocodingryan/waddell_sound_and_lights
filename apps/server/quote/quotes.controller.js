@@ -17,6 +17,7 @@ import { assessGarbageSpam } from "../contact/spamFilter.js";
 import { sendAdminNotification } from "../email/adminNotifications.js";
 import { sendEmail } from "../email/sendEmail.js";
 import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCalendar.sync.js";
+import { resolveShowInventory } from "../../shared/inventory.js";
 
 const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
@@ -2247,7 +2248,17 @@ export function normalizeInventoryItem(body) {
   const uniqueBarcodes = [...new Set(barcodes)];
   const totalQuantity = Number(body.total_quantity);
   const costCents = normalizeMoneyCents(body.cost_cents);
-  const defaultRentalPriceCents = normalizeMoneyCents(body.default_rental_price_cents);
+  if (body.is_container != null && typeof body.is_container !== "boolean") return { error: "invalid_is_container" };
+  if (body.is_rentable != null && typeof body.is_rentable !== "boolean") return { error: "invalid_is_rentable" };
+  const isContainer = body.is_container === true;
+  if (isContainer && uniqueBarcodes.length > 1) return { error: "container_requires_single_barcode" };
+  const isRentable = !isContainer && body.is_rentable !== false;
+  const defaultRentalPriceCents = isRentable ? normalizeMoneyCents(body.default_rental_price_cents) : 0;
+  const linkedItems = normalizeInventoryRelations(body.linked_items);
+  const contents = normalizeInventoryRelations(body.contents);
+  if (linkedItems.error) return linkedItems;
+  if (contents.error) return contents;
+  if (!isContainer && contents.items?.length) return { error: "only_containers_have_contents" };
 
   if (!name) return { error: "invalid_inventory_item" };
   if (!Number.isInteger(totalQuantity) || totalQuantity < 0) return { error: "invalid_total_quantity" };
@@ -2261,8 +2272,30 @@ export function normalizeInventoryItem(body) {
       totalQuantity,
       costCents,
       defaultRentalPriceCents,
+      isContainer,
+      isRentable,
+      linkedItems: linkedItems.items,
+      contents: contents.items,
     },
   };
+}
+
+function normalizeInventoryRelations(value) {
+  // Omitted relationships are preserved on updates from older clients.
+  if (value == null) return { items: null };
+  if (!Array.isArray(value)) return { error: "invalid_inventory_relations" };
+  const items = [];
+  const seen = new Set();
+  for (const relation of value) {
+    const inventoryItemId = cleanText(relation?.inventory_item_id);
+    const quantity = Number(relation?.quantity);
+    if (!uuidPattern.test(inventoryItemId)) return { error: "invalid_inventory_item_id" };
+    if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 2147483647) return { error: "invalid_quantity" };
+    if (seen.has(inventoryItemId)) return { error: "duplicate_inventory_relation" };
+    seen.add(inventoryItemId);
+    items.push({ inventoryItemId, quantity });
+  }
+  return { items };
 }
 
 export function normalizeVenue(body) {
@@ -2798,6 +2831,18 @@ export const inventoryItemSelect = `
   select
     id,
     name,
+    is_rentable,
+    is_container,
+    coalesce((
+      select json_agg(json_build_object('inventory_item_id', r.related_item_id, 'quantity', r.quantity) order by r.related_item_id)
+      from inventory_item_relations r
+      where r.inventory_item_id = inventory_item.id and r.relation_type = 'linked'
+    ), '[]'::json) as linked_items,
+    coalesce((
+      select json_agg(json_build_object('inventory_item_id', r.related_item_id, 'quantity', r.quantity) order by r.related_item_id)
+      from inventory_item_relations r
+      where r.inventory_item_id = inventory_item.id and r.relation_type = 'contents'
+    ), '[]'::json) as contents,
     coalesce(
       (
         select json_agg(iib.barcode order by iib.created_at, iib.barcode)
@@ -2846,7 +2891,8 @@ export async function getPackageItemPriceSum(client, items) {
     `
       select id, default_rental_price_cents
       from inventory_item
-      where id = any($1::uuid[])
+      where id = any($1::uuid[]) and is_rentable and not is_container
+      for share
     `,
     [itemIds]
   );
@@ -4535,26 +4581,8 @@ async function selectShowById(showId) {
       `,
       [showId]
     ),
-    pool.query(
-      `
-        select
-          id,
-          name,
-          default_rental_price_cents
-        from inventory_item
-        order by lower(name), name
-      `
-    ),
-    pool.query(
-      `
-        select
-          id,
-          package_name,
-          default_rental_price_cents
-        from packages
-        order by lower(package_name), package_name
-      `
-    ),
+    pool.query(`${inventoryItemSelect} order by lower(name), name`),
+    pool.query(`${packageSelect} group by p.id order by lower(p.package_name), p.package_name`),
     pool.query(
       `
         select
@@ -4662,6 +4690,7 @@ async function selectShowById(showId) {
     labor_entries: laborEntriesResult.rows,
     labor_rates: laborRatesResult.rows,
     show_equipment_items: showEquipmentItemsResult.rows,
+    show_inventory_items: resolveShowInventory(showEquipmentItemsResult.rows, inventoryItemsResult.rows, packagesResult.rows),
     inventory_items: inventoryItemsResult.rows,
     packages: packagesResult.rows,
     venues: venuesResult.rows,
@@ -5313,6 +5342,24 @@ export async function updateShow(req, res) {
     const showEquipmentItems = normalizedShowEquipmentItems.items;
 
     if (showEquipmentItems) {
+      await client.query("select pg_advisory_xact_lock(82017001)");
+      const catalog = await client.query(inventoryItemSelect);
+      const packageCatalog = await client.query(`${packageSelect} group by p.id`);
+      try {
+        resolveShowInventory(showEquipmentItems.map((item) => ({
+          equipment_id: item.equipmentId,
+          package_id: item.packageId,
+          quantity: item.quantity,
+        })), catalog.rows, packageCatalog.rows);
+      } catch (err) {
+        await client.query("rollback");
+        return res.status(400).json({ error: err.message });
+      }
+      const nonRentableIds = new Set(catalog.rows.filter((item) => !item.is_rentable).map((item) => item.id));
+      if (showEquipmentItems.some((item) => nonRentableIds.has(item.equipmentId) && item.priceCents > 0)) {
+        await client.query("rollback");
+        return res.status(400).json({ error: "non_rentable_item_price" });
+      }
       await client.query(`delete from show_equipment_items where show_id = $1`, [showId]);
 
       for (const item of showEquipmentItems) {
@@ -5332,7 +5379,7 @@ export async function updateShow(req, res) {
             item.packageId,
             item.equipmentId,
             item.quantity,
-            item.priceCents,
+            nonRentableIds.has(item.equipmentId) ? 0 : item.priceCents,
           ]
         );
       }

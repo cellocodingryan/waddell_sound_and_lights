@@ -1,6 +1,6 @@
 -- apps/server/schema.sql
 
--- Extensions (requires sufficient privileges; keep here if migrations run as postgres)
+-- Extensions (requires sufficient privileges when applying this schema)
 create extension if not exists pgcrypto;
 
 create table if not exists users (
@@ -507,6 +507,30 @@ on conflict (barcode) do nothing;
 
 create index if not exists inventory_item_barcodes_item_idx
   on inventory_item_barcodes(inventory_item_id);
+
+-- Existing inventory remains rentable. Containers and support items carry no rental price.
+alter table inventory_item
+  add column if not exists is_rentable boolean not null default true;
+alter table inventory_item
+  add column if not exists is_container boolean not null default false;
+alter table inventory_item
+  drop constraint if exists inventory_item_rentability_check;
+alter table inventory_item
+  add constraint inventory_item_rentability_check check (
+    (not is_container or not is_rentable)
+    and (is_rentable or default_rental_price_cents = 0)
+  );
+
+create table if not exists inventory_item_relations (
+  inventory_item_id uuid not null references inventory_item(id) on delete cascade,
+  related_item_id uuid not null references inventory_item(id) on delete restrict,
+  relation_type text not null check (relation_type in ('linked', 'contents')),
+  quantity int not null check (quantity > 0),
+  primary key (inventory_item_id, related_item_id, relation_type),
+  check (inventory_item_id <> related_item_id)
+);
+create index if not exists inventory_item_relations_related_idx
+  on inventory_item_relations(related_item_id);
 
 create table if not exists packages (
   id uuid primary key default gen_random_uuid(),
@@ -1050,7 +1074,8 @@ values
   (null, 'service',  'Service',          'Requested service type',                       'select', false, 60),
   (null, 'pkg',      'Package',          'Requested package tier',                       'select', false, 70),
   (null, 'audience', 'Audience size',    'Estimated audience size (free-form)',          'text',   false, 80),
-  (null, 'notes',    'Notes',            'Schedule, load-in limits, stage size, mic count, etc.', 'text', false, 90);
+  (null, 'notes',    'Notes',            'Schedule, load-in limits, stage size, mic count, etc.', 'text', false, 90)
+on conflict do nothing;
 
 insert into show_parameter_definitions
   (parent_id, key, label, description, data_type, is_required, sort_order)
@@ -1062,7 +1087,8 @@ values
   ((select id from show_parameter_definitions where key = 'pkg'),     'pkg:essentials',   'Essentials',    null, null, false, 10),
   ((select id from show_parameter_definitions where key = 'pkg'),     'pkg:lights-sound', 'Lights + Sound',null, null, false, 20),
   ((select id from show_parameter_definitions where key = 'pkg'),     'pkg:showcase',     'Showcase',      null, null, false, 30),
-  ((select id from show_parameter_definitions where key = 'pkg'),     'pkg:custom',       'Custom',        null, null, false, 40);
+  ((select id from show_parameter_definitions where key = 'pkg'),     'pkg:custom',       'Custom',        null, null, false, 40)
+on conflict do nothing;
 
 do $$
 begin

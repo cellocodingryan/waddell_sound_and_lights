@@ -33,11 +33,12 @@ export async function createPackage(req, res) {
 
   try {
     await client.query("begin");
+    await client.query("select pg_advisory_xact_lock(82017001)");
 
     const summedPriceCents = await getPackageItemPriceSum(client, packageInput.items);
     if (summedPriceCents === undefined) {
       await client.query("rollback");
-      return res.status(400).json({ error: "invalid_inventory_item_id" });
+      return res.status(400).json({ error: "package_requires_rentable_items" });
     }
 
     const result = await client.query(
@@ -92,11 +93,12 @@ export async function updatePackage(req, res) {
 
   try {
     await client.query("begin");
+    await client.query("select pg_advisory_xact_lock(82017001)");
 
     const summedPriceCents = await getPackageItemPriceSum(client, packageInput.items);
     if (summedPriceCents === undefined) {
       await client.query("rollback");
-      return res.status(400).json({ error: "invalid_inventory_item_id" });
+      return res.status(400).json({ error: "package_requires_rentable_items" });
     }
 
     const updateResult = await client.query(
