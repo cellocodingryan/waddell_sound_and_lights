@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Archive, CalendarDays, Clock, ExternalLink, ImageUp, Loader2, Megaphone, Pencil, Upload } from "lucide-react";
+import { Archive, CalendarDays, Clock, ExternalLink, EyeOff, ImageUp, Loader2, Megaphone, Pencil, Upload } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
@@ -128,6 +128,7 @@ export default function MediaMarketing() {
   const [activeTab, setActiveTab] = useState<MarketingTab>("unpublished");
   const [showsLoading, setShowsLoading] = useState(true);
   const [compressingAllMedia, setCompressingAllMedia] = useState(false);
+  const [unpublishingId, setUnpublishingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
@@ -214,6 +215,31 @@ export default function MediaMarketing() {
   const tabDescription = activeTab === "published"
     ? "Published event pages that are live on the public site."
     : "Past events that still need a public page drafted, reviewed, or published.";
+
+  async function unpublishShow(show: PastShow) {
+    if (unpublishingId) return;
+    setUnpublishingId(show.id);
+    setError(null);
+    setSavedMessage(null);
+    try {
+      const res = await fetch(`/api/shows/${show.id}/event-page/unpublish`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        setError("Could not unpublish the event page. Please try again.");
+        return;
+      }
+      setPastShows((current) => current.map((item) => item.id === show.id
+        ? { ...item, event_page_is_published: false, event_page_published_at: null }
+        : item));
+      setSavedMessage("Event page unpublished. Your draft is saved.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setUnpublishingId(null);
+    }
+  }
 
   async function compressAllMedia() {
     if (!window.confirm("Compress all image and video media? PDFs and other files will be skipped.")) return;
@@ -417,6 +443,17 @@ export default function MediaMarketing() {
                   </div>
 
                   <div className="flex flex-wrap gap-2 md:justify-end">
+                    {show.event_page_is_published && (
+                      <button
+                        type="button"
+                        onClick={() => void unpublishShow(show)}
+                        disabled={unpublishingId !== null}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:opacity-60"
+                      >
+                        {unpublishingId === show.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <EyeOff className="h-4 w-4" />}
+                        Unpublish
+                      </button>
+                    )}
                     {show.event_page_is_published && show.event_page_slug && (
                       <Link
                         to={`/events/${show.event_page_slug}`}

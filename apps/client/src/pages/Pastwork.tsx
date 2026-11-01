@@ -56,7 +56,6 @@ const showImportanceRank: Record<ShowImportance, number> = {
   featured_production: 4,
   full_waddell_production: 5,
 };
-const pastWorkImportanceThreshold = showImportanceRank.v1;
 
 function inferEventTags(page: EventPageListItem): WorkTag[] {
   const text = `${page.event_type} ${page.services_provided.join(" ")}`.toLowerCase();
@@ -130,7 +129,6 @@ export default function WorkPage() {
     const staticWork = WORK_ITEMS.map((item) => ({ ...item, kind: "static" as const }));
     const publishedWork = eventPages
       .map(eventPageToDisplayWork)
-      .filter((item) => item.importanceRank >= pastWorkImportanceThreshold)
       .sort((a, b) => b.importanceRank - a.importanceRank || b.year - a.year);
     return [...publishedWork, ...staticWork];
   }, [eventPages]);

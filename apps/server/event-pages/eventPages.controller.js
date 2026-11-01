@@ -885,7 +885,7 @@ async function selectEventPageBySlug(slug, { publishedOnly = true } = {}) {
   return result.rows[0] ?? null;
 }
 
-async function selectEventPageMedia(page) {
+async function selectEventPageMedia(page, { publicOnly = true } = {}) {
   if (!page?.media_upload_ids?.length) return [];
 
   const result = await pool.query(
@@ -906,9 +906,11 @@ async function selectEventPageMedia(page) {
         on compressed.show_id = $1
         and (coalesce(compressed.mime_type, '') like 'image/%' or coalesce(compressed.mime_type, '') like 'video/%')
         and compressed.compressed_from_media_upload_id = source.id
+        and ($3::boolean = false or compressed.is_public_approved = true)
+      where ($3::boolean = false or coalesce(compressed.is_public_approved, source.is_public_approved) = true)
       order by requested.sort_order
     `,
-    [page.show_id, page.media_upload_ids]
+    [page.show_id, page.media_upload_ids, publicOnly]
   );
   const seen = new Set();
   return result.rows
@@ -985,7 +987,7 @@ async function selectEventPageSocialPosts(page) {
 }
 
 async function eventPageShapeWithRelations(page) {
-  const media = await selectEventPageMedia(page);
+  const media = await selectEventPageMedia(page, { publicOnly: false });
   return {
     ...eventPageShape(
       { ...page, media_upload_ids: media.map((item) => item.id) },
@@ -1428,8 +1430,8 @@ export async function serveEventPageMedia(req, res) {
 
   try {
     const page = await selectEventPageBySlug(slug);
-    const validMediaIds = page ? await selectCompressedEventPageMediaIds(page.show_id, page.media_upload_ids) : [];
-    if (!page || !validMediaIds.includes(mediaId)) return res.status(404).json({ error: "not_found" });
+    const mediaItems = page ? await selectEventPageMedia(page) : [];
+    if (!page || !mediaItems.some((media) => media.id === mediaId)) return res.status(404).json({ error: "not_found" });
 
     const result = await pool.query(
       `
@@ -1439,7 +1441,6 @@ export async function serveEventPageMedia(req, res) {
           and show_id = $2
           and (coalesce(mime_type, '') like 'image/%' or coalesce(mime_type, '') like 'video/%')
           and is_public_approved = true
-          and compressed_from_media_upload_id is not null
         limit 1
       `,
       [mediaId, page.show_id]
@@ -1652,7 +1653,11 @@ export async function finalizeShowEventPage(req, res) {
         });
         if (result.error) throw new Error(result.error);
         const socialPosts = await draftSocialPostsWithAi({ page: result.eventPage });
-        await replaceEventPageSocialPosts(result.eventPage, socialPosts);
+        const savedPhotoOrders = new Map(result.eventPage.social_posts.map((post) => [post.platform, post.photo_ids]));
+        await replaceEventPageSocialPosts(result.eventPage, socialPosts.map((post) => ({
+          ...post,
+          photo_ids: savedPhotoOrders.get(post.platform) ?? result.eventPage.social_posts[0]?.photo_ids ?? post.photo_ids,
+        })));
         return { event_page: await eventPageShapeWithRelations(result.eventPage) };
       },
     });
@@ -1712,6 +1717,25 @@ export async function updateShowEventPage(req, res) {
     return res.json({ event_page: result.eventPage });
   } catch (err) {
     logRequestError(req, err, "Updating show event page failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+export async function unpublishShowEventPage(req, res) {
+  const showId = String(req.params.id || "");
+  if (!uuidPattern.test(showId)) return res.status(400).json({ error: "invalid_show_id" });
+
+  try {
+    const result = await pool.query(`
+      update event_pages
+      set is_published = false, published_at = null, updated_at = now()
+      where show_id = $1
+      returning id, is_published, published_at
+    `, [showId]);
+    if (!result.rows[0]) return res.status(404).json({ error: "not_found" });
+    return res.json({ event_page: result.rows[0] });
+  } catch (err) {
+    logRequestError(req, err, "Unpublishing show event page failed");
     return res.status(500).json({ error: "server_error" });
   }
 }

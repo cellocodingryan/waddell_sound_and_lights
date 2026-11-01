@@ -50,6 +50,7 @@ import {
   getShowEventPageLlmJob,
   getShowEventPage,
   reviseShowEventPageSocialPost,
+  unpublishShowEventPage,
   updateShowEventPage,
 } from "../event-pages/eventPages.controller.js";
 
@@ -80,6 +81,7 @@ showsRouter.get("/:id/event-page/llm-jobs/latest", requireAuth, getLatestShowEve
 showsRouter.get("/:id/event-page/llm-jobs/:jobId", requireAuth, getShowEventPageLlmJob);
 showsRouter.post("/:id/event-page/generate", requireAuth, generateShowEventPage);
 showsRouter.post("/:id/event-page/finalize", requireAuth, finalizeShowEventPage);
+showsRouter.post("/:id/event-page/unpublish", requireAuth, unpublishShowEventPage);
 showsRouter.post("/:id/event-page/social-posts/:socialPostId/revise", requireAuth, reviseShowEventPageSocialPost);
 showsRouter.put("/:id/event-page", requireAuth, updateShowEventPage);
 showsRouter.delete("/:id/event-page", requireAuth, deleteShowEventPage);

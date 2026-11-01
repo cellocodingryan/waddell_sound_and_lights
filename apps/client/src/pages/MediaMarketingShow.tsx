@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ChangeEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Archive, ArrowLeft, Check, Download, ExternalLink, Eye, EyeOff, FileText, Image, ImageUp, Loader2, Megaphone, Plus, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
+import { Archive, ArrowLeft, Check, ChevronLeft, ChevronRight, Download, ExternalLink, Eye, EyeOff, FileText, Image, ImageUp, Loader2, Megaphone, Plus, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
@@ -135,6 +135,73 @@ function isVideo(media: MediaUpload) {
   return media.mime_type.startsWith("video/");
 }
 
+function orderedApprovedMedia(media: MediaUpload[], approval: "is_public_approved" | "is_social_approved", order: string[]) {
+  const approved = media.filter((item) => item[approval] && (isImage(item) || isVideo(item)));
+  const compressedBySource = new Map(approved
+    .filter((item) => item.compressed_from_media_upload_id)
+    .map((item) => [item.compressed_from_media_upload_id, item]));
+  const byId = new Map(approved.map((item) => [item.id, item]));
+  const ordered = new Map<string, MediaUpload>();
+  for (const id of [...order, ...approved.map((item) => item.id)]) {
+    const item = compressedBySource.get(id) ?? byId.get(id);
+    if (item) ordered.set(item.id, item);
+  }
+  return Array.from(ordered.values());
+}
+
+function MediaOrderEditor({ title, media, disabled, onChange, website = false }: {
+  title: string;
+  media: MediaUpload[];
+  disabled: boolean;
+  onChange: (ids: string[]) => void;
+  website?: boolean;
+}) {
+  function move(index: number, offset: number) {
+    const ids = media.map((item) => item.id);
+    const target = index + offset;
+    if (target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    onChange(ids);
+  }
+
+  return (
+    <section className="rounded-xl border border-white/15 bg-white/10 p-4 md:rounded-2xl md:p-5">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      <p className="mt-1 text-sm text-white/55">
+        {website ? "The first image or video is the event cover in Past Work and on the event page. " : "This order applies to the media attached to each social post. "}
+        Move items earlier or later, then Save or Publish. Up to 10 items are included.
+      </p>
+      {media.length === 0 ? (
+        <p className="mt-4 text-sm text-white/55">Approve images or videos in the Media tab to arrange them here.</p>
+      ) : (
+        <ol aria-label={title} className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {media.map((item, index) => (
+            <li key={item.id} className={`min-w-0 overflow-hidden rounded-xl border border-white/15 bg-black/20 ${index >= 10 ? "opacity-60" : ""}`}>
+              {isImage(item) ? (
+                <img src={item.view_url} alt={item.original_filename} className="aspect-video w-full object-cover" />
+              ) : (
+                <video src={item.view_url} controls preload="metadata" className="aspect-video w-full object-contain" />
+              )}
+              <div className="p-2">
+                <p className="text-xs font-medium text-white/70">{index + 1}{website && index === 0 ? " · Cover" : index >= 10 ? " · Not included" : ""}</p>
+                <p className="mt-1 truncate text-xs" title={item.original_filename}>{item.original_filename}</p>
+                <div className="mt-2 flex gap-2">
+                  <button type="button" aria-label={`Move ${item.original_filename} earlier in ${title}`} disabled={disabled || index === 0} onClick={() => move(index, -1)} className="inline-flex min-h-10 flex-1 items-center justify-center rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30">
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button type="button" aria-label={`Move ${item.original_filename} later in ${title}`} disabled={disabled || index === media.length - 1} onClick={() => move(index, 1)} className="inline-flex min-h-10 flex-1 items-center justify-center rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30">
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 function formatDate(value: string | null | undefined) {
   if (!value) return "Date TBD";
   const parsed = new Date(value);
@@ -213,6 +280,7 @@ export default function MediaMarketingShow() {
   const [form, setForm] = useState<MarketingForm | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [unpublishing, setUnpublishing] = useState(false);
   const [startingAi, setStartingAi] = useState(false);
   const [aiJob, setAiJob] = useState<LlmJob | null>(null);
   const [checkingAi, setCheckingAi] = useState(true);
@@ -327,6 +395,8 @@ export default function MediaMarketingShow() {
   }, [savedMessage]);
 
   const mediaUploads = show?.media_uploads ?? [];
+  const websiteMedia = orderedApprovedMedia(mediaUploads, "is_public_approved", form?.media_upload_ids ?? []);
+  const socialMedia = orderedApprovedMedia(mediaUploads, "is_social_approved", form?.social_posts[0]?.photo_ids ?? []);
   function updateForm<K extends keyof MarketingForm>(key: K, value: MarketingForm[K]) {
     setForm((current) => current ? { ...current, [key]: value } : current);
   }
@@ -568,7 +638,7 @@ export default function MediaMarketingShow() {
   }
 
   async function saveMarketing(publish = false) {
-    if (!id || !form || refiningWithAi) return;
+    if (!id || !form || refiningWithAi || unpublishing) return;
     if (!form.title.trim()) {
       setError("Marketing headline is required.");
       return;
@@ -579,28 +649,8 @@ export default function MediaMarketingShow() {
     setSavedMessage(null);
 
     try {
-      const publicCompressedSourceIds = new Set(mediaUploads
-        .filter((media) => media.is_public_approved && media.compressed_from_media_upload_id)
-        .map((media) => media.compressed_from_media_upload_id as string));
-      const publicMediaIds = mediaUploads
-        .filter((media) => (
-          media.is_public_approved
-          && (isImage(media) || isVideo(media))
-          && (Boolean(media.compressed_from_media_upload_id) || !publicCompressedSourceIds.has(media.id))
-        ))
-        .map((media) => media.id)
-        .slice(0, 10);
-      const socialCompressedSourceIds = new Set(mediaUploads
-        .filter((media) => media.is_social_approved && media.compressed_from_media_upload_id)
-        .map((media) => media.compressed_from_media_upload_id as string));
-      const socialMediaIds = mediaUploads
-        .filter((media) => (
-          media.is_social_approved
-          && (isImage(media) || isVideo(media))
-          && (Boolean(media.compressed_from_media_upload_id) || !socialCompressedSourceIds.has(media.id))
-        ))
-        .map((media) => media.id)
-        .slice(0, 10);
+      const publicMediaIds = websiteMedia.map((media) => media.id).slice(0, 10);
+      const socialMediaIds = socialMedia.map((media) => media.id).slice(0, 10);
       const eventPageRes = await fetch(`/api/shows/${id}/event-page`, {
         method: "PUT",
         credentials: "include",
@@ -647,8 +697,32 @@ export default function MediaMarketingShow() {
     }
   }
 
+  async function unpublishMarketing() {
+    if (!id || !eventPage?.is_published || saving || refiningWithAi || unpublishing) return;
+    setUnpublishing(true);
+    setError(null);
+    setSavedMessage(null);
+    try {
+      const res = await fetch(`/api/shows/${id}/event-page/unpublish`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        setError("Could not unpublish the event page. Please try again.");
+        return;
+      }
+      setEventPage((current) => current ? { ...current, is_published: false } : current);
+      setForm((current) => current ? { ...current, is_published: false } : current);
+      setSavedMessage("Event page unpublished. Your draft is saved.");
+    } catch {
+      setError("Unable to reach the server.");
+    } finally {
+      setUnpublishing(false);
+    }
+  }
+
   async function refineMarketingWithAi() {
-    if (!id || !form || !show || refiningWithAi) return;
+    if (!id || !form || !show || refiningWithAi || unpublishing) return;
     if (!form.title.trim()) {
       setError("Add a marketing headline before refining with AI.");
       return;
@@ -659,14 +733,8 @@ export default function MediaMarketingShow() {
     setSavedMessage(null);
 
     try {
-      const publicMediaIds = mediaUploads
-        .filter((media) => media.is_public_approved && (isImage(media) || isVideo(media)))
-        .map((media) => media.id)
-        .slice(0, 10);
-      const socialMediaIds = mediaUploads
-        .filter((media) => media.is_social_approved && (isImage(media) || isVideo(media)))
-        .map((media) => media.id)
-        .slice(0, 10);
+      const publicMediaIds = websiteMedia.map((media) => media.id).slice(0, 10);
+      const socialMediaIds = socialMedia.map((media) => media.id).slice(0, 10);
       const res = await fetch(`/api/shows/${id}/event-page/finalize`, {
         method: "POST",
         credentials: "include",
@@ -731,19 +799,30 @@ export default function MediaMarketingShow() {
 
               <div className="flex flex-wrap gap-2">
                 {eventPage?.is_published && (
-                  <Link
-                    to={`/events/${eventPage.slug}`}
-                    target="_blank"
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
-                  >
-                    <ExternalLink className="h-4 w-4" />
-                    View public page
-                  </Link>
+                  <>
+                    <Link
+                      to={`/events/${eventPage.slug}`}
+                      target="_blank"
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/80 transition hover:border-white/40 hover:text-white"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                      View public page
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void unpublishMarketing()}
+                      disabled={saving || refiningWithAi || unpublishing}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {unpublishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <EyeOff className="h-4 w-4" />}
+                      Unpublish
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
                   onClick={() => void saveMarketing(false)}
-                  disabled={saving || refiningWithAi}
+                  disabled={saving || refiningWithAi || unpublishing}
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -752,7 +831,7 @@ export default function MediaMarketingShow() {
                 <button
                   type="button"
                   onClick={() => void saveMarketing(true)}
-                  disabled={saving || refiningWithAi}
+                  disabled={saving || refiningWithAi || unpublishing}
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
@@ -796,7 +875,7 @@ export default function MediaMarketingShow() {
                       <button
                         type="button"
                         onClick={() => void refineMarketingWithAi()}
-                        disabled={saving || refiningWithAi}
+                        disabled={saving || refiningWithAi || unpublishing}
                         className="inline-flex items-center justify-center gap-2 rounded-xl border border-violet-300/30 bg-violet-500/15 px-3 py-2 text-sm font-medium text-violet-100 transition hover:border-violet-200/60 hover:bg-violet-500/25 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {refiningWithAi ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
@@ -888,11 +967,30 @@ export default function MediaMarketingShow() {
                   </fieldset>
                 </div>
 
+                <MediaOrderEditor
+                  title="Website media order"
+                  media={websiteMedia}
+                  website
+                  disabled={saving || refiningWithAi || unpublishing}
+                  onChange={(ids) => updateForm("media_upload_ids", ids)}
+                />
+                {form.social_posts.length > 0 && (
+                  <MediaOrderEditor
+                    title="Social media order"
+                    media={socialMedia}
+                    disabled={saving || refiningWithAi || unpublishing}
+                    onChange={(ids) => setForm((current) => current ? {
+                      ...current,
+                      social_posts: current.social_posts.map((post) => ({ ...post, photo_ids: ids })),
+                    } : current)}
+                  />
+                )}
+
                 <div className="rounded-xl border border-white/15 bg-white/10 p-4 md:rounded-2xl md:p-5">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <h2 className="text-lg font-semibold">Social Media Copy</h2>
-                      <p className="mt-1 text-sm text-white/55">Each post includes all approved public media, up to 10 distinct images or videos.</p>
+                      <p className="mt-1 text-sm text-white/55">Each post includes approved social media in the order above, up to 10 distinct images or videos.</p>
                     </div>
                     <button type="button" onClick={addSocialPost} className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 hover:border-white/40 hover:text-white">
                       <Plus className="h-4 w-4" />

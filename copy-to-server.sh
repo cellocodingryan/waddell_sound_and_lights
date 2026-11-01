@@ -2,6 +2,7 @@
 set -euo pipefail
 
 project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/.env"
 remote_host="${REMOTE_HOST:?Set REMOTE_HOST, for example user@example.com}"
 remote_path="${REMOTE_PATH:?Set REMOTE_PATH, for example /srv/waddell-sound-and-lights}"
 destination="$remote_host:$remote_path"
