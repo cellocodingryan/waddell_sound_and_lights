@@ -337,8 +337,8 @@ export default function RequestQuote() {
   return (
     <div className="min-h-screen bg-black text-white">
       <SEO
-        title="Request a Quote | Live Sound Engineer in Frederick, MD and Washington, DC"
-        description="Request a quote for live sound engineering, corporate AV, event lighting, and select wedding audio in Frederick, MD and the DC/MD/VA area."
+        title="Request a Quote | Waddell Sound & Lights"
+        description="Tell me about your event and request a quote for sound, lighting, equipment, and on-site technical support."
         path="/request-quote"
       />
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">

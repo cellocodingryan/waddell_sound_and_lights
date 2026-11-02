@@ -46,11 +46,16 @@ echo "Copying project files to $destination"
 
 rsync "${rsync_args[@]}" "${excludes[@]}" "$project_root/" "$destination/"
 
-cat <<EOF
+echo "Copy complete. Updating the database and deploying the production server..."
 
-Copy complete.
+ssh "$remote_host" 'bash -se' <<'REMOTE'
+cd "$HOME/waddell-sound-and-lights"
 
-Server-side production deploy command:
-  cd $remote_path
-  docker compose -f docker-compose.prod.yaml up -d --build
-EOF
+echo "Applying the production database schema..."
+docker exec -i waddell-sound-and-lights-db-1 psql -U postgres_production -d wsl -f - < apps/server/schema.sql
+
+echo "Rebuilding and restarting the production server..."
+docker compose -f docker-compose.prod.yaml up -d --build
+REMOTE
+
+echo "Deployment complete."

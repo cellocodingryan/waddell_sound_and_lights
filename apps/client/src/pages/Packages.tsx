@@ -20,8 +20,8 @@ export default function PackagesPage() {
   return (
     <div className="min-h-screen bg-black text-white">
       <SEO
-        title="Sound & Lighting Packages in Frederick, MD | Waddell Sound & Lights"
-        description="Browse sound engineering labor and event gear packages for live shows, corporate events, private events, and select weddings in Frederick, MD and the DC/MD/VA area."
+        title="Equipment & Packages | Waddell Sound & Lights"
+        description="Browse sound and lighting equipment, event packages, and freelance engineering options for your next event."
         path="/packages"
       />
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">

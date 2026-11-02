@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, ArrowUpRight, X } from "lucide-react";
-import { PACKAGES } from "../data/packages";
 import Contact from "../components/Contact";
 import SEO from "../components/SEO";
 import StructuredData from "../components/StructuredData";
@@ -14,6 +13,9 @@ const HERO_IMG = "/images/site/hero.webp";
 import { ROLES, WORK_ITEMS } from "../data/past_work";
 
 const SERVICE_LOCATIONS = ["Washington, DC", "Frederick, MD", "Maryland", "Northern Virginia"];
+const HOME_SERVICES = SERVICES.filter((service) =>
+  ["live-sound", "corporate-event-av", "event-lighting", "wedding-audio"].includes(service.slug)
+);
 
 const Hero = () => {
   const [locationIndex, setLocationIndex] = useState(0);
@@ -70,7 +72,7 @@ const Hero = () => {
             transition={{ duration: 0.6 }}
             className="text-left text-4xl font-semibold tracking-tight text-white sm:text-5xl md:text-6xl"
           >
-            Sound company support for events that need to feel controlled, clear, and ready.
+            Live sound and lighting for your event.
           </motion.h1>
           <motion.p
             initial={{ opacity: 0, y: 20 }}
@@ -78,7 +80,7 @@ const Hero = () => {
             transition={{ duration: 0.6, delay: 0.05 }}
             className="mt-4 max-w-prose text-left text-base text-white/90 sm:text-lg"
           >
-            I’m {OWNER_NAME}, a live sound engineer and sound tech providing audio visual support for concerts, corporate events, showcases, private events, and select weddings across Frederick and the DC/MD/VA region.
+            I’m {OWNER_NAME}. I handle sound and lighting for concerts, corporate events, private events, and select weddings, from setup through the end of the show.
           </motion.p>
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -231,16 +233,16 @@ const Services = () => (
       <div className="mb-8">
         <h2 className="text-2xl font-semibold sm:text-3xl">Services</h2>
         <p className="mt-2 max-w-2xl text-sm text-gray-300">
-          Local sound company support for live productions, corporate events, showcases, private events, and select wedding work across Frederick, Washington, DC, Maryland, and Northern Virginia.
+          Audio and lighting for live music, presentations, and celebrations.
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
-        {SERVICES.map((service) => (
+        {HOME_SERVICES.map((service) => (
           <a
             key={service.slug}
             href={`/services/${service.slug}`}
-            className="rounded-3xl border border-white/15 bg-white/10 p-6 backdrop-blur-xl transition hover:bg-white/15"
+            className="rounded-2xl border border-white/10 bg-white/5 p-6 transition hover:bg-white/10"
           >
             <h3 className="text-xl font-semibold text-white">{service.name}</h3>
             <p className="mt-3 text-sm text-gray-200">{service.description}</p>
@@ -256,46 +258,32 @@ const Services = () => (
 
 
 
-const Packages = () => (
+const BookingOptions = () => (
   <section id="packages" className="bg-neutral-950 py-16 text-white">
     <div className="mx-auto max-w-7xl px-4 md:px-6">
-      <div className="mb-8 flex items-end justify-between">
-        <h2 className="text-2xl font-semibold sm:text-3xl">Gear and labor</h2>
-        <a href="/packages" className="hidden items-center gap-2 text-sm text-gray-300 hover:text-white sm:flex">
-          See More <ArrowRight className="h-4 w-4" />
-        </a>
-      </div>
-      
-      <p className="mt-2 max-w-2xl text-sm text-gray-300">Useful gear comes after the engineering plan: the system, setup, and operator are matched to the room, schedule, and show flow.</p>
-      <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-3">
-        {PACKAGES.map((p) => (
-          <div
-            key={p.name}
-            className={`relative rounded-3xl border border-white/15 p-6 shadow-2xl backdrop-blur-xl ${
-              p.featured ? "bg-white/20" : "bg-white/10"
-            }`}
-          >
-            {p.featured && (
-              <span className="absolute right-4 top-4 rounded-full border border-white/20 bg-black/60 px-3 py-1 text-xs font-medium text-white backdrop-blur">Most popular</span>
-            )}
-            <h3 className="text-xl font-semibold text-white">{p.name}</h3>
-            {/* <p className="mt-2 text-lg font-medium text-gray-200">Starting at {p.startingAt}</p> */}
-            <ul className="mt-4 space-y-2 text-sm">
-              {p.items.map((f) => (
-                <li key={f} className="flex items-start gap-2">
-                  <span className="mt-1 h-2 w-2 rounded-full bg-white/90" />
-                  <span className="text-gray-200">{f}</span>
-                </li>
-              ))}
-            </ul>
-            <a
-              href="/request-quote"
-              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium text-white backdrop-blur hover:bg-white/20"
-            >
-              Get a Quote <ArrowRight className="h-4 w-4" />
-            </a>
-          </div>
-        ))}
+      <h2 className="text-2xl font-semibold sm:text-3xl">Equipment and crew</h2>
+      <p className="mt-2 max-w-2xl text-sm text-gray-300">
+        Hire me to work with your system, or book equipment and on-site operation together.
+      </p>
+      <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2">
+        <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
+          <h3 className="text-xl font-semibold">Already have equipment?</h3>
+          <p className="mt-3 text-sm text-gray-200">
+            I can join your crew for setup, live mixing, lighting operation, and load-out using your venue or production company’s equipment.
+          </p>
+          <a href="/services/sound-technician" className="mt-5 inline-flex items-center gap-2 text-sm text-white/90">
+            Freelance support <ArrowRight className="h-4 w-4" />
+          </a>
+        </div>
+        <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
+          <h3 className="text-xl font-semibold">Need equipment too?</h3>
+          <p className="mt-3 text-sm text-gray-200">
+            I can bring speakers, microphones, a mixing console, and lighting, with setup and operation included. The equipment is chosen for your event and venue.
+          </p>
+          <a href="/packages" className="mt-5 inline-flex items-center gap-2 text-sm text-white/90">
+            Browse equipment and packages <ArrowRight className="h-4 w-4" />
+          </a>
+        </div>
       </div>
     </div>
   </section>
@@ -404,11 +392,9 @@ export default function Home() {
       "Northern Virginia",
     ],
     serviceType: [
-      "Sound company",
-      "Sound tech",
-      "Sound technician",
-      "Live sound",
-      "Corporate event AV",
+      "Live sound engineering",
+      "Freelance audio technician",
+      "Corporate event audio",
       "Event lighting",
       "Wedding audio",
     ],
@@ -417,15 +403,15 @@ export default function Home() {
   return (
     <div className="bg-black text-white" style={{ marginTop: 'calc(var(--site-nav-height, 4rem) * -1)' }}>
       <SEO
-        title="Sound Company and Sound Tech in Frederick, MD | Waddell Sound & Lights"
-        description="Sound company support, live sound tech labor, corporate AV, event lighting, and select wedding audio in Frederick, MD, Washington, DC, Maryland, and Northern Virginia."
+        title="Live Sound & Event Lighting | Waddell Sound & Lights"
+        description="Live sound engineering, event lighting, and freelance technical support for concerts, corporate events, and private events across DC, Maryland, and Northern Virginia."
         path="/"
       />
       <StructuredData id="home-local-business" data={localBusinessSchema} />
       <main>
         <Hero />
         <About />
-        <Packages />
+        <BookingOptions />
         <WorkGrid />
         <Services />
         <LearnMore />

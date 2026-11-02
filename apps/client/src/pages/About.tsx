@@ -5,8 +5,8 @@ export default function About() {
   return (
     <div className="min-h-screen bg-black text-white">
       <SEO
-        title="About Waddell Sound & Lights | Audio Engineer in Frederick, MD"
-        description={`Learn about ${OWNER_NAME}, a Frederick, MD-based audio engineer serving live shows, corporate events, private events, and select weddings.`}
+        title="About Waddell Sound & Lights"
+        description={`Meet ${OWNER_NAME}, the sound engineer behind Waddell Sound & Lights, providing live audio and lighting for concerts, corporate events, and private events.`}
         path="/about"
       />
       <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
@@ -29,7 +29,7 @@ export default function About() {
               <h1 className="mb-2 text-3xl font-semibold">About Waddell Sound & Lights</h1>
               <p className="mb-5 text-white/80">
                 I’m {OWNER_NAME}. I provide live sound engineering and practical event lighting for
-                Washington, DC, Frederick, MD, and the wider MD/DC/VA region. I handle design,
+                events across DC, Maryland, and Northern Virginia. I handle design,
                 load-in, mixing, show operation, and strike for concerts, corporate events, showcases,
                 private events, and select weddings.
               </p>

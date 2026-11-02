@@ -76,8 +76,8 @@ export default function ContactPage() {
   return (
     <div className="min-h-screen bg-black text-white">
       <SEO
-        title="Contact Waddell Sound & Lights | Event Audio in Frederick, MD"
-        description="Contact Waddell Sound & Lights for live sound engineering, corporate AV, event lighting, and select wedding audio in Frederick, MD, Washington, DC, Maryland, and Virginia."
+        title="Contact Waddell Sound & Lights"
+        description="Get in touch to discuss sound, lighting, equipment, or technical support for your event."
         path="/contact"
       />
       <StructuredData
