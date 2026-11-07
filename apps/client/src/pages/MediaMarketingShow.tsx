@@ -84,8 +84,10 @@ type MarketingJson = Partial<MarketingForm> & {
 type LlmJob = {
   id: string;
   status: "queued" | "running" | "completed" | "failed";
+  target_id?: string | null;
+  input?: { revision_instructions?: string };
   error?: string | null;
-  result?: { event_page?: EventPage } | null;
+  result?: { event_page?: EventPage; social_post?: { id: string; text: string } } | null;
 };
 
 const marketingServiceOptions = ["A1", "A2", "L1", "L2", "Systems Tech", "Full Production"] as const;
@@ -221,6 +223,16 @@ function titleForShow(show: ShowResponse | null) {
   return show?.title || show?.venue_name || show?.location_text || "Untitled show";
 }
 
+function newSocialPostId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  // getRandomValues also works when viewing the app over HTTP on a local network.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function formFromData(show: ShowResponse, page: EventPage | null): MarketingForm {
   const fallbackTitle = titleForShow(show);
   return {
@@ -233,7 +245,7 @@ function formFromData(show: ShowResponse, page: EventPage | null): MarketingForm
     summary: page?.summary ?? "",
     quote_cta: page?.quote_cta ?? "Request a quote for your event",
     media_upload_ids: page?.media_upload_ids ?? [],
-    social_posts: page?.social_posts ?? defaultSocialPosts,
+    social_posts: (page?.social_posts ?? defaultSocialPosts).map((post) => ({ ...post, id: post.id || newSocialPostId() })),
     is_published: Boolean(page?.is_published),
   };
 }
@@ -256,7 +268,7 @@ function cleanSocialPosts(value: unknown): SocialPost[] {
   const posts = value.map((post) => {
     const record = post && typeof post === "object" ? post as Record<string, unknown> : {};
     return {
-      id: typeof record.id === "string" ? record.id : undefined,
+      id: typeof record.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(record.id) ? record.id : newSocialPostId(),
       platform: cleanString(record.platform),
       post_type: cleanString(record.post_type),
       text: cleanString(record.text),
@@ -285,6 +297,13 @@ export default function MediaMarketingShow() {
   const [aiJob, setAiJob] = useState<LlmJob | null>(null);
   const [checkingAi, setCheckingAi] = useState(true);
   const refiningWithAi = startingAi || checkingAi || aiJob?.status === "queued" || aiJob?.status === "running";
+  const [revisionNotes, setRevisionNotes] = useState<Record<string, string>>({});
+  const [revisionJob, setRevisionJob] = useState<LlmJob | null>(null);
+  const [startingRevisionId, setStartingRevisionId] = useState<string | null>(null);
+  const [checkingRevision, setCheckingRevision] = useState(true);
+  const [revisionError, setRevisionError] = useState<{ postId: string; message: string } | null>(null);
+  const revisingSocialPost = Boolean(startingRevisionId) || checkingRevision || revisionJob?.status === "queued" || revisionJob?.status === "running";
+  const marketingBusy = saving || refiningWithAi || unpublishing || revisingSocialPost;
   const [uploading, setUploading] = useState(false);
   const [updatingPublicMediaId, setUpdatingPublicMediaId] = useState<string | null>(null);
   const [updatingSocialMediaId, setUpdatingSocialMediaId] = useState<string | null>(null);
@@ -389,6 +408,72 @@ export default function MediaMarketingShow() {
   }, [id, aiJob, loadData]);
 
   useEffect(() => {
+    if (!id || authLoading || !user) return;
+    let cancelled = false;
+    let timer: number;
+    setCheckingRevision(true);
+    setRevisionJob(null);
+    setRevisionNotes({});
+    setRevisionError(null);
+    async function discover() {
+      try {
+        const res = await fetch(`/api/shows/${id}/event-page/llm-jobs/latest?type=event_page_social_post_revise`, { credentials: "include" });
+        if (!res.ok) throw new Error("status_unavailable");
+        const data = await res.json();
+        if (cancelled) return;
+        const job = data.llm_job as LlmJob | null;
+        if (job?.target_id) {
+          setRevisionJob(job);
+          if (job.status !== "completed" && job.input?.revision_instructions) {
+            setRevisionNotes({ [job.target_id]: job.input.revision_instructions });
+          }
+        }
+        setCheckingRevision(false);
+      } catch {
+        if (!cancelled) timer = window.setTimeout(() => void discover(), 5000);
+      }
+    }
+    void discover();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [id, authLoading, user]);
+
+  useEffect(() => {
+    if (!id || !revisionJob?.target_id || (revisionJob.status !== "queued" && revisionJob.status !== "running")) return;
+    let cancelled = false;
+    let timer: number;
+    const postId = revisionJob.target_id;
+    const jobId = revisionJob.id;
+    async function poll() {
+      try {
+        const res = await fetch(`/api/shows/${id}/event-page/llm-jobs/${jobId}`, { credentials: "include" });
+        if (!res.ok) throw new Error("status_unavailable");
+        const data = await res.json();
+        if (cancelled) return;
+        const job = data.llm_job as LlmJob;
+        if (job.status === "completed") {
+          const revised = job.result?.social_post;
+          if (!revised || revised.id !== postId || typeof revised.text !== "string") throw new Error("result_unavailable");
+          // Update only this caption; keep other edits made while the AI was working.
+          setForm((current) => current ? { ...current, social_posts: current.social_posts.map((post) => post.id === postId ? { ...post, text: revised.text } : post) } : current);
+          setEventPage((current) => current ? { ...current, social_posts: current.social_posts.map((post) => post.id === postId ? { ...post, text: revised.text } : post) } : current);
+          setRevisionNotes((current) => ({ ...current, [postId]: "" }));
+          setRevisionJob(job);
+          return;
+        }
+        if (job.status === "failed") {
+          setRevisionJob(job);
+          return;
+        }
+      } catch {
+        // A revision continues on the server if the connection is interrupted.
+      }
+      if (!cancelled) timer = window.setTimeout(() => void poll(), 3000);
+    }
+    void poll();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [id, revisionJob]);
+
+  useEffect(() => {
     if (!savedMessage) return;
     const timer = window.setTimeout(() => setSavedMessage(null), 3500);
     return () => window.clearTimeout(timer);
@@ -416,7 +501,7 @@ export default function MediaMarketingShow() {
   function addSocialPost() {
     setForm((current) => current ? {
       ...current,
-      social_posts: [...current.social_posts, { platform: "", post_type: "", text: "", photo_ids: [], notes: "" }],
+      social_posts: [...current.social_posts, { id: newSocialPostId(), platform: "", post_type: "", text: "", photo_ids: [], notes: "" }],
     } : current);
   }
 
@@ -637,8 +722,8 @@ export default function MediaMarketingShow() {
     }
   }
 
-  async function saveMarketing(publish = false) {
-    if (!id || !form || refiningWithAi || unpublishing) return;
+  async function saveMarketing(publish = false, forRevision = false) {
+    if (!id || !form || saving || refiningWithAi || unpublishing || (revisingSocialPost && !forRevision)) return;
     if (!form.title.trim()) {
       setError("Marketing headline is required.");
       return;
@@ -689,7 +774,8 @@ export default function MediaMarketingShow() {
         )),
       } : current);
       setForm((current) => current ? formFromData(show as ShowResponse, nextPage) : current);
-      setSavedMessage(publish ? "Marketing saved and published." : "Marketing saved.");
+      if (!forRevision) setSavedMessage(publish ? "Marketing saved and published." : "Marketing saved.");
+      return nextPage;
     } catch {
       setError("Unable to save marketing.");
     } finally {
@@ -697,8 +783,33 @@ export default function MediaMarketingShow() {
     }
   }
 
+  async function reviseSocialPost(post: SocialPost) {
+    if (!id || !post.id || marketingBusy || !post.platform || !post.text.trim()) return;
+    const instructions = (revisionNotes[post.id] || "").trim();
+    if (!instructions) return;
+    setStartingRevisionId(post.id);
+    setRevisionError(null);
+    setRevisionJob(null);
+    try {
+      const page = await saveMarketing(false, true);
+      if (!page) return;
+      if (!page.social_posts.some((savedPost) => savedPost.id === post.id)) throw new Error("Could not save this caption. Please save your marketing changes and try again.");
+      const res = await fetch(`/api/shows/${id}/event-page/social-posts/${post.id}/revise`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revision_instructions: instructions }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status !== 202 || !data.llm_job) throw new Error(data.error ? `Could not revise this post: ${data.error}` : "Could not start this revision. Please try again.");
+      setRevisionJob(data.llm_job as LlmJob);
+    } catch (err) {
+      setRevisionError({ postId: post.id, message: err instanceof Error ? err.message : "Could not start this revision. Please try again." });
+    } finally {
+      setStartingRevisionId(null);
+    }
+  }
+
   async function unpublishMarketing() {
-    if (!id || !eventPage?.is_published || saving || refiningWithAi || unpublishing) return;
+    if (!id || !eventPage?.is_published || marketingBusy) return;
     setUnpublishing(true);
     setError(null);
     setSavedMessage(null);
@@ -722,7 +833,7 @@ export default function MediaMarketingShow() {
   }
 
   async function refineMarketingWithAi() {
-    if (!id || !form || !show || refiningWithAi || unpublishing) return;
+    if (!id || !form || !show || marketingBusy) return;
     if (!form.title.trim()) {
       setError("Add a marketing headline before refining with AI.");
       return;
@@ -811,7 +922,7 @@ export default function MediaMarketingShow() {
                     <button
                       type="button"
                       onClick={() => void unpublishMarketing()}
-                      disabled={saving || refiningWithAi || unpublishing}
+                      disabled={marketingBusy}
                       className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {unpublishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <EyeOff className="h-4 w-4" />}
@@ -822,7 +933,7 @@ export default function MediaMarketingShow() {
                 <button
                   type="button"
                   onClick={() => void saveMarketing(false)}
-                  disabled={saving || refiningWithAi || unpublishing}
+                  disabled={marketingBusy}
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-sm text-white/80 transition hover:border-white/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -831,7 +942,7 @@ export default function MediaMarketingShow() {
                 <button
                   type="button"
                   onClick={() => void saveMarketing(true)}
-                  disabled={saving || refiningWithAi || unpublishing}
+                  disabled={marketingBusy}
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-3 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
@@ -841,7 +952,7 @@ export default function MediaMarketingShow() {
             </div>
 
             {error && (
-              <div className="mb-4 rounded-xl border border-red-500/60 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+              <div role="alert" className="mb-4 rounded-xl border border-red-500/60 bg-red-500/10 px-3 py-2 text-sm text-red-100">
                 {error}
               </div>
             )}
@@ -875,7 +986,7 @@ export default function MediaMarketingShow() {
                       <button
                         type="button"
                         onClick={() => void refineMarketingWithAi()}
-                        disabled={saving || refiningWithAi || unpublishing}
+                        disabled={marketingBusy}
                         className="inline-flex items-center justify-center gap-2 rounded-xl border border-violet-300/30 bg-violet-500/15 px-3 py-2 text-sm font-medium text-violet-100 transition hover:border-violet-200/60 hover:bg-violet-500/25 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {refiningWithAi ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
@@ -895,6 +1006,7 @@ export default function MediaMarketingShow() {
                         <input
                           type="file"
                           accept="application/json,.json"
+                          disabled={marketingBusy}
                           className="sr-only"
                           onChange={(event: ChangeEvent<HTMLInputElement>) => {
                             void importMarketingJson(event.target.files?.[0] ?? null);
@@ -971,14 +1083,14 @@ export default function MediaMarketingShow() {
                   title="Website media order"
                   media={websiteMedia}
                   website
-                  disabled={saving || refiningWithAi || unpublishing}
+                  disabled={marketingBusy}
                   onChange={(ids) => updateForm("media_upload_ids", ids)}
                 />
                 {form.social_posts.length > 0 && (
                   <MediaOrderEditor
                     title="Social media order"
                     media={socialMedia}
-                    disabled={saving || refiningWithAi || unpublishing}
+                    disabled={marketingBusy}
                     onChange={(ids) => setForm((current) => current ? {
                       ...current,
                       social_posts: current.social_posts.map((post) => ({ ...post, photo_ids: ids })),
@@ -992,14 +1104,19 @@ export default function MediaMarketingShow() {
                       <h2 className="text-lg font-semibold">Social Media Copy</h2>
                       <p className="mt-1 text-sm text-white/55">Each post includes approved social media in the order above, up to 10 distinct images or videos.</p>
                     </div>
-                    <button type="button" onClick={addSocialPost} className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 hover:border-white/40 hover:text-white">
+                    <button type="button" onClick={addSocialPost} disabled={marketingBusy} className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 hover:border-white/40 hover:text-white disabled:opacity-50">
                       <Plus className="h-4 w-4" />
                       Add post
                     </button>
                   </div>
-                  <div className="mt-4 space-y-4">
-                    {form.social_posts.map((post, index) => (
-                      <article key={index} className="rounded-xl border border-white/15 bg-black/20 p-3">
+                  {checkingRevision && <p role="status" className="mt-3 text-sm text-white/55">Checking caption revisions…</p>}
+                  <fieldset disabled={marketingBusy} className="mt-4 space-y-4">
+                    {form.social_posts.map((post, index) => {
+                      const postId = post.id || "";
+                      const job = revisionJob?.target_id === postId ? revisionJob : null;
+                      const revising = startingRevisionId === postId || job?.status === "queued" || job?.status === "running";
+                      return (
+                      <article key={post.id || index} className="rounded-xl border border-white/15 bg-black/20 p-3">
                         <div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]">
                           <label className="text-sm text-white/75">
                             Platform
@@ -1040,9 +1157,30 @@ export default function MediaMarketingShow() {
                           Notes
                           <input value={post.notes} onChange={(event) => updateSocialPost(index, { notes: event.target.value })} className={fieldClass()} />
                         </label>
+                        <div className="mt-4 border-t border-white/10 pt-4">
+                          <label className="block text-sm text-white/75">
+                            Revision notes
+                            <textarea value={revisionNotes[postId] || ""} maxLength={800} rows={3} className={fieldClass()}
+                              onChange={(event) => { setRevisionNotes((current) => ({ ...current, [postId]: event.target.value })); setRevisionError(null); }}
+                              placeholder="For example: Make this shorter and warmer, with fewer hashtags." />
+                          </label>
+                          <p className="mt-2 text-xs text-white/50">Your current marketing edits are saved before AI rewrites this caption. Revision notes stay private.</p>
+                          {revising && <p role="status" className="mt-3 text-sm text-violet-100">Revising this caption… You can leave this page and return later; the result is saved automatically.</p>}
+                          {job?.status === "failed" && <p role="alert" className="mt-3 text-sm text-red-100">Caption revision failed{job.error ? `: ${job.error}` : "."} Your caption and revision notes are available to retry.</p>}
+                          {job?.status === "completed" && <p role="status" className="mt-3 text-sm text-green-100">Caption revised and saved. Review the updated copy.</p>}
+                          {revisionError?.postId === postId && <p role="alert" className="mt-3 text-sm text-red-100">{revisionError.message}</p>}
+                          <div className="mt-3 flex justify-end">
+                            <button type="button" onClick={() => void reviseSocialPost(post)}
+                              disabled={!postId || !post.platform || !post.text.trim() || !(revisionNotes[postId] || "").trim()}
+                              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-violet-300/30 bg-violet-500/15 px-3 py-2 text-sm font-medium text-violet-100 transition hover:border-violet-200/60 hover:bg-violet-500/25 disabled:cursor-not-allowed disabled:opacity-50">
+                              {revising ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                              {revising ? "Revising this post..." : "Revise this post"}
+                            </button>
+                          </div>
+                        </div>
                       </article>
-                    ))}
-                  </div>
+                    ); })}
+                  </fieldset>
                 </div>
               </section>
             ) : (
@@ -1076,6 +1214,9 @@ export default function MediaMarketingShow() {
                       {compressingShowMedia ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
                       Compress all
                     </button>
+                    <Link to="/settings?tab=compression" className="inline-flex items-center rounded-xl border border-white/15 px-3 py-2 text-sm text-white/75 hover:border-white/40 hover:text-white">
+                      Compression settings
+                    </Link>
                   </div>
                 </div>
 
@@ -1111,7 +1252,7 @@ export default function MediaMarketingShow() {
                             className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-white/70 transition hover:border-white/35 disabled:opacity-50"
                           >
                             {compressingMediaId === media.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
-                            Compress media
+                            {media.compressed_at || media.compressed_from_media_upload_id ? "Recompress media" : "Compress media"}
                           </button>
                           <button
                             type="button"

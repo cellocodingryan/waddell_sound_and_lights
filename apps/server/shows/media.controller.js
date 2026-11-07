@@ -9,6 +9,8 @@ import multer from "multer";
 import { pool } from "../db/pool.js";
 import { ensureEventPageDraftForShow } from "../event-pages/eventPages.controller.js";
 import { logProcessError, logRequestError } from "../utils/logging.js";
+import { getCompressionSettings } from "../settings/compressionSettings.js";
+import { imageCompressionArgs, buildVideoCompressionArgs } from "./mediaCompression.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,10 +48,6 @@ const mediaCompressionImageCommand = process.env.MEDIA_IMAGE_COMPRESSOR_PATH || 
 const mediaCompressionVideoCommand = process.env.MEDIA_VIDEO_COMPRESSOR_PATH || "ffmpeg";
 const mediaCompressionProbeCommand = process.env.MEDIA_VIDEO_PROBE_PATH || "ffprobe";
 const mediaCompressionMinSavingsBytes = Number(process.env.MEDIA_COMPRESSION_MIN_SAVINGS_BYTES || 1024);
-const configuredImageMaxBytes = Number(process.env.MEDIA_IMAGE_MAX_BYTES);
-const mediaImageMaxBytes = Number.isFinite(configuredImageMaxBytes)
-  ? Math.max(512 * 1024, configuredImageMaxBytes)
-  : 3 * 1024 * 1024;
 const configuredCompressionConcurrency = Number(process.env.MEDIA_COMPRESSION_CONCURRENCY);
 const mediaCompressionConcurrency = Number.isFinite(configuredCompressionConcurrency)
   ? Math.min(4, Math.max(1, configuredCompressionConcurrency))
@@ -698,80 +696,25 @@ function compressedTempPath(filePath) {
   return path.join(parsed.dir, `${parsed.name}.compressed-${Date.now()}-${Math.round(Math.random() * 1e9)}${parsed.ext}`);
 }
 
-const imageCompressionProfiles = [
-  { maxDimension: 2560, quality: 86 },
-  { maxDimension: 2400, quality: 84 },
-  { maxDimension: 2200, quality: 82 },
-  { maxDimension: 1920, quality: 80 },
-  { maxDimension: 1600, quality: 78 },
-  { maxDimension: 1400, quality: 76 },
-  { maxDimension: 1280, quality: 74 },
-  { maxDimension: 1080, quality: 72 },
-];
-
-function isJpegImagePath(filePath) {
-  return /\.(jpe?g)$/i.test(filePath);
-}
-
-function imageCompressionArgs(inputPath, outputPath, profile) {
-  const args = [
-    inputPath,
-    "-auto-orient",
-    "-strip",
-    "-resize",
-    `${profile.maxDimension}x${profile.maxDimension}>`,
-    "-colorspace",
-    "sRGB",
-    "-sampling-factor",
-    "4:2:0",
-    "-quality",
-    String(profile.quality),
-  ];
-
-  if (isJpegImagePath(outputPath)) {
-    args.push(
-      "-interlace",
-      "Plane",
-      "-define",
-      `jpeg:extent=${Math.ceil(mediaImageMaxBytes / 1024)}KB`
-    );
-  }
-
-  args.push(outputPath);
-  return args;
-}
-
-async function compressImageFile(inputPath) {
-  let best = null;
-
-  for (const profile of imageCompressionProfiles) {
-    const outputPath = compressedTempPath(inputPath);
+async function compressImageFile(inputPath, settings) {
+  const outputPath = compressedTempPath(inputPath);
+  try {
     await runCompressionCommand(
       "image",
       mediaCompressionImageCommand,
-      imageCompressionArgs(inputPath, outputPath, profile),
+      imageCompressionArgs(inputPath, outputPath, settings),
       {
         timeout: 5 * 60 * 1000,
         maxBuffer: 1024 * 1024 * 4,
       },
-      { profile }
+      { quality: settings.image_quality, max_dimension: settings.image_max_dimension }
     );
-
     const stat = await fsp.stat(outputPath);
-    if (stat.size <= mediaImageMaxBytes) {
-      if (best) await removeFileIfPresent(best.path);
-      return { path: outputPath, stat, profile };
-    }
-
-    if (!best || stat.size < best.stat.size) {
-      if (best) await removeFileIfPresent(best.path);
-      best = { path: outputPath, stat, profile };
-    } else {
-      await removeFileIfPresent(outputPath);
-    }
+    return { path: outputPath, stat };
+  } catch (err) {
+    await removeFileIfPresent(outputPath);
+    throw err;
   }
-
-  return best;
 }
 
 async function videoMetadata(inputPath, context = {}) {
@@ -818,83 +761,20 @@ function isHdrVideoMetadata(metadata) {
     || pixelFormat.includes("p12");
 }
 
-function sdrVideoFilter() {
-  return "scale=min(1920\\,iw):-2,format=yuv420p";
-}
-
-function hdrToSdrVideoFilter() {
-  return [
-    "zscale=t=linear:npl=100",
-    "format=gbrpf32le",
-    "zscale=p=bt709",
-    "tonemap=hable:desat=0",
-    "zscale=t=bt709:m=bt709:r=tv",
-    "scale=min(1920\\,iw):-2",
-    "format=yuv420p",
-  ].join(",");
-}
-
-async function videoCompressionArgs(inputPath, outputPath, row) {
+async function videoCompressionArgs(inputPath, outputPath, row, settings) {
   const ext = path.extname(row.original_filename || row.filename || "").toLowerCase();
   const metadata = await videoMetadata(inputPath, {
     media_id: row.id,
     show_id: row.show_id,
     original_filename: row.original_filename || row.filename,
   });
-  const videoFilter = isHdrVideoMetadata(metadata) ? hdrToSdrVideoFilter() : sdrVideoFilter();
-
-  if (ext === ".webm" || String(row.mime_type || "").toLowerCase() === "video/webm") {
-    return [
-      "-y",
-      "-i",
-      inputPath,
-      "-map",
-      "0:v:0",
-      "-map",
-      "0:a?",
-      "-vf",
-      videoFilter,
-      "-c:v",
-      "libvpx-vp9",
-      "-b:v",
-      "0",
-      "-crf",
-      "30",
-      "-c:a",
-      "libopus",
-      "-b:a",
-      "160k",
-      outputPath,
-    ];
-  }
-
-  return [
-    "-y",
-    "-i",
-    inputPath,
-    "-map",
-    "0:v:0",
-    "-map",
-    "0:a?",
-    "-vf",
-    videoFilter,
-    "-c:v",
-    "libx264",
-    "-preset",
-    "medium",
-    "-crf",
-    "20",
-    "-c:a",
-    "aac",
-    "-b:a",
-    "192k",
-    "-movflags",
-    "+faststart",
-    outputPath,
-  ];
+  return buildVideoCompressionArgs(inputPath, outputPath, settings, {
+    webm: ext === ".webm" || String(row.mime_type || "").toLowerCase() === "video/webm",
+    hdr: isHdrVideoMetadata(metadata),
+  });
 }
 
-async function replaceMediaFileWithCompressedVersion(row) {
+async function replaceMediaFileWithCompressedVersion(row, settings) {
   const sourceRow = await sourceMediaRowForCompression(row);
 
   if (!shouldCompressMedia(sourceRow)) {
@@ -950,13 +830,13 @@ async function replaceMediaFileWithCompressedVersion(row) {
   try {
     let compressedStat;
     if (isImage) {
-      const compressed = await compressImageFile(filePath);
+      const compressed = await compressImageFile(filePath, settings);
       if (!compressed) throw new Error("image_compression_failed");
       compressedPath = compressed.path;
       compressedStat = compressed.stat;
     } else {
       compressedPath = compressedTempPath(filePath);
-      const args = await videoCompressionArgs(filePath, compressedPath, sourceRow);
+      const args = await videoCompressionArgs(filePath, compressedPath, sourceRow, settings);
       await runCompressionCommand(
         "video",
         mediaCompressionVideoCommand,
@@ -973,8 +853,9 @@ async function replaceMediaFileWithCompressedVersion(row) {
     }
 
     const savedBytes = originalStat.size - compressedStat.size;
+    let existingVariant = await selectCompressedVariant(sourceRow.id);
 
-    if (savedBytes < mediaCompressionMinSavingsBytes) {
+    if (!existingVariant && savedBytes < mediaCompressionMinSavingsBytes) {
       await removeFileIfPresent(compressedPath);
       return {
         id: sourceRow.id,
@@ -994,7 +875,6 @@ async function replaceMediaFileWithCompressedVersion(row) {
       };
     }
 
-    let existingVariant = await selectCompressedVariant(sourceRow.id);
     const compressedDisplayName = compressedOriginalName(sourceRow.original_filename || sourceRow.filename);
     if (existingVariant && existingVariant.original_filename !== compressedDisplayName) {
       const renamedResult = await pool.query(
@@ -1006,25 +886,8 @@ async function replaceMediaFileWithCompressedVersion(row) {
     let resultRow;
 
     if (existingVariant) {
-      const existingSize = Number(existingVariant.byte_size ?? 0);
-      if (existingSize > 0 && existingSize <= compressedStat.size) {
-        await removeFileIfPresent(compressedPath);
-        compressedPath = null;
-        return {
-          id: sourceRow.id,
-          show_id: sourceRow.show_id,
-          original_filename: sourceRow.original_filename || sourceRow.filename,
-          mime_type: sourceRow.mime_type || "application/octet-stream",
-          status: "skipped",
-          reason: "existing_compressed_variant_smaller",
-          original_byte_size: originalStat.size,
-          compressed_byte_size: existingSize,
-          saved_bytes: Math.max(0, originalStat.size - existingSize),
-          media: mediaShape(existingVariant),
-        };
-      }
-
-      await removeMediaRowFile(existingVariant);
+      // A higher-quality replacement may be larger. Keep the original and replace
+      // the existing display file atomically without deleting it first.
       await fsp.rename(compressedPath, mediaFilePath(existingVariant));
       compressedPath = null;
       const updateResult = await pool.query(
@@ -1126,7 +989,7 @@ async function replaceMediaFileWithCompressedVersion(row) {
       reason: null,
       original_byte_size: originalStat.size,
       compressed_byte_size: compressedStat.size,
-      saved_bytes: savedBytes,
+      saved_bytes: Math.max(0, savedBytes),
       media: resultRow ? mediaShape(resultRow) : null,
     };
   } catch (err) {
@@ -1251,9 +1114,10 @@ async function respondIfCompressionToolsMissing(res, rows) {
 }
 
 async function compressMediaRows(rows) {
+  const settings = await getCompressionSettings();
   const results = [];
   for (const row of rows) {
-    results.push(await replaceMediaFileWithCompressedVersion(row));
+    results.push(await replaceMediaFileWithCompressedVersion(row, settings));
   }
 
   return {
@@ -1274,6 +1138,7 @@ function compressionJobShape(job) {
     status: job.status,
     total: job.total,
     completed: job.completed,
+    settings: job.settings,
     media_ids: job.media_ids,
     current_media: job.current_media ?? null,
     queue_position: job.status === "queued" ? compressionJobQueue.indexOf(job.id) + 1 : null,
@@ -1324,6 +1189,7 @@ async function runCompressionJob(job) {
     job_id: job.id,
     total: job.total,
     media_ids: job.media_ids,
+    settings: job.settings,
   });
   rows.forEach((row) => mediaCompressionStatuses.set(compressionSourceMediaId(row), "started"));
 
@@ -1341,7 +1207,7 @@ async function runCompressionJob(job) {
         job_id: job.id,
         ...job.current_media,
       });
-      const result = await replaceMediaFileWithCompressedVersion(row);
+      const result = await replaceMediaFileWithCompressedVersion(row, job.settings);
       const status = result.status === "failed" ? "failed" : "finished";
       mediaCompressionStatuses.set(compressionSourceMediaId(row), status);
       if (result.media) result.media.compression_status = status;
@@ -1425,7 +1291,9 @@ function compressionSourceMediaId(row) {
   return row.compressed_from_media_upload_id || row.id;
 }
 
-function startCompressionJob(rows, { force = false } = {}) {
+async function startCompressionJob(rows, { force = false } = {}) {
+  // Freeze the saved settings for this job so every file uses the same quality.
+  const settings = await getCompressionSettings();
   pruneCompressionJobs();
   const compressibleRows = rows.filter((row) => (
     shouldCompressMedia(row)
@@ -1448,6 +1316,7 @@ function startCompressionJob(rows, { force = false } = {}) {
     error: null,
     current_media: null,
     rows: compressibleRows,
+    settings,
   };
   compressionJobs.set(job.id, job);
   compressionJobQueue.push(job.id);
@@ -2088,7 +1957,7 @@ export async function compressAllShowMedia(req, res) {
     const rows = await selectMediaRowsForCompression({ excludeCompressed: true });
     if (await respondIfCompressionToolsMissing(res, rows)) return;
 
-    const job = startCompressionJob(rows);
+    const job = await startCompressionJob(rows);
     return res.status(202).json({ compression_job: compressionJobShape(job) });
   } catch (err) {
     logRequestError(req, err, "Compressing all show media failed");
@@ -2117,7 +1986,7 @@ export async function compressShowMedia(req, res) {
     const rows = await selectMediaRowsForCompression({ showId, excludeCompressed: true });
     if (await respondIfCompressionToolsMissing(res, rows)) return;
 
-    const job = startCompressionJob(rows, { force: true });
+    const job = await startCompressionJob(rows, { force: true });
     return res.status(202).json({ compression_job: compressionJobShape(job) });
   } catch (err) {
     logRequestError(req, err, "Compressing show media failed");
@@ -2137,7 +2006,7 @@ export async function compressSingleShowMedia(req, res) {
     if (rows.length === 0) return res.status(404).json({ error: "not_found" });
     if (await respondIfCompressionToolsMissing(res, rows)) return;
 
-    const job = startCompressionJob(rows);
+    const job = await startCompressionJob(rows, { force: true });
     return res.status(202).json({ compression_job: compressionJobShape(job) });
   } catch (err) {
     logRequestError(req, err, "Compressing single show media failed");

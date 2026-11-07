@@ -1,5 +1,5 @@
 import { sendChatCompletion } from "../llm/chatCompletion.js";
-import { buildPromptMessages } from "../llm/promptTemplates.js";
+import { buildConfiguredPromptMessages } from "../settings/promptSettings.js";
 import path from "path";
 import fsp from "fs/promises";
 import { fileURLToPath } from "url";
@@ -570,7 +570,7 @@ async function draftEventPageFromContext(context) {
       model: await eventPagesLlmModel(),
       temperature: 0.3,
       max_tokens: 850,
-      messages: buildPromptMessages("eventPageDraft", {
+      messages: await buildConfiguredPromptMessages("eventPageDraft", {
         show_context: context,
       }),
     });
@@ -613,7 +613,7 @@ async function draftSocialPostsWithAi({ page }) {
       model: await eventPagesLlmModel(),
       temperature: 0.4,
       max_tokens: 1800,
-      messages: buildPromptMessages("socialPostsDraft", {
+      messages: await buildConfiguredPromptMessages("socialPostsDraft", {
         output_schema: template,
         event_page: {
           title: cleanText(page?.title, 180),
@@ -660,7 +660,7 @@ async function polishEventPageCopy(payload) {
     workflow: "eventPageRefinement",
     temperature: 0.35,
     max_tokens: 850,
-    messages: buildPromptMessages("eventPageRefinement", {
+    messages: await buildConfiguredPromptMessages("eventPageRefinement", {
       draft_fields: {
         title: cleanText(payload.title, 180),
         event_type: cleanText(payload.event_type, 90),
@@ -705,7 +705,7 @@ async function reviseSocialPostCopy({ page, post, revisionInstructions }) {
     workflow: "socialPostRevision",
     temperature: 0.35,
     max_tokens: 650,
-    messages: buildPromptMessages("socialPostRevision", {
+    messages: await buildConfiguredPromptMessages("socialPostRevision", {
       event_page: {
         title: cleanText(page?.title, 180),
         event_type: cleanText(page?.event_type, 90),

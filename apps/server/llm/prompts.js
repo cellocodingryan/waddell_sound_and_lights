@@ -1,4 +1,5 @@
-// All AI prompt wording lives here. Edit system/user text and use {{variable_name}}
+// Built-in AI prompt wording lives here; Settings → AI prompts can override it.
+// Edit system/user text and use {{variable_name}}
 // to insert data documented in variables. See prompts.md for examples and editing rules.
 export const PROMPTS = {
   // Create the initial event page from structured show data.

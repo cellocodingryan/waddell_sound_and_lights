@@ -31,6 +31,8 @@ import { useAuth } from "../AuthContext";
 import InventoryRelationsEditor, { type InventoryRelationForm } from "../components/InventoryRelationsEditor";
 import InventoryVerificationModal from "../components/InventoryVerificationModal";
 import BallparkQuoteSettings from "../components/BallparkQuoteSettings";
+import AiPromptSettings from "../components/AiPromptSettings";
+import CompressionSettings from "../components/CompressionSettings";
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
 import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../utils/inventory";
 
@@ -47,7 +49,7 @@ type LlmWorkflowSetting = {
   model: string;
 };
 
-type SettingsTab = "integrations" | "llm" | "ballpark" | "show-parameters" | "labor-rates" | "inventory" | "containers" | "packages" | "venues" | "clients";
+type SettingsTab = "integrations" | "llm" | "prompts" | "compression" | "ballpark" | "show-parameters" | "labor-rates" | "inventory" | "containers" | "packages" | "venues" | "clients";
 
 type LaborRate = {
   id: string;
@@ -808,7 +810,8 @@ export default function SettingsPage() {
   const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [syncingShows, setSyncingShows] = useState(false);
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() => searchParams.get("tab") === "ballpark" ? "ballpark" : "integrations");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => searchParams.get("tab") === "compression" ? "compression" : searchParams.get("tab") === "prompts" ? "prompts" : searchParams.get("tab") === "ballpark" ? "ballpark" : "integrations");
+  const [promptEditorOpened, setPromptEditorOpened] = useState(activeTab === "prompts");
   const [llmWorkflows, setLlmWorkflows] = useState<LlmWorkflowSetting[]>([]);
   const [llmAvailableModels, setLlmAvailableModels] = useState<string[]>([]);
   const [llmModelsBaseUrl, setLlmModelsBaseUrl] = useState("");
@@ -2957,6 +2960,23 @@ export default function SettingsPage() {
           </button>
           <button
             type="button"
+            onClick={() => { setPromptEditorOpened(true); setActiveTab("prompts"); }}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
+              activeTab === "prompts"
+                ? "border-white/30 bg-white text-black"
+                : "border-white/15 bg-white/10 text-white/75 hover:text-white"
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            AI prompts
+          </button>
+          <button type="button" onClick={() => setActiveTab("compression")}
+            className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${activeTab === "compression" ? "border-white/30 bg-white text-black" : "border-white/15 bg-white/10 text-white/75 hover:text-white"}`}>
+            <SlidersHorizontal className="h-4 w-4" />
+            Media compression
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("labor-rates")}
             className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${
               activeTab === "labor-rates"
@@ -3179,6 +3199,9 @@ export default function SettingsPage() {
           </div>
         </section>
         )}
+
+        {promptEditorOpened && <div hidden={activeTab !== "prompts"}><AiPromptSettings /></div>}
+        {activeTab === "compression" && <CompressionSettings />}
 
         {activeTab === "llm" && (
           <section className="overflow-hidden rounded-2xl border border-white/15 bg-white/10">

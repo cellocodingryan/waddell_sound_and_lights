@@ -1,5 +1,5 @@
 import { sendChatCompletion } from "../llm/chatCompletion.js";
-import { buildPromptMessages } from "../llm/promptTemplates.js";
+import { buildConfiguredPromptMessages } from "../settings/promptSettings.js";
 // src/api/quotes.controller.js
 import { execFile } from "child_process";
 import { readFileSync } from "fs";
@@ -465,7 +465,7 @@ async function matchVenueWithLlm(locationText, possibleVenues = [], model = null
     model: selectedModel,
     temperature: 0,
     max_tokens: 250,
-    messages: buildPromptMessages("venueMatch", {
+    messages: await buildConfiguredPromptMessages("venueMatch", {
       venue_text: venueText,
       possible_venues: possibleVenues.map((venue) => ({
         venue_id: venue.id,
@@ -3944,7 +3944,7 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
       model,
       temperature: 0,
       max_tokens: 2500,
-      messages: buildPromptMessages("quoteParse", {
+      messages: await buildConfiguredPromptMessages("quoteParse", {
         current_date: now.toISOString(),
         possible_venues: possibleVenues,
         possible_labor_rates: laborRates,
@@ -4108,7 +4108,7 @@ export async function parseShowUpdateDescription(req, res) {
       model,
       temperature: 0,
       max_tokens: 700,
-      messages: buildPromptMessages("showUpdate", {
+      messages: await buildConfiguredPromptMessages("showUpdate", {
         current_date: now.toISOString(),
         show_context: showContext,
         description,

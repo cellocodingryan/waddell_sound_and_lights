@@ -82,6 +82,141 @@ test("social post types follow the selected platform", async ({ page }) => {
   await expect(newPost.getByRole("combobox", { name: "Post type", exact: true })).toHaveValue("Photo album");
 });
 
+test("single-caption revision saves current edits first and preserves other edits when the AI finishes", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  let draft = {
+    id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: ["A1"],
+    social_posts: [
+      { id: postId, platform: "Instagram", post_type: "Feed caption", text: "Original caption", photo_ids: [], notes: "Instagram notes" },
+      { id: "22222222-2222-4222-8222-222222222222", platform: "Facebook", post_type: "Page post", text: "Keep this Facebook caption", photo_ids: [], notes: "" },
+    ],
+  };
+  let completed = false;
+  let saves = 0;
+  let revisions = 0;
+  const job = () => ({ id: "revision_job", target_id: postId, status: completed ? "completed" : "running", result: completed ? { social_post: { id: postId, text: "Revised Instagram caption" } } : null });
+  await page.route("**/api/shows/show_test/event-page", async (route) => {
+    if (route.request().method() === "PUT") { saves += 1; draft = { ...draft, ...route.request().postDataJSON() }; }
+    await route.fulfill({ json: { event_page: draft } });
+  });
+  await page.route(`**/api/shows/show_test/event-page/social-posts/${postId}/revise`, async (route) => {
+    revisions += 1;
+    expect(saves).toBe(1);
+    expect(draft.title).toBe("Edited headline before revision");
+    expect(draft.social_posts[0].text).toBe("My edited Instagram caption");
+    expect(route.request().postDataJSON()).toEqual({ revision_instructions: "Make this warmer and shorter." });
+    await route.fulfill({ status: 202, json: { llm_job: job() } });
+  });
+  await page.route("**/api/shows/show_test/event-page/llm-jobs/revision_job", (route) => route.fulfill({ json: { llm_job: job() } }));
+  await page.reload();
+  const post = page.locator("article").filter({ has: page.getByRole("combobox", { name: "Platform", exact: true }) }).first();
+  const headline = page.getByRole("textbox", { name: "Marketing headline", exact: true });
+  await headline.fill("Edited headline before revision");
+  await post.getByRole("textbox", { name: "Post copy", exact: true }).fill("My edited Instagram caption");
+  await expect(post.getByRole("button", { name: "Revise this post", exact: true })).toBeDisabled();
+  await post.getByRole("textbox", { name: "Revision notes", exact: true }).fill("Make this warmer and shorter.");
+  await post.getByRole("button", { name: "Revise this post", exact: true }).click();
+  await expect(post.getByRole("status")).toContainText("Revising this caption");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Refine with AI", exact: true })).toBeDisabled();
+  await expect(post.getByRole("textbox", { name: "Post copy", exact: true })).toBeDisabled();
+  await headline.fill("New unsaved headline while AI works");
+  completed = true;
+  await expect(post.getByRole("textbox", { name: "Post copy", exact: true })).toHaveValue("Revised Instagram caption", { timeout: 10000 });
+  await expect(headline).toHaveValue("New unsaved headline while AI works");
+  await expect(page.getByRole("textbox", { name: "Post copy", exact: true }).nth(1)).toHaveValue("Keep this Facebook caption");
+  await expect(post.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("Instagram notes");
+  await expect(post.getByRole("textbox", { name: "Revision notes", exact: true })).toHaveValue("");
+  await expect(post.getByRole("status")).toHaveText("Caption revised and saved. Review the updated copy.");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  expect(revisions).toBe(1);
+});
+
+test("caption revision reconnects after leaving and does not overwrite later manual edits on reload", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  let complete = false;
+  const post = { id: postId, platform: "Instagram", post_type: "Feed caption", text: "Original caption", photo_ids: [], notes: "" };
+  const job = () => ({ id: "revision_job", target_id: postId, status: complete ? "completed" : "running", input: { revision_instructions: "Make it shorter." }, result: complete ? { social_post: { id: postId, text: "Short caption" } } : null });
+  await page.route("**/api/shows/show_test/event-page", (route) => route.fulfill({ json: { event_page: {
+    id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: ["A1"], social_posts: [post],
+  } } }));
+  await page.route("**/api/shows/show_test/event-page/llm-jobs/**", (route) => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: { llm_job: url.searchParams.get("type") === "event_page_finalize" ? null : job() } });
+  });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Revising this post...", exact: true })).toBeDisabled();
+  await page.goto("/media-marketing");
+  await page.goto("/media-marketing/shows/show_test");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: "Revision notes", exact: true })).toHaveValue("Make it shorter.");
+  complete = true;
+  post.text = "Short caption";
+  await expect(page.getByRole("textbox", { name: "Post copy", exact: true })).toHaveValue("Short caption", { timeout: 10000 });
+  post.text = "Later manual caption";
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Post copy", exact: true })).toHaveValue("Later manual caption");
+});
+
+test("new unsaved captions can be revised when randomUUID is unavailable on a local network", async ({ page }) => {
+  await page.addInitScript(() => { Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined, configurable: true }); });
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  let saved: Record<string, unknown> = {};
+  let postId = "";
+  await page.route("**/api/shows/show_test/event-page", async (route) => {
+    if (route.request().method() === "PUT") saved = route.request().postDataJSON();
+    await route.fulfill({ json: { event_page: { ...saved, id: "page_test" } } });
+  });
+  await page.route("**/api/shows/show_test/event-page/social-posts/*/revise", async (route) => {
+    postId = route.request().url().split("/").at(-2)!;
+    expect(postId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect((saved.social_posts as { id: string; text: string }[]).find((post) => post.id === postId)?.text).toBe("My new caption");
+    await route.fulfill({ status: 202, json: { llm_job: { id: "new_post_revision", target_id: postId, status: "queued" } } });
+  });
+  await page.route("**/api/shows/show_test/event-page/llm-jobs/new_post_revision", (route) => route.fulfill({ json: {
+    llm_job: { id: "new_post_revision", target_id: postId, status: "completed", result: { social_post: { id: postId, text: "Improved new caption" } } },
+  } }));
+  await page.getByRole("button", { name: "Add post", exact: true }).click();
+  const post = page.locator("article").filter({ has: page.getByRole("combobox", { name: "Platform", exact: true }) }).last();
+  await post.getByRole("combobox", { name: "Platform", exact: true }).selectOption("Threads");
+  await post.getByRole("textbox", { name: "Post copy", exact: true }).fill("My new caption");
+  await post.getByRole("textbox", { name: "Revision notes", exact: true }).fill("Make it warmer.");
+  await post.getByRole("button", { name: "Revise this post", exact: true }).click();
+  await expect(post.getByRole("textbox", { name: "Post copy", exact: true })).toHaveValue("Improved new caption");
+});
+
+test("caption revision failures keep the caption and revision notes available to retry", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  let draft = { id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: ["A1"], social_posts: [{ id: postId, platform: "Instagram", post_type: "Feed caption", text: "Keep my caption", photo_ids: [], notes: "" }] };
+  let attempts = 0;
+  await page.route("**/api/shows/show_test/event-page", async (route) => {
+    if (route.request().method() === "PUT") draft = { ...draft, ...route.request().postDataJSON() };
+    await route.fulfill({ json: { event_page: draft } });
+  });
+  await page.route(`**/api/shows/show_test/event-page/social-posts/${postId}/revise`, async (route) => {
+    attempts += 1;
+    if (attempts === 1) await route.fulfill({ status: 500, json: { error: "server_error" } });
+    else await route.fulfill({ status: 202, json: { llm_job: { id: "failed_revision", target_id: postId, status: "queued" } } });
+  });
+  await page.route("**/api/shows/show_test/event-page/llm-jobs/failed_revision", (route) => route.fulfill({ json: { llm_job: { id: "failed_revision", target_id: postId, status: "failed", error: "AI server returned HTTP 503: Model is not loaded" } } }));
+  await page.reload();
+  const notes = page.getByRole("textbox", { name: "Revision notes", exact: true });
+  const revise = page.getByRole("button", { name: "Revise this post", exact: true });
+  await notes.fill("Keep this short.");
+  await revise.click();
+  await expect(page.getByRole("alert")).toContainText("Could not revise this post");
+  await expect(revise).toBeEnabled();
+  await expect(notes).toHaveValue("Keep this short.");
+  await revise.click();
+  await expect(page.getByRole("alert")).toContainText("Model is not loaded");
+  await expect(page.getByRole("textbox", { name: "Post copy", exact: true })).toHaveValue("Keep my caption");
+  await expect(notes).toHaveValue("Keep this short.");
+  await expect(revise).toBeEnabled();
+});
+
 test("private AI instructions save without updating importance", async ({ page }) => {
   await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
   await expect(page.getByRole("combobox", { name: "Importance", exact: true })).toHaveCount(0);

@@ -27,7 +27,7 @@ export function renderPromptTemplate(template, variables, name = "template") {
   });
 }
 
-export function buildPromptMessages(name, variables = {}) {
+export function buildPromptMessages(name, variables = {}, templates = PROMPTS[name]) {
   if (!Object.hasOwn(PROMPTS, name)) throw new Error(`Unknown AI prompt: "${name}".`);
   const prompt = PROMPTS[name];
   for (const variable of Object.keys(variables)) {
@@ -38,7 +38,7 @@ export function buildPromptMessages(name, variables = {}) {
   const values = { ...(prompt.outputSchema ? { output_schema: prompt.outputSchema } : {}), ...variables };
   return ["system", "user"].map((role) => ({
     role,
-    content: renderPromptTemplate(prompt[role], values, name),
+    content: renderPromptTemplate(templates[role], values, name),
   }));
 }
 

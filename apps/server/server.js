@@ -182,6 +182,11 @@ app.get("/api-docs", (_req, res) => {
 app.use(express.static(dist, { index: false }));
 app.use(recordUnknownPathProbe);
 
+// Unmatched API requests must not fall through to the HTML application shell.
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "api_not_found", message: "This API endpoint is not available." });
+});
+
 app.get('/{*splat}', (_req, res) => {
   res.sendFile(path.join(__dirname, 'client/dist', 'index.html'));
 });

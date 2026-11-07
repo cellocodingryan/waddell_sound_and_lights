@@ -40,6 +40,7 @@ export async function listMarketingPlatforms(req, res) {
       join shows s on s.id = ep.show_id
       where nullif(btrim(esp.body), '') is not null
         and nullif(btrim(esp.platform), '') is not null
+        and ep.is_published = true
         and s.deleted_at is null
       order by esp.platform
     `);
@@ -85,6 +86,7 @@ export async function listMarketingShows(req, res) {
         and mu.show_id = s.id
         and mu.is_social_approved = true
       where nullif(btrim(esp.body), '') is not null
+        and ep.is_published = true
         and s.deleted_at is null
         and ($1::text[] = '{}'::text[] or lower(esp.platform) = any($1::text[]))
       order by ep.updated_at desc, s.id, esp.sort_order, esp.created_at, espm.sort_order, mu.uploaded_at
@@ -188,7 +190,10 @@ export async function serveMarketingMedia(req, res) {
           select 1
           from event_pages ep
           join event_page_social_posts esp on esp.event_page_id = ep.id
+          join shows s on s.id = ep.show_id
           where ep.show_id = $1
+            and ep.is_published = true
+            and s.deleted_at is null
             and nullif(btrim(esp.body), '') is not null
         )
       limit 1
