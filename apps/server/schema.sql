@@ -717,6 +717,30 @@ create index if not exists media_uploads_venue_idx
 create index if not exists media_uploads_show_idx
   on media_uploads(show_id);
 
+-- Each email signs its immutable contract snapshot, independently of later show edits.
+create table if not exists contract_signing_requests (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+  recipient_user_id uuid references users(id) on delete set null,
+  recipient_name text not null,
+  recipient_email text not null,
+  token_hash text not null unique,
+  document_snapshot jsonb not null,
+  original_pdf bytea not null,
+  original_sha256 text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default (now() + interval '30 days'),
+  revoked_at timestamptz,
+  signed_at timestamptz,
+  signature jsonb,
+  signer_ip text,
+  signer_user_agent text,
+  signed_media_upload_id uuid references media_uploads(id) on delete set null,
+  signed_sha256 text
+);
+
+create index if not exists contract_signing_requests_show_idx on contract_signing_requests(show_id);
+
 create unique index if not exists media_uploads_compressed_variant_unique_idx
   on media_uploads(compressed_from_media_upload_id)
   where compressed_from_media_upload_id is not null;

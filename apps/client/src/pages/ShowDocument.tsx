@@ -789,6 +789,9 @@ export default function ShowDocumentPage() {
               </button>
             </div>
 
+            {document?.type === "contract" && (
+              <p className="text-xs text-white/65">Contract emails include the PDF and a unique online signing link. Signed contracts are saved in the show’s Media section.</p>
+            )}
             {document && documentRecipients.length === 0 && (
               <div className="text-xs text-amber-200">Add a client email before sending.</div>
             )}

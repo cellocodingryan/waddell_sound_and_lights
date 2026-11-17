@@ -20,6 +20,7 @@ import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCale
 import { findInventoryStockConflicts, resolveShowInventory } from "../inventory/inventoryMath.js";
 import { getDocumentDisplayLines } from "../shows/documentLines.js";
 import { normalizeQuoteSchedule } from "./quoteSchedule.js";
+import { contractSigning, signatureDrawingDataUrl } from "../shows/contractSigning.js";
 
 const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
@@ -1678,7 +1679,7 @@ function firstNameForGreeting(value) {
   return withoutEmailSuffix.split(/\s+/)[0] || "";
 }
 
-function documentEmailContent(document, recipient = null) {
+function documentEmailContent(document, recipient = null, signingUrl = null) {
   const label = documentTypeLabel(document.type);
   const subject = `${formatScheduledType(label)} ${document.number} from Waddell Sound and Lights`;
   const greetingName = firstNameForGreeting(recipient?.name || document.client.person_name || document.client.name) || "there";
@@ -1695,6 +1696,7 @@ function documentEmailContent(document, recipient = null) {
     `Hi ${greetingName},`,
     "",
     bodyText,
+    signingUrl ? `Sign online: ${signingUrl}\nYou can type or draw your signature online, or sign and return the attached PDF. The online link expires in 30 days.` : "",
     "",
     closingText,
     DOCUMENT_SENDER_NAME,
@@ -1706,6 +1708,7 @@ function documentEmailContent(document, recipient = null) {
       <p style="margin: 0 0 16px;">
         ${escapeHtml(bodyText)}
       </p>
+      ${signingUrl ? `<p style="margin: 0 0 16px;"><a href="${escapeHtml(signingUrl)}">Sign contract online</a><br>You can type or draw your signature online, or sign and return the attached PDF. The online link expires in 30 days.</p>` : ""}
       <p style="margin: 0 0 16px;">${escapeHtml(closingText)}</p>
       <p style="margin: 0 0 16px;">${escapeHtml(DOCUMENT_SENDER_NAME)}</p>
       <p style="margin: 0;">Waddell Sound and Lights</p>
@@ -1841,11 +1844,14 @@ export function documentHtml(document) {
       <ul>${document.payment_methods.map((method) => `<li>${escapeHtml(method)}</li>`).join("")}</ul>
     </div>
   ` : "";
+  const clientSignature = document.client_signature;
+  const signatureDate = clientSignature ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" }).format(new Date(clientSignature.signed_at)) : "";
   const contractSignature = document.type === "contract" ? `
     <section class="signatures keep">
       <div><span class="signature-line">${document.company.signature_image_data_url ? `<img class="signature-image" src="${escapeHtml(document.company.signature_image_data_url)}" alt="${escapeHtml(DOCUMENT_SENDER_NAME)} signature">` : ""}</span><strong>${escapeHtml(DOCUMENT_SENDER_NAME)}</strong><span class="date-line">${escapeHtml(formatDocumentDate(document.issue_date))}</span><small>Date</small></div>
-      <div><span></span><strong>${escapeHtml(document.client.name)}</strong><span></span><small>Date</small></div>
+      <div><span class="signature-line">${clientSignature ? (clientSignature.method === "drawn" ? `<img class="signature-image" src="${signatureDrawingDataUrl(clientSignature)}" alt="Client signature">` : `<em class="typed-signature">${escapeHtml(clientSignature.name)}</em>`) : ""}</span><strong>${escapeHtml(clientSignature?.name || document.client.name)}</strong><span class="date-line">${escapeHtml(signatureDate)}</span><small>Date</small></div>
     </section>
+    ${clientSignature ? `<section class="signature-record keep"><strong>Electronic signature record</strong><p>Signed by ${escapeHtml(clientSignature.name)} (${escapeHtml(clientSignature.recipient_email)})<br>Signed at ${escapeHtml(clientSignature.signed_at)}<br>Signature method: ${escapeHtml(clientSignature.method)}<br>Reference: ${escapeHtml(clientSignature.request_id)}</p><p>${escapeHtml(clientSignature.consent)}</p><p>Original PDF SHA-256: ${escapeHtml(clientSignature.original_sha256)}</p></section>` : ""}
   ` : "";
 
   return `<!doctype html>
@@ -1900,6 +1906,9 @@ export function documentHtml(document) {
     .signatures .date-line { align-items: flex-end; display: flex; font-size: 14px; height: 32px; padding: 0 0 6px 4px; }
     .signatures .signature-image { display: block; max-height: 38px; object-fit: contain; object-position: left bottom; width: 340px; }
     .signatures small { color: #737373; display: block; margin-top: 8px; }
+    .typed-signature { font-family: cursive; font-size: 26px; overflow-wrap: anywhere; line-height: 1; }
+    .signature-record { font-size: 10px; overflow-wrap: anywhere; margin-top: 24px; border-top: 1px solid #ddd; padding-top: 12px; }
+    @media screen and (max-width: 820px) { .page { width: 100%; min-height: 0; padding: 16px; } header.standard h1 { font-size: 24px; } .signatures { gap: 16px; } }
   </style>
 </head>
 <body>
@@ -1976,7 +1985,7 @@ async function chromeExecutablePath() {
   ]);
 }
 
-async function renderDocumentPdf(document) {
+export async function renderDocumentPdf(document) {
   const chromePath = await chromeExecutablePath();
   if (!chromePath) {
     throw new Error("Chrome or Chromium is required to render document PDFs.");
@@ -4795,29 +4804,37 @@ export async function sendShowDocument(req, res) {
     if (!isEmail(recipient.email)) return res.status(400).json({ error: "missing_client_email" });
 
     const pdf = await renderDocumentPdf(document);
-    const { subject, text, html } = documentEmailContent(document, recipient);
     const filename = safeDocumentFilename(document);
     const bccRecipient = await masterBccRecipient();
+    const signingRequest = document.type === "contract"
+      ? await contractSigning.createRequest({ document, recipient, pdf })
+      : null;
+    const { subject, text, html } = documentEmailContent(document, recipient, signingRequest?.url);
 
-    await sendEmail({
-      to: recipient.email,
-      bcc: bccRecipient?.email,
-      from: {
-        address: process.env.INVOICE_FROM_ADDRESS || process.env.MAIL_FROM_ADDRESS || "invoices@waddellsoundandlights.com",
-        name: process.env.INVOICE_FROM_NAME || "Waddell Sound & Lights Invoices",
-      },
-      subject,
-      text,
-      html,
-      category: "show_document",
-      attachments: [
-        {
-          filename,
-          content: pdf,
-          contentType: "application/pdf",
+    try {
+      await sendEmail({
+        to: recipient.email,
+        bcc: bccRecipient?.email,
+        from: {
+          address: process.env.INVOICE_FROM_ADDRESS || process.env.MAIL_FROM_ADDRESS || "invoices@waddellsoundandlights.com",
+          name: process.env.INVOICE_FROM_NAME || "Waddell Sound & Lights Invoices",
         },
-      ],
-    });
+        subject,
+        text,
+        html,
+        category: "show_document",
+        attachments: [
+          {
+            filename,
+            content: pdf,
+            contentType: "application/pdf",
+          },
+        ],
+      });
+    } catch (error) {
+      if (signingRequest) await contractSigning.revokeRequest(signingRequest.id);
+      throw error;
+    }
 
     const sendResult = await pool.query(
       `

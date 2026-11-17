@@ -1,15 +1,21 @@
+import addressparser from "nodemailer/lib/addressparser/index.js";
 import { defaultSender, mailTransport } from "./mailtrapClient.js";
 
-function normalizeRecipients(to) {
-  if (Array.isArray(to)) {
-    return to;
-  }
-
-  if (typeof to === "string" && to.trim().length > 0) {
-    return [to.trim()];
-  }
-
-  throw new Error("A recipient email address is required.");
+function normalizeRecipients(recipients, seen) {
+  const entries = Array.isArray(recipients) ? recipients : [recipients];
+  return entries.flatMap((entry) => {
+    const addresses = typeof entry === "string"
+      ? addressparser(entry, { flatten: true })
+      : [entry];
+    return addresses.flatMap((recipient) => {
+      const address = recipient?.address?.trim();
+      if (!address) throw new Error("A recipient email address is required.");
+      const key = address.toLowerCase();
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ ...recipient, address }];
+    });
+  });
 }
 
 export async function sendEmail({
@@ -33,10 +39,17 @@ export async function sendEmail({
     throw new Error("Email text or html content is required.");
   }
 
+  // Mailtrap requires unique addresses across all recipient lists. Keep To
+  // recipients first so a matching automatic Bcc never prevents delivery.
+  const seen = new Set();
+  const toRecipients = normalizeRecipients(to, seen);
+  if (!toRecipients.length) throw new Error("A recipient email address is required.");
+  const bccRecipients = bcc ? normalizeRecipients(bcc, seen) : [];
+
   return mailTransport.sendMail({
     from,
-    to: normalizeRecipients(to),
-    bcc: bcc ? normalizeRecipients(bcc) : undefined,
+    to: toRecipients,
+    bcc: bccRecipients.length ? bccRecipients : undefined,
     subject,
     text,
     html,

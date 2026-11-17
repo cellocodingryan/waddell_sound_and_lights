@@ -25,6 +25,7 @@ const Messages = lazy(() => import('./pages/Messages.tsx'));
 const Shows = lazy(() => import('./pages/Shows.tsx'));
 const ShowDetail = lazy(() => import('./pages/ShowDetail.tsx'));
 const ShowDocument = lazy(() => import('./pages/ShowDocument.tsx'));
+const SignContract = lazy(() => import('./pages/SignContract.tsx'));
 const ShowImport = lazy(() => import('./pages/ShowImport.tsx'));
 const AutoMatchMedia = lazy(() => import('./pages/AutoMatchMedia.tsx'));
 const MediaMarketing = lazy(() => import('./pages/MediaMarketing.tsx'));
@@ -49,6 +50,7 @@ function withSuspense(element: ReactNode) {
 
 // Define routes
 const router = createBrowserRouter([
+  { path: '/sign-contract/:token', element: withSuspense(<SignContract />), errorElement: <RouteErrorBoundary /> },
   {
     path: '/',
     element: <App />, // layout that includes <Outlet />

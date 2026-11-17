@@ -1,0 +1,124 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile, mkdtemp, readdir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import os from "node:os";
+import path from "node:path";
+import pg from "pg";
+import express from "express";
+
+const connectionString = process.env.CONTRACT_SIGNING_TEST_DATABASE_URL;
+test("contract email → public signing → signed PDF in private show media", { skip: !connectionString }, async (t) => {
+  const schema = `signing_test_${randomUUID().replaceAll("-", "")}`;
+  const admin = new pg.Pool({ connectionString });
+  const db = new pg.Pool({ connectionString, options: `-c search_path=${schema},public` });
+  const uploadRoot = await mkdtemp(path.join(os.tmpdir(), "contract-signing-integration-"));
+  process.env.MEDIA_UPLOAD_DIR = uploadRoot;
+  process.env.MAILTRAP_TOKEN ||= "test-placeholder";
+  process.env.PUBLIC_SITE_URL = "https://example.test";
+  const { pool } = await import("../db/pool.js");
+  t.mock.method(pool, "query", (...args) => db.query(...args));
+  t.mock.method(pool, "connect", (...args) => db.connect(...args));
+  const { sendShowDocument, documentHtml } = await import("../quote/quotes.controller.js");
+  const { mailTransport } = await import("../email/mailtrapClient.js");
+  const { contractSigningRouter } = await import("./contractSigning.routes.js");
+  const { sha256 } = await import("./contractSigning.js");
+  const emails = [];
+  let failEmail = false;
+  t.mock.method(mailTransport, "sendMail", async (email) => {
+    if (failEmail) throw new Error("simulated email failure");
+    emails.push(email);
+    return { messageId: "test" };
+  });
+  let server;
+  await admin.query(`create schema ${schema}`);
+  try {
+    const schemaSql = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
+    await db.query(schemaSql);
+    await db.query(schemaSql);
+    const user = (await db.query("insert into users (email, first_name, last_name) values ('jane@example.test', 'Jane', 'Doe') returning id")).rows[0];
+    const show = (await db.query("insert into shows (title, client_user_id) values ('Original event', $1) returning id", [user.id])).rows[0];
+    await db.query("insert into show_clients (show_id, client_user_id) values ($1, $2)", [show.id, user.id]);
+
+    async function emailContract() {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+      await sendShowDocument({ params: { id: show.id }, body: { type: "contract", recipient_id: user.id, show_line_costs: false }, query: {} }, res);
+      return res;
+    }
+    const sent = await emailContract();
+    assert.equal(sent.statusCode, 200, JSON.stringify(sent.body));
+    assert.equal(emails.length, 1);
+    assert.equal(emails[0].attachments[0].contentType, "application/pdf");
+    const token = emails[0].text.match(/https:\/\/example.test\/sign-contract\/([a-f0-9]{64})/)[1];
+    assert.match(emails[0].html, new RegExp(`/sign-contract/${token}`));
+    assert.match(emails[0].text, /sign and return the attached PDF/);
+    const original = (await db.query("select * from contract_signing_requests where token_hash = $1", [sha256(token)])).rows[0];
+    assert.notEqual(original.token_hash, token);
+    assert.deepEqual(original.original_pdf, emails[0].attachments[0].content);
+    assert.equal(original.original_sha256, sha256(original.original_pdf));
+    assert.equal(original.document_snapshot.display_options.show_line_costs, false);
+    await db.query("update shows set title = 'Changed after email' where id = $1", [show.id]);
+
+    const app = express();
+    app.use(express.json());
+    app.use("/api/contract-signing", contractSigningRouter);
+    server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${server.address().port}/api/contract-signing/${token}`;
+    const metadata = await fetch(base);
+    assert.equal(metadata.status, 200);
+    assert.equal(metadata.headers.get("cache-control"), "no-store");
+    assert.equal((await metadata.json()).title, "Original event");
+    assert.equal((await fetch(base.replace(token, "invalid"))).status, 404);
+    const preview = await fetch(`${base}/document`);
+    assert.match(preview.headers.get("content-security-policy"), /sandbox/);
+    assert.match(await preview.text(), /Original event/);
+    assert.deepEqual(Buffer.from(await (await fetch(`${base}/pdf`)).arrayBuffer()), original.original_pdf);
+    const post = (body, url = base) => fetch(`${url}/sign`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "Signing integration test" }, body: JSON.stringify(body) });
+    assert.equal((await post({ name: "Jane Doe", method: "typed", consent: false })).status, 400);
+    const attempts = await Promise.all([post({ name: "Jane Doe", method: "typed", consent: true }), post({ name: "Different signer", method: "typed", consent: true })]);
+    assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 409]);
+    assert.equal((await (await fetch(base)).json()).signed, true);
+    const signed = (await db.query("select * from contract_signing_requests where id = $1", [original.id])).rows[0];
+    const media = (await db.query("select * from media_uploads where show_id = $1", [show.id])).rows;
+    assert.equal(media.length, 1);
+    assert.equal(media[0].id, signed.signed_media_upload_id);
+    assert.equal(media[0].is_public_approved, false);
+    assert.equal(media[0].is_social_approved, false);
+    assert.equal(signed.signer_user_agent, "Signing integration test");
+    assert.equal(signed.signature.method, "typed");
+    const pdf = await readFile(media[0].storage_path);
+    assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
+    assert.equal(sha256(pdf), signed.signed_sha256);
+    assert.deepEqual(Buffer.from(await (await fetch(`${base}/pdf`)).arrayBuffer()), pdf);
+    const extracted = await promisify(execFile)("pdftotext", [media[0].storage_path, "-"]);
+    assert.match(extracted.stdout, /Electronic signature record/);
+    assert.match(extracted.stdout, new RegExp(signed.signature.name));
+    assert.match(extracted.stdout, /Original event/);
+    assert.doesNotMatch(extracted.stdout, /Changed after email/);
+    assert.match(documentHtml({ ...original.document_snapshot, client_signature: { ...signed.signature, name: '<script>alert("x")</script>' } }), /&lt;script&gt;/);
+
+    await emailContract();
+    const drawnToken = emails[1].text.match(/sign-contract\/([a-f0-9]{64})/)[1];
+    assert.notEqual(drawnToken, token);
+    const drawnBase = base.replace(token, drawnToken);
+    assert.equal((await post({ name: "Jane Doe", method: "drawn", consent: true, strokes: [[[0.1, 0.5], [0.3, 0.2], [0.8, 0.7]]] }, drawnBase)).status, 200);
+    assert.match(await (await fetch(`${drawnBase}/document`)).text(), /data:image\/svg\+xml;base64/);
+    assert.equal((await db.query("select count(*) from media_uploads where show_id = $1", [show.id])).rows[0].count, "2");
+    await db.query("update contract_signing_requests set expires_at = now() - interval '1 day' where token_hash = $1", [sha256(drawnToken)]);
+    assert.equal((await fetch(drawnBase)).status, 410);
+    assert.equal((await post({ name: "Jane", method: "typed", consent: true }, drawnBase)).status, 410);
+    failEmail = true;
+    assert.equal((await emailContract()).statusCode, 500);
+    assert.equal((await db.query("select count(*) from contract_signing_requests where revoked_at is not null")).rows[0].count, "1");
+    assert.equal((await readdir(uploadRoot)).length, 2);
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    await admin.query(`drop schema ${schema} cascade`);
+    await db.end();
+    await admin.end();
+    await rm(uploadRoot, { recursive: true, force: true });
+  }
+});

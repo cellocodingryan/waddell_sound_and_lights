@@ -44,6 +44,17 @@ In production, list each permitted browser origin (including scheme and port) in
 For example, `CLIENT_ORIGINS=https://waddellsoundandlights.com,http://192.168.1.69:3000`.
 `0.0.0.0` is a listen address; it does not allow every browser origin in CORS.
 
+Contract emails include a PDF attachment and a unique online signing link valid for
+30 days. Clients can review the emailed contract and type or draw their signature
+without logging in. The signed PDF is saved privately in the show's Media section,
+with a signature record and the original PDF's SHA-256 hash. Each email preserves
+its contract snapshot, so later show edits do not change that signing request.
+
+Apply `apps/server/schema.sql` to the database when upgrading (including the new
+`contract_signing_requests` table). Set `PUBLIC_SITE_URL` to the client-facing URL
+used in emails; for local Vite development, use `http://localhost:5173`.
+PDF generation uses the existing Chrome/Chromium installation and `CHROME_PATH`.
+
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).

@@ -26,6 +26,7 @@ import { eventPagesRouter } from "./event-pages/eventPages.routes.js";
 import { openApiSpec, renderOpenApiPage } from "./docs/openapi.js";
 import { analyticsRouter } from "./analytics/analytics.routes.js";
 import { marketingRouter } from "./marketing/marketing.routes.js";
+import { contractSigningRouter } from "./shows/contractSigning.routes.js";
 import { recordBotPageView, recordHoneypotHit, recordUnknownPathProbe } from "./analytics/analytics.controller.js";
 import {
   logProcessError,
@@ -98,6 +99,10 @@ app.set("trust proxy", 1);
 app.use(helmet({
   contentSecurityPolicy: false,
 }));
+app.use("/sign-contract", (_req, res, next) => {
+  res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" });
+  next();
+});
 app.use((req, res, next) => {
   const host = String(req.headers.host || "").toLowerCase();
   const remoteIp = normalizeIp(req.socket.remoteAddress);
@@ -160,6 +165,7 @@ app.use("/api/settings", settingsRouter);
 app.use("/api/ballpark-quote", ballparkRouter);
 app.use("/api/show-parameters", showParametersRouter);
 app.use("/api/shows", showsRouter);
+app.use("/api/contract-signing", contractSigningRouter);
 app.use("/api/event-pages", eventPagesRouter);
 app.use("/api/labor-rates", laborRatesRouter);
 app.use("/api/inventory-items", inventoryRouter);

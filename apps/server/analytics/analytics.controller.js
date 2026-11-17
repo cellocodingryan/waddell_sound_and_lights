@@ -261,6 +261,7 @@ async function insertBotEvent(req, {
 }
 
 export function recordBotPageView(req, _res, next) {
+  if (req.path.startsWith("/sign-contract/")) return next();
   const acceptsHtml = String(req.headers.accept || "").includes("text/html");
   const isPageGet = req.method === "GET" && !req.path.startsWith("/api/") && acceptsHtml;
   const classification = classifyBotRequest(req, { context: "page" });
@@ -284,6 +285,7 @@ export function recordBotPageView(req, _res, next) {
 }
 
 export function recordUnknownPathProbe(req, _res, next) {
+  if (req.path.startsWith("/sign-contract/")) return next();
   const acceptsHtml = String(req.headers.accept || "").includes("text/html");
   const isPageRequest = ["GET", "HEAD"].includes(req.method) && acceptsHtml;
 

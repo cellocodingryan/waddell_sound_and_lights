@@ -17,7 +17,7 @@ function serializeError(error) {
 function getRequestContext(req) {
   return {
     method: req.method,
-    path: req.originalUrl,
+    path: req.originalUrl?.replace(/\/(sign-contract|contract-signing)\/[^/?]+/g, "/$1/[redacted]"),
     ip: req.ip,
     userId: req.session?.user?.id ?? null,
   };

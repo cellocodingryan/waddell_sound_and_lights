@@ -28,6 +28,15 @@ const idParam = (name, description) => ({
   schema: { type: "string", format: "uuid" },
 });
 
+const signingTokenParam = { name: "token", in: "path", required: true,
+  description: "Secret token from the contract email's signing link (valid for 30 days). No login required.",
+  schema: { type: "string", pattern: "^[a-f0-9]{64}$" } };
+const signingErrors = {
+  400: errorResponses[400], 404: errorResponses[404], 500: errorResponses[500],
+  410: json("#/components/schemas/ErrorResponse", "Signing link expired"),
+  429: empty("Too many requests"),
+};
+
 const tagDescriptions = [
   { name: "Auth", description: "Session authentication" },
   { name: "Contact", description: "Public contact and email inbox endpoints" },
@@ -717,6 +726,7 @@ export const openApiSpec = {
       post: {
         tags: ["Shows"],
         summary: "Render and email a show document PDF",
+        description: "Contract emails also include a unique online signing link. The PDF and signing request preserve the document at send time. Signed PDFs are saved privately under the show's Media.",
         security: [{ cookieAuth: [] }],
         parameters: [idParam("id", "Show ID")],
         requestBody: body({ type: "object", properties: {
@@ -726,6 +736,42 @@ export const openApiSpec = {
           package_pricing: { type: "string", enum: ["package", "items"], default: "package", description: "Pricing view used in the emailed PDF; preserves the agreed total." },
         } }),
         responses: { 200: json({ type: "object", properties: { sent: { type: "boolean" }, id: { type: "string", format: "uuid" }, recipient_id: { type: "string", format: "uuid" }, to: { type: "string", format: "email" }, sent_at: { type: "string", format: "date-time" } } }), ...errorResponses },
+      },
+    },
+    "/api/contract-signing/{token}": {
+      get: {
+        tags: ["Shows"], summary: "Read public contract signing status", security: [], parameters: [signingTokenParam],
+        responses: { 200: json({ type: "object", properties: {
+          number: { type: "string" }, title: { type: "string", nullable: true }, recipient_name: { type: "string" },
+          expires_at: { type: "string", format: "date-time" }, signed: { type: "boolean" },
+          signed_at: { type: "string", format: "date-time", nullable: true }, consent: { type: "string" },
+        } }), ...signingErrors },
+      },
+    },
+    "/api/contract-signing/{token}/document": {
+      get: {
+        tags: ["Shows"], summary: "Preview the saved contract, including its signature when signed", security: [], parameters: [signingTokenParam],
+        responses: { 200: { description: "Contract HTML for a sandboxed iframe", content: { "text/html": { schema: { type: "string" } } } }, ...signingErrors },
+      },
+    },
+    "/api/contract-signing/{token}/pdf": {
+      get: {
+        tags: ["Shows"], summary: "Download the original or completed signed PDF", security: [], parameters: [signingTokenParam],
+        responses: { 200: { description: "Contract PDF", content: { "application/pdf": { schema: { type: "string", format: "binary" } } } }, ...signingErrors },
+      },
+    },
+    "/api/contract-signing/{token}/sign": {
+      post: {
+        tags: ["Shows"], summary: "Sign once and save the signed PDF in show media", security: [], parameters: [signingTokenParam],
+        requestBody: body({ type: "object", required: ["name", "method", "consent"], properties: {
+          name: { type: "string", maxLength: 150 }, method: { type: "string", enum: ["typed", "drawn"] },
+          consent: { type: "boolean", enum: [true], description: "Explicit acceptance of the contract and electronic signature consent returned by the status endpoint." },
+          strokes: { type: "array", maxItems: 80, description: "Required for drawn signatures. Up to 3,000 total normalized points across all strokes.", items: {
+            type: "array", items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number", minimum: 0, maximum: 1 } },
+          } },
+        } }),
+        responses: { 200: json({ type: "object", properties: { signed: { type: "boolean" }, signed_at: { type: "string", format: "date-time" } } }),
+          409: json("#/components/schemas/ErrorResponse", "Contract already signed"), ...signingErrors },
       },
     },
     "/api/shows/{id}/labor-clock": {
