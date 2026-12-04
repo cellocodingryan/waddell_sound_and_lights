@@ -1548,6 +1548,7 @@ export default function ShowDetailPage() {
     parameters: false,
   });
   const [loading, setLoading] = useState(true);
+  const [loadedShowId, setLoadedShowId] = useState<string | null>(null);
   const [llmDescription, setLlmDescription] = useState("");
   const [pendingParsedQuote, setPendingParsedQuote] = useState<ParsedQuote | null>(null);
   const [llmParsing, setLlmParsing] = useState(false);
@@ -1764,6 +1765,7 @@ export default function ShowDetailPage() {
 
     async function loadShow() {
       setLoading(true);
+      setLoadedShowId(null);
       setError(null);
       setSavedMessage(null);
 
@@ -1787,6 +1789,7 @@ export default function ShowDetailPage() {
         if (cancelled) return;
 
         setForm(formFromShow(show));
+        setLoadedShowId(id ?? null);
         setParameters(show.parameters ?? []);
         setLaborRates(show.labor_rates ?? []);
         setInventoryItems(show.inventory_items ?? []);
@@ -3616,7 +3619,7 @@ export default function ShowDetailPage() {
           </div>
         )}
 
-        {!loading && !error && (
+        {!loading && loadedShowId === id && (
           <form onSubmit={handleSubmit} className="space-y-3">
             <CollapsibleSection
               title="Overview"

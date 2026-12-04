@@ -76,6 +76,8 @@ create and remove an isolated schema):
 LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor-bonuses
 ```
 
+## Browser workflow tests
+
 Shows save rate terms in `show_labor_rates` the first time they use a rate.
 Apply `apps/server/schema.sql` before starting the updated API: it backfills
 existing shows with the current catalog terms and does not overwrite saved terms
@@ -86,6 +88,19 @@ cannot be recovered. Run the migration regression test against the same test DB:
 ```sh
 LABOR_BONUS_TEST_DATABASE_URL=postgresql://wsl_test:wsl_test@127.0.0.1:55433/wsl_test npm --prefix apps/server run test:show-rates
 ```
+
+Run the labor-rate and event workflows with:
+
+```sh
+npm --prefix apps/client run test:labor-events -- --workers=2
+```
+
+These Playwright tests cover labor-rate creation, edits, deletion, billing rules,
+bonuses, quote creation, scheduled-event edits, overnight work, actual hours,
+clocking, and failed-request retries. They use stateful API mocks and check
+submitted payloads and values after navigation/reload; they do not run the API or
+verify PostgreSQL persistence. Playwright starts Vite automatically. Run the full
+browser suite with `npm --prefix apps/client test -- --workers=2`.
 
 ## License
 

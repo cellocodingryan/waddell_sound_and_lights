@@ -10,6 +10,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "playwright test",
+    "test:labor-events": "playwright test LaborRates.spec.ts EventLabor.spec.ts",
     "test:ui": "playwright test --ui",
     "preview": "vite preview"
   },

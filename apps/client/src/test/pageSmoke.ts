@@ -86,24 +86,32 @@ export const documentFixture = {
 };
 
 const analyticsSummary = {
-  range_days: 30,
-  totals: {
+  days: 30,
+  overview: {
     page_views: 0,
     visitors: 0,
-    events: 0,
-    bot_events: 0,
-    garbage_events: 0,
+    sessions: 0,
+    actions: 0,
+    known_visitors: 0,
+    returning_visitors: 0,
+    return_visits: 0,
   },
   quote_funnel: {
+    started_visitors: 0,
+    submitted_visitors: 0,
+    abandoned_visitors: 0,
     starts: 0,
     submissions: 0,
-    conversion_rate: 0,
+    abandons: 0,
   },
-  bot_user_agents: [],
+  bot_overview: { bot_events: 0, bot_sources: 0 },
+  top_bots: [],
+  bot_reasons: [],
   garbage_ips: [],
-  traffic_by_day: [],
+  daily_visitors: [],
   top_pages: [],
-  referrers: [],
+  top_referrers: [],
+  top_actions: [],
   recent_events: [],
   visitor_journeys: [],
   fingerprint_journeys: [],
@@ -155,10 +163,14 @@ async function handleApiRoute(route: Route, authenticated: boolean) {
   return json(route, {});
 }
 
+export async function mockPageApi(page: Page, authenticated = true) {
+  await page.route("**/api/**", (route) => handleApiRoute(route, authenticated));
+}
+
 export async function expectPageToRender(page: Page, options: PageSmokeOptions) {
   const { path, expectedText, authenticated = true } = options;
 
-  await page.route("**/api/**", (route) => handleApiRoute(route, authenticated));
+  await mockPageApi(page, authenticated);
   await page.goto(path);
 
   await expect(page.locator("body")).toBeVisible();
