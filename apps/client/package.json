@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "test": "playwright test",
     "test:labor-events": "playwright test LaborRates.spec.ts EventLabor.spec.ts",
+    "test:live": "playwright test --config playwright.live.config.ts",
     "test:ui": "playwright test --ui",
     "preview": "vite preview"
   },

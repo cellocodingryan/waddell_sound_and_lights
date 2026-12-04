@@ -93,6 +93,28 @@ LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm -
 
 ## Browser workflow tests
 
+For the real browser/API/PostgreSQL suite:
+
+```sh
+docker compose -f docker-compose.test.yaml up -d --wait
+npm --prefix apps/client run test:live
+docker compose -f docker-compose.test.yaml down
+```
+
+This suite uses the actual API routes, authentication, SQL, and pricing code.
+Each run creates and removes its own database schema. It uses a disposable
+PostgreSQL database on port 55433, API on 3137, and Vite on 5174. Override
+`E2E_DATABASE_URL` to use another test database. It never reads the application's
+`DATABASE_URL` or `.env`. Test sessions are stored in memory, and external LLM
+requests are disabled. Install Chromium once with
+`cd apps/client && npx playwright install chromium` if needed.
+
+Coverage includes adding/editing shows, deletion/restore/permanent deletion,
+editing labor rates without repricing existing shows, minimum-hour boundaries,
+hourly rounding, overtime tiers, date/time windows, effective dates, early clock-ins,
+bonuses, overlapping windows, and daylight-saving transitions. Totals are checked
+in the browser, show list, quotes, and invoices.
+
 Shows save rate terms in `show_labor_rates` the first time they use a rate.
 Apply `apps/server/schema.sql` before starting the updated API: it backfills
 existing shows with the current catalog terms and does not overwrite saved terms
