@@ -126,6 +126,7 @@ type OvertimeTimeRangeForm = {
 };
 
 type LaborRateBonusForm = {
+  id?: string;
   name: string;
   amount: string;
 };
@@ -413,6 +414,7 @@ function laborRateToForm(rate: LaborRate): LaborRateForm {
     two_point_five_time_after_hours: rate.two_point_five_time_after_hours == null ? "" : String(rate.two_point_five_time_after_hours),
     triple_time_after_hours: rate.triple_time_after_hours == null ? "" : String(rate.triple_time_after_hours),
     bonuses: (rate.bonuses ?? []).map((bonus) => ({
+      id: bonus.id,
       name: bonus.name,
       amount: String((bonus.amount_cents / 100).toFixed(2)),
     })),
@@ -540,6 +542,7 @@ function laborRatePayload(form: LaborRateForm) {
     bonuses: form.bonuses
       .filter((bonus) => bonus.name.trim())
       .map((bonus) => ({
+        id: bonus.id,
         name: bonus.name.trim(),
         amount_cents: toCents(bonus.amount),
       })),

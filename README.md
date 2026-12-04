@@ -55,6 +55,38 @@ Apply `apps/server/schema.sql` to the database when upgrading (including the new
 used in emails; for local Vite development, use `http://localhost:5173`.
 PDF generation uses the existing Chrome/Chromium installation and `CHROME_PATH`.
 
+Labor bonuses are stored in `applied_labor_bonuses` as scheduled or actual records
+with a saved name and amount. Removing a bonus sets `is_applied` to false; adding
+actual time inherits the scheduled bonus states. The API continues to accept
+`selected_labor_bonus_ids`: omit it to preserve/inherit state, or send an empty
+array to disable all bonuses for that entry. Responses also include the stored
+`labor_bonuses`, including disabled records.
+
+Apply `apps/server/schema.sql` with this release before starting the updated
+server. It copies existing bonus selections into snapshots and retains the old
+arrays for recovery. Existing snapshot IDs, names, amounts, timestamps, and disabled
+states are preserved on every update. If a legacy selection has no surviving
+definition or saved price, the migration stops rather than assigning a zero price.
+Restore missing historical details from a backup before retrying.
+
+Run the database regression tests against a test PostgreSQL database (the tests
+create and remove an isolated schema):
+
+```sh
+LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor-bonuses
+```
+
+Shows save rate terms in `show_labor_rates` the first time they use a rate.
+Apply `apps/server/schema.sql` before starting the updated API: it backfills
+existing shows with the current catalog terms and does not overwrite saved terms
+on subsequent runs. Catalog changes apply to new shows; applied bonuses retain
+their original amounts. Prices from catalog edits made before this migration
+cannot be recovered. Run the migration regression test against the same test DB:
+
+```sh
+LABOR_BONUS_TEST_DATABASE_URL=postgresql://wsl_test:wsl_test@127.0.0.1:55433/wsl_test npm --prefix apps/server run test:show-rates
+```
+
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).

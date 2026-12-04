@@ -1,5 +1,6 @@
 import { pool } from "../db/pool.js";
 import { logRequestError } from "../utils/logging.js";
+import { InvalidLaborBonusError } from "./appliedLaborBonuses.js";
 import {
   cleanText,
   laborRateSelect,
@@ -85,6 +86,7 @@ export async function createLaborRate(req, res) {
     try {
       await client.query("rollback");
     } catch {}
+    if (err instanceof InvalidLaborBonusError) return res.status(400).json({ error: err.message });
     logRequestError(req, err, "Creating labor rate failed");
     return res.status(500).json({ error: "server_error" });
   } finally {
@@ -162,6 +164,7 @@ export async function updateLaborRate(req, res) {
     try {
       await client.query("rollback");
     } catch {}
+    if (err instanceof InvalidLaborBonusError) return res.status(400).json({ error: err.message });
     logRequestError(req, err, "Updating labor rate failed");
     return res.status(500).json({ error: "server_error" });
   } finally {

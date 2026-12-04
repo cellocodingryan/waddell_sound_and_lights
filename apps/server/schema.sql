@@ -353,6 +353,10 @@ begin
     from pg_constraint
     where conname = 'show_schedule_items_item_type_check'
       and conrelid = 'show_schedule_items'::regclass
+  ) and exists (
+    select 1 from pg_attribute
+    where attrelid = 'show_schedule_items'::regclass
+      and attname = 'item_type' and atttypid = 'text'::regtype
   ) then
     alter table show_schedule_items
       add constraint show_schedule_items_item_type_check
@@ -460,8 +464,7 @@ alter table labor_rates
 alter table labor_rates
   drop constraint if exists labor_rates_overtime_time_ranges_check;
 
-alter table labor_rates
-  drop column if exists overtime_time_ranges;
+-- Preserve existing overtime windows when upgrading.
 
 alter table show_schedule_items
   add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;
@@ -626,7 +629,6 @@ create table if not exists show_labor_entries (
 
   clock_in_at timestamptz,
   clock_out_at timestamptz,
-  selected_labor_bonus_ids uuid[],
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -642,9 +644,6 @@ create index if not exists show_labor_entries_schedule_item_idx
 
 create index if not exists show_labor_entries_rate_idx
   on show_labor_entries(rate_id);
-
-alter table show_labor_entries
-  add column if not exists selected_labor_bonus_ids uuid[];
 
 create index if not exists show_labor_entries_person_open_idx
   on show_labor_entries(show_id, person_user_id)
@@ -963,7 +962,7 @@ begin
   if exists (
     select 1
     from information_schema.columns
-    where table_name = 'event_pages'
+    where table_schema = current_schema() and table_name = 'event_pages'
       and column_name = 'social_posts'
   ) then
     for page_record in
@@ -1168,7 +1167,7 @@ begin
   if exists (
     select 1
     from information_schema.columns
-    where table_name = 'show_schedule_items'
+    where table_schema = current_schema() and table_name = 'show_schedule_items'
       and column_name = 'item_type'
       and udt_name = 'schedule_item_type'
   ) then
@@ -1252,8 +1251,7 @@ alter table labor_rates
 alter table labor_rates
   drop constraint if exists labor_rates_overtime_time_ranges_check;
 
-alter table labor_rates
-  drop column if exists overtime_time_ranges;
+-- Preserve existing overtime windows when upgrading.
 
 alter table labor_rates
   add column if not exists overtime_time_ranges jsonb not null default '[]'::jsonb;
@@ -1275,14 +1273,232 @@ alter table labor_rates
 alter table show_schedule_items
   add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;
 
-alter table show_schedule_items
-  add column if not exists selected_labor_bonus_ids uuid[] not null default '{}'::uuid[];
-
 create index if not exists show_schedule_items_labor_rate_idx
   on show_schedule_items(labor_rate_id);
+
+-- Each row is a bonus that has been applied to a scheduled call or actual time.
+-- Snapshots and the original bonus UUID intentionally survive catalog deletion.
+-- bonus_id has no catalog FK because definitions can be removed independently.
+create table if not exists applied_labor_bonuses (
+  id uuid primary key default gen_random_uuid(),
+  schedule_item_id uuid references show_schedule_items(id) on delete cascade,
+  labor_entry_id uuid references show_labor_entries(id) on delete cascade,
+  bonus_id uuid not null,
+  name text not null,
+  amount_cents int not null check (amount_cents >= 0),
+  is_applied boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (num_nonnulls(schedule_item_id, labor_entry_id) = 1)
+);
+
+create unique index if not exists applied_labor_bonuses_schedule_bonus_idx
+  on applied_labor_bonuses(schedule_item_id, bonus_id) where schedule_item_id is not null;
+create unique index if not exists applied_labor_bonuses_actual_bonus_idx
+  on applied_labor_bonuses(labor_entry_id, bonus_id) where labor_entry_id is not null;
+
+do $$
+begin
+  if exists (select 1 from applied_labor_bonuses where name = 'Unavailable bonus' and amount_cents = 0) then
+    raise exception 'An earlier upgrade stored unknown historical bonuses at zero. Restore their original names and amounts from backup before upgrading.';
+  end if;
+end $$;
+
+-- Copy legacy selections without modifying existing snapshots. NULL actual
+-- selections mean inherit; [] means explicitly disabled. Unknown prices must
+-- stop the upgrade rather than silently changing a historical bonus to $0.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+    where table_schema = current_schema() and table_name = 'show_schedule_items'
+      and column_name = 'selected_labor_bonus_ids') then
+    if exists (
+      select 1 from show_schedule_items si
+      cross join lateral unnest(si.selected_labor_bonus_ids) selected(id)
+      left join labor_rate_bonuses b on b.id = selected.id
+      left join applied_labor_bonuses existing
+        on existing.schedule_item_id = si.id and existing.bonus_id = selected.id
+      where b.id is null and existing.id is null
+    ) then
+      raise exception 'Historical scheduled bonus details are missing. Restore original names and amounts from backup before upgrading; no zero-value replacement was made.';
+    end if;
+    insert into applied_labor_bonuses (schedule_item_id, bonus_id, name, amount_cents)
+    select si.id, selected.id, b.name, b.amount_cents
+    from show_schedule_items si
+    cross join lateral unnest(si.selected_labor_bonus_ids) selected(id)
+    join labor_rate_bonuses b on b.id = selected.id
+    on conflict (schedule_item_id, bonus_id) where schedule_item_id is not null do nothing;
+  end if;
+
+  if exists (select 1 from information_schema.columns
+    where table_schema = current_schema() and table_name = 'show_labor_entries'
+      and column_name = 'selected_labor_bonus_ids') then
+    if exists (
+      select 1 from show_labor_entries le
+      cross join lateral unnest(le.selected_labor_bonus_ids) selected(id)
+      left join labor_rate_bonuses b on b.id = selected.id
+      left join applied_labor_bonuses existing
+        on existing.labor_entry_id = le.id and existing.bonus_id = selected.id
+      left join applied_labor_bonuses scheduled
+        on scheduled.schedule_item_id = le.schedule_item_id and scheduled.bonus_id = selected.id
+      where b.id is null and existing.id is null and scheduled.id is null
+    ) then
+      raise exception 'Historical actual bonus details are missing. Restore original names and amounts from backup before upgrading; no zero-value replacement was made.';
+    end if;
+    insert into applied_labor_bonuses (labor_entry_id, bonus_id, name, amount_cents, is_applied)
+    select le.id, selected.id, coalesce(scheduled.name, b.name),
+      coalesce(scheduled.amount_cents, b.amount_cents),
+      case when le.selected_labor_bonus_ids is null then coalesce(scheduled.is_applied, false)
+        else selected.id = any(le.selected_labor_bonus_ids) end
+    from show_labor_entries le
+    cross join lateral (
+      select unnest(le.selected_labor_bonus_ids) as id
+      union select bonus_id from applied_labor_bonuses where schedule_item_id = le.schedule_item_id
+    ) selected
+    left join labor_rate_bonuses b on b.id = selected.id
+    left join applied_labor_bonuses scheduled
+      on scheduled.schedule_item_id = le.schedule_item_id and scheduled.bonus_id = selected.id
+    where scheduled.id is not null or b.id is not null
+    on conflict (labor_entry_id, bonus_id) where labor_entry_id is not null do nothing;
+  end if;
+end $$;
+
+-- Keep legacy arrays for recovery and compatibility with the previous release.
+-- Runtime code reads the snapshots above; subsequent upgrades never overwrite them.
+
+-- Retain billing terms the first time a show uses a catalog rate. Capture in the
+-- database so scheduled work, manual actuals, and clocking use the same rules.
+create table if not exists show_labor_rates (
+  show_id uuid not null references shows(id) on delete cascade,
+  labor_rate_id uuid not null,
+  rate jsonb not null check (jsonb_typeof(rate) = 'object'),
+  primary key (show_id, labor_rate_id)
+);
+
+insert into show_labor_rates (show_id, labor_rate_id, rate)
+select used.show_id, lr.id, to_jsonb(lr) - 'created_at' - 'updated_at'
+from (
+  select show_id, labor_rate_id from show_schedule_items where labor_rate_id is not null
+  union
+  select show_id, rate_id from show_labor_entries where rate_id is not null
+) used
+join labor_rates lr on lr.id = used.labor_rate_id
+on conflict do nothing;
+
+create or replace function capture_show_labor_rate() returns trigger language plpgsql as $$
+declare selected_rate_id uuid;
+begin
+  if tg_table_name = 'show_schedule_items' then
+    selected_rate_id := new.labor_rate_id;
+  else
+    selected_rate_id := new.rate_id;
+  end if;
+  insert into show_labor_rates (show_id, labor_rate_id, rate)
+  select new.show_id, lr.id, to_jsonb(lr) - 'created_at' - 'updated_at'
+  from labor_rates lr where lr.id = selected_rate_id
+  on conflict do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists capture_scheduled_labor_rate on show_schedule_items;
+create trigger capture_scheduled_labor_rate
+  after insert or update of labor_rate_id on show_schedule_items
+  for each row execute function capture_show_labor_rate();
+
+drop trigger if exists capture_actual_labor_rate on show_labor_entries;
+create trigger capture_actual_labor_rate
+  after insert or update of rate_id on show_labor_entries
+  for each row execute function capture_show_labor_rate();
 
 
 /* session table auto-created by connect-pg-simple if missing */
 /* docker exec -i waddell-sound-and-lights-db-1 psql -U postgres_production -d wsl -f - < apps/server/schema.sql */
 
 /* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
+
+-- BEGIN ADDITIVE UPDATES: labor-history-v1
+-- Upgrades execute only this section. Historical SQL above is retained verbatim
+-- for reference and initial database creation; it is never replayed on live data.
+-- No data backfills, column removals, or historical bonus rewrites occur here.
+alter table show_schedule_items
+  add column if not exists selected_labor_bonus_ids uuid[] not null default '{}';
+alter table show_labor_entries
+  add column if not exists selected_labor_bonus_ids uuid[];
+
+create table if not exists applied_labor_bonuses (
+  id uuid primary key default gen_random_uuid(),
+  schedule_item_id uuid references show_schedule_items(id) on delete cascade,
+  labor_entry_id uuid references show_labor_entries(id) on delete cascade,
+  bonus_id uuid not null,
+  name text not null,
+  amount_cents int not null check (amount_cents >= 0),
+  is_applied boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (num_nonnulls(schedule_item_id, labor_entry_id) = 1)
+);
+
+create unique index if not exists applied_labor_bonuses_schedule_bonus_idx
+  on applied_labor_bonuses(schedule_item_id, bonus_id) where schedule_item_id is not null;
+create unique index if not exists applied_labor_bonuses_actual_bonus_idx
+  on applied_labor_bonuses(labor_entry_id, bonus_id) where labor_entry_id is not null;
+
+create table if not exists show_labor_rates (
+  show_id uuid not null references shows(id) on delete cascade,
+  labor_rate_id uuid not null,
+  rate jsonb not null check (jsonb_typeof(rate) = 'object'),
+  primary key (show_id, labor_rate_id)
+);
+
+create or replace function capture_show_labor_rate() returns trigger language plpgsql as $$
+declare selected_rate_id uuid;
+begin
+  if tg_table_name = 'show_schedule_items' then
+    selected_rate_id := new.labor_rate_id;
+  else
+    selected_rate_id := new.rate_id;
+  end if;
+  insert into show_labor_rates (show_id, labor_rate_id, rate)
+  select new.show_id, lr.id, to_jsonb(lr) - 'created_at' - 'updated_at'
+  from labor_rates lr where lr.id = selected_rate_id
+  on conflict do nothing;
+  return new;
+end;
+$$;
+
+
+do $$
+begin
+  if not exists (select 1 from pg_trigger where tgrelid = 'show_schedule_items'::regclass and tgname = 'capture_scheduled_labor_rate') then
+    create trigger capture_scheduled_labor_rate after insert or update of labor_rate_id on show_schedule_items
+      for each row execute function capture_show_labor_rate();
+  end if;
+  if not exists (select 1 from pg_trigger where tgrelid = 'show_labor_entries'::regclass and tgname = 'capture_actual_labor_rate') then
+    create trigger capture_actual_labor_rate after insert or update of rate_id on show_labor_entries
+      for each row execute function capture_show_labor_rate();
+  end if;
+end $$;
+
+-- Capture old terms only when the user explicitly edits a catalog rate. This
+-- appends missing history before that edit; deployment itself copies no records.
+create or replace function retain_referenced_show_rate() returns trigger language plpgsql as $$
+begin
+  insert into show_labor_rates (show_id, labor_rate_id, rate)
+  select used.show_id, old.id, to_jsonb(old) - 'created_at' - 'updated_at'
+  from (
+    select show_id from show_schedule_items where labor_rate_id = old.id
+    union select show_id from show_labor_entries where rate_id = old.id
+  ) used
+  on conflict do nothing;
+  return new;
+end;
+$$;
+do $$
+begin
+  if not exists (select 1 from pg_trigger where tgrelid = 'labor_rates'::regclass and tgname = 'retain_referenced_show_rate') then
+    create trigger retain_referenced_show_rate before update on labor_rates
+      for each row execute function retain_referenced_show_rate();
+  end if;
+end $$;
+-- END ADDITIVE UPDATES: labor-history-v1

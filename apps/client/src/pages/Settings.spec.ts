@@ -8,6 +8,24 @@ test("Settings page renders", async ({ page }) => {
   });
 });
 
+test("editing a labor bonus keeps its definition ID in the save payload", async ({ page }) => {
+  await expectPageToRender(page, { path: "/settings", expectedText: "Settings" });
+  const rate = { id: "a1", name: "A1", rate_cents: 10000, bonuses: [{ id: "on-time", name: "On time", amount_cents: 2500 }] };
+  let saved: unknown;
+  await page.route("**/api/labor-rates", (route) => route.fulfill({ json: { labor_rates: [rate] } }));
+  await page.route("**/api/labor-rates/a1", (route) => {
+    saved = route.request().postDataJSON().bonuses;
+    return route.fulfill({ json: { labor_rate: { ...rate, ...route.request().postDataJSON() } } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Labor Rates", exact: true }).click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByLabel("Bonus name", { exact: true }).fill("Renamed bonus");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Labor rate saved.", { exact: true })).toBeVisible();
+  expect(saved).toEqual([{ id: "on-time", name: "Renamed bonus", amount_cents: 2500 }]);
+});
+
 test("ballpark day rate saves in cents and reloads without touching model settings", async ({ page }) => {
   await expectPageToRender(page, { path: "/settings?tab=ballpark", expectedText: "Settings" });
   let cents = 50000;

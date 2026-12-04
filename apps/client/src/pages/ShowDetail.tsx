@@ -92,6 +92,7 @@ type ScheduleItemForm = {
   auto_end_at: string;
   labor_rate_id: string;
   selected_labor_bonus_ids: string[];
+  labor_bonuses?: AppliedLaborBonus[];
   notes: string;
 };
 
@@ -102,6 +103,7 @@ type ScheduleItemResponse = {
   ends_at: string | null;
   labor_rate_id: string | null;
   selected_labor_bonus_ids: string[] | null;
+  labor_bonuses?: AppliedLaborBonus[];
   notes: string | null;
 };
 
@@ -111,6 +113,7 @@ type LaborEntryForm = {
   person_user_id: string;
   rate_id: string;
   selected_labor_bonus_ids: string[];
+  labor_bonuses?: AppliedLaborBonus[];
   clock_in_at: string;
   clock_out_at: string;
 };
@@ -121,6 +124,7 @@ type LaborEntryResponse = {
   person_user_id: string | null;
   rate_id: string | null;
   selected_labor_bonus_ids: string[] | null;
+  labor_bonuses?: AppliedLaborBonus[];
   clock_in_at: string | null;
   clock_out_at: string | null;
 };
@@ -197,6 +201,12 @@ type LaborRateBonus = {
   name: string;
   amount_cents: number;
 };
+
+type AppliedLaborBonus = LaborRateBonus & { is_applied: boolean };
+
+function availableLaborBonuses(rate: LaborRate | undefined, applied: AppliedLaborBonus[] = []) {
+  return Array.from(new Map([...(rate?.bonuses ?? []), ...applied].map((bonus) => [bonus.id, bonus])).values());
+}
 
 type InventoryItemOption = InventoryRecord & {
   default_rental_price_cents: number;
@@ -826,6 +836,7 @@ function actualDefaultsForScheduleItem(scheduleItem: ScheduleItemForm | undefine
     schedule_item_id: scheduleItem?.id ?? "",
     rate_id: scheduleItem?.labor_rate_id ?? "",
     selected_labor_bonus_ids: scheduleItem?.selected_labor_bonus_ids ?? [],
+    labor_bonuses: scheduleItem?.labor_bonuses,
     clock_in_at: shiftDatetimeLocal(scheduleItem?.starts_at ?? "", -15),
     clock_out_at: scheduleItem?.ends_at ?? "",
   };
@@ -1250,7 +1261,8 @@ function laborCostForTimeRange(
   selectedLaborBonusIds: string[],
   laborRates: LaborRate[],
   chainStartValue = startValue,
-  previousChainActualHours = 0
+  previousChainActualHours = 0,
+  appliedBonuses?: AppliedLaborBonus[]
 ) {
   const baseRate = laborRates.find((candidate) => candidate.id === rateId);
   if (!baseRate) return 0;
@@ -1266,7 +1278,7 @@ function laborCostForTimeRange(
   );
   const timeOfDayPremium = Math.min(overtimeWindowHours(startValue, endValue, rate.overtime_time_ranges ?? []), hours) * 0.5;
   const overtimeDatePremium = isOvertimeDay(chainStartValue, rate) ? hours * 0.5 : 0;
-  const selectedBonusTotalCents = rate.bonuses
+  const selectedBonusTotalCents = availableLaborBonuses(rate, appliedBonuses)
     .filter((bonus) => selectedLaborBonusIds.includes(bonus.id))
     .reduce((total, bonus) => total + bonus.amount_cents, 0);
 
@@ -1300,6 +1312,7 @@ function laborCostByChainedItems<T extends {
   ends_at: string;
   labor_rate_id: string;
   selected_labor_bonus_ids: string[];
+  labor_bonuses?: AppliedLaborBonus[];
 }>(
   items: T[],
   laborRates: LaborRate[]
@@ -1332,7 +1345,8 @@ function laborCostByChainedItems<T extends {
       item.selected_labor_bonus_ids,
       laborRates,
       chainStart,
-      previousChainActualHours
+      previousChainActualHours,
+      item.labor_bonuses
     );
 
     costs.set(item, cost);
@@ -1361,6 +1375,7 @@ function laborCostByChainedEntries(entries: LaborEntryForm[], laborRates: LaborR
       ends_at: entry.clock_out_at,
       labor_rate_id: entry.rate_id,
       selected_labor_bonus_ids: entry.selected_labor_bonus_ids,
+      labor_bonuses: entry.labor_bonuses,
     };
   });
   const itemCosts = laborCostByChainedItems(entryItems, laborRates);
@@ -1402,6 +1417,7 @@ function formFromShow(show: ShowResponse): ShowForm {
       auto_end_at: "",
       labor_rate_id: item.labor_rate_id ?? "",
       selected_labor_bonus_ids: item.selected_labor_bonus_ids ?? [],
+      labor_bonuses: item.labor_bonuses,
       notes: item.notes ?? "",
     })),
     labor_entries: (show.labor_entries ?? []).map((entry) => {
@@ -1413,6 +1429,7 @@ function formFromShow(show: ShowResponse): ShowForm {
         person_user_id: entry.person_user_id ?? "",
         rate_id: entry.rate_id ?? "",
         selected_labor_bonus_ids: entry.selected_labor_bonus_ids ?? scheduleItem?.selected_labor_bonus_ids ?? [],
+        labor_bonuses: entry.labor_bonuses,
         clock_in_at: toDatetimeLocal(entry.clock_in_at),
         clock_out_at: toDatetimeLocal(entry.clock_out_at),
       };
@@ -4773,7 +4790,7 @@ export default function ShowDetailPage() {
 
                 {form.schedule_items.map((item, index) => {
                   const selectedLaborRate = laborRates.find((rate) => rate.id === item.labor_rate_id);
-                  const availableBonuses = selectedLaborRate?.bonuses ?? [];
+                  const availableBonuses = availableLaborBonuses(selectedLaborRate, item.labor_bonuses);
                   const estimatedCostCents = scheduleLaborCosts.get(item) ?? 0;
 
                   return (
@@ -4995,7 +5012,7 @@ export default function ShowDetailPage() {
                   const actualHours = hoursBetween(entry.clock_in_at, entry.clock_out_at);
                   const actualCostCents = actualLaborCosts.get(entry) ?? 0;
                   const actualLaborRate = laborRates.find((rate) => rate.id === entry.rate_id);
-                  const availableBonuses = actualLaborRate?.bonuses ?? [];
+                  const availableBonuses = availableLaborBonuses(actualLaborRate, entry.labor_bonuses);
 
                   return (
                     <div key={entry.id ?? index} className="rounded-xl border border-white/15 bg-black/20 p-4">

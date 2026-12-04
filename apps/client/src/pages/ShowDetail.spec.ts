@@ -27,6 +27,56 @@ test("scheduled event end defaults to ten hours and follows labor minimums until
   await expect(page.getByLabel("End time", { exact: true })).toHaveValue("12:30");
 });
 
+test("historical scheduled bonuses stay visible, inherit into actual time, and can be removed independently", async ({ page }) => {
+  await expectPageToRender(page, { path: "/shows/show_test", expectedText: "Test Show" });
+  const bonus = { id: "on-time", name: "On time", amount_cents: 2500, is_applied: true };
+  const schedule = {
+    id: "schedule", item_type: "show", starts_at: "2026-11-18T13:00:00Z", ends_at: "2026-11-18T14:00:00Z",
+    labor_rate_id: "a1", selected_labor_bonus_ids: [bonus.id], labor_bonuses: [bonus], notes: null,
+  };
+  type Actual = { id: string | null; selected_labor_bonus_ids: string[]; labor_bonuses?: typeof bonus[] };
+  let entries: Actual[] = [];
+  let savedSelections: string[][] = [];
+  await page.route("**/api/shows/show_test", (route) => {
+    if (route.request().method() === "PATCH") {
+      const data = route.request().postDataJSON();
+      savedSelections = data.labor_entries.map((entry: Actual) => entry.selected_labor_bonus_ids);
+      entries = data.labor_entries.map((entry: Actual) => ({
+        ...entry, id: "actual", labor_bonuses: [{ ...bonus, is_applied: entry.selected_labor_bonus_ids.includes(bonus.id) }],
+      }));
+    }
+    return route.fulfill({ json: { show: {
+      id: "show_test", title: "Test Show", status: "QUOTE", parameters: [], schedule_items: [schedule], labor_entries: entries,
+      // The definition was deleted; stored bonus details must still be usable.
+      labor_rates: [{ id: "a1", name: "A1", rate_cents: 10000, charges_by_hour: true, overtime_after_hours: 8, bonuses: [] }],
+    } } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /Scheduled Events/ }).click();
+  const estimate = page.getByText("Estimate bonuses", { exact: true }).locator("..");
+  await expect(estimate.getByRole("checkbox", { name: /On time/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: /Scheduled Events/ })).toContainText("$125.00");
+  await page.getByRole("button", { name: /Actual Work/ }).click();
+  await page.getByRole("button", { name: "Add actual time", exact: true }).click();
+  const actual = page.getByText("Actual bonuses", { exact: true }).locator("..");
+  const checkbox = actual.getByRole("checkbox", { name: /On time/ });
+  await expect(checkbox).toBeChecked();
+  await expect(page.getByRole("button", { name: /Actual Work/ })).toContainText("$125.00");
+  await checkbox.uncheck();
+  await expect(estimate.getByRole("checkbox", { name: /On time/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: /Actual Work/ })).toContainText("$100.00");
+  await page.getByRole("button", { name: "Apply Changes", exact: true }).click();
+  await expect(page.getByText("Show saved.", { exact: true })).toBeVisible();
+  expect(savedSelections).toEqual([[]]);
+  await page.reload();
+  await page.getByRole("button", { name: /Actual Work/ }).click();
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.check();
+  await page.getByRole("button", { name: "Apply Changes", exact: true }).click();
+  await expect(page.getByText("Show saved.", { exact: true })).toBeVisible();
+  expect(savedSelections).toEqual([[bonus.id]]);
+});
+
 const inventory = [
   { id: "speaker", name: "Speaker", total_quantity: 8, default_rental_price_cents: 1000, linked_items: [{ inventory_item_id: "cable", quantity: 1 }] },
   { id: "mic", name: "Microphone", total_quantity: 5, default_rental_price_cents: 3000 },
