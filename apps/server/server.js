@@ -6,6 +6,7 @@ import cors from "cors";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "./db/pool.js";
+import { readinessHandler } from "./db/readiness.js";
 import { authRouter } from "./auth/auth.routes.js";
 import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
@@ -34,6 +35,7 @@ import {
   requestLoggingMiddleware,
 } from "./utils/logging.js";
 const app = express();
+app.get("/api/health", readinessHandler(pool));
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.join(path.dirname(__filename), '..');

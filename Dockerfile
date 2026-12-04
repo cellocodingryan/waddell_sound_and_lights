@@ -12,7 +12,7 @@ WORKDIR /app
 COPY apps/server/package*.json apps/server/
 RUN cd apps/server && npm ci
 COPY apps/server apps/server
-RUN rm /app/apps/server/.env
+RUN rm -f /app/apps/server/.env
 
 # Runtime
 FROM node:20-slim

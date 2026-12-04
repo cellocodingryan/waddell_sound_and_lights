@@ -69,6 +69,21 @@ states are preserved on every update. If a legacy selection has no surviving
 definition or saved price, the migration stops rather than assigning a zero price.
 Restore missing historical details from a backup before retrying.
 
+`copy-to-server.sh` builds the image before stopping the old application, saves a
+private PostgreSQL backup under `ops/backups/`, and applies the schema with
+`psql -X -v ON_ERROR_STOP=1 --single-transaction`. A migration failure rolls back
+and restarts the previous container. A successful update must pass `/api/health`
+before deployment reports success. The script uses `REMOTE_PATH` and the database
+container's configured user/database; backups are excluded from file syncing.
+Do not run the schema without the transaction and error-stop flags against
+production. A backup cannot recover changes made before that backup was taken.
+
+Run deployment failure tests and the upgrade regressions against a disposable database with:
+
+```sh
+LABOR_BONUS_TEST_DATABASE_URL=postgresql://wsl_test:wsl_test@127.0.0.1:55433/wsl_test npm --prefix apps/server run test:upgrade
+```
+
 Run the database regression tests against a test PostgreSQL database (the tests
 create and remove an isolated schema):
 
