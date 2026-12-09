@@ -3704,6 +3704,9 @@ export async function listShows(req, res) {
           s.created_at,
           s.updated_at,
           v.name as venue_name,
+          exists (
+            select 1 from show_clients sc where sc.show_id = s.id
+          ) as has_client,
           params.contact_name,
           params.contact_email,
           params.contact_phone,

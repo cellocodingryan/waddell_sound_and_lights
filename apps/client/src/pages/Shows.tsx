@@ -18,6 +18,7 @@ type ShowRow = {
   created_at: string;
   deleted_at: string | null;
   venue_name: string | null;
+  has_client: boolean;
   contact_name: string | null;
   contact_email: string | null;
   contact_phone: string | null;
@@ -420,6 +421,11 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                         <div className="inline-flex rounded-full border border-white/15 bg-black/30 px-2 py-0.5 text-[11px] capitalize text-white/70 md:mt-2 md:py-1 md:text-xs">
                           {show.status}
                         </div>
+                        {!show.has_client && (
+                          <div className="w-fit rounded-full border border-red-300/30 bg-red-500/10 px-2 py-0.5 text-[11px] text-red-100 md:mt-2 md:py-1 md:text-xs">
+                            No client added
+                          </div>
+                        )}
                         {show.has_sent_invoice && (
                           <div className="w-fit rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-0.5 text-[11px] text-emerald-100 md:mt-2 md:py-1 md:text-xs">
                             Invoice sent
