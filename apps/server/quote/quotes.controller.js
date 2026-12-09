@@ -3604,7 +3604,18 @@ export async function listShows(req, res) {
     return res.status(400).json({ error: "invalid_view" });
   }
 
+  try {
+    return res.json({ shows: await loadPricedShows(view) });
+  } catch (err) {
+    logRequestError(req, err, "Listing shows failed");
+    return res.status(500).json({ error: "server_error" });
+  }
+}
+
+// Reuse the Shows page's billing rules for business reporting.
+export async function loadPricedShows(view) {
   const whereByView = {
+    analytics: `s.deleted_at is null and s.status in ('QUOTE', 'CONFIRMED')`,
     quotes: `s.deleted_at is null and s.status = 'QUOTE'`,
     upcoming: `s.deleted_at is null and s.status = 'CONFIRMED'
       and coalesce(params.event_date, schedule.first_schedule_date) >= current_date`,
@@ -3615,6 +3626,7 @@ export async function listShows(req, res) {
   };
 
   const orderByView = {
+    analytics: `coalesce(params.event_date, schedule.first_schedule_date) desc nulls last, s.created_at desc`,
     quotes: `s.created_at desc`,
     upcoming: `coalesce(params.event_date, schedule.first_schedule_date) asc nulls last, s.created_at desc`,
     past: `coalesce(params.event_date, schedule.first_schedule_date) desc nulls last, s.created_at desc`,
@@ -3622,7 +3634,6 @@ export async function listShows(req, res) {
     deleted: `s.deleted_at desc, s.updated_at desc, s.created_at desc`,
   };
 
-  try {
     const result = await pool.query(
       `
         with params as (
@@ -3743,7 +3754,7 @@ export async function listShows(req, res) {
 
     const showIds = result.rows.map((show) => show.id);
     if (showIds.length === 0) {
-      return res.json({ shows: [] });
+      return [];
     }
 
     const [
@@ -3910,11 +3921,7 @@ export async function listShows(req, res) {
       };
     });
 
-    return res.json({ shows });
-  } catch (err) {
-    logRequestError(req, err, "Listing shows failed");
-    return res.status(500).json({ error: "server_error" });
-  }
+    return shows;
 }
 
 export async function parseQuoteDescription(req, res) {

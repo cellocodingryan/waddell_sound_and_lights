@@ -55,6 +55,37 @@ Apply `apps/server/schema.sql` to the database when upgrading (including the new
 used in emails; for local Vite development, use `http://localhost:5173`.
 PDF generation uses the existing Chrome/Chromium installation and `CHROME_PATH`.
 
+## Business analytics
+
+The authenticated `/analytics` page opens the Business view; site traffic remains
+available under Site activity (`/analytics?view=site`). Filter by year or all time
+to review revenue by client, monthly revenue, show expense details, upcoming
+bookings, quoted opportunities, recorded payments, and business overhead.
+
+Revenue uses the same current pricing rules as Shows, including fixed prices and
+discounts. Confirmed shows dated through today count as performed; future shows
+and quotes are separate. Undated, cancelled, and deleted shows are excluded from
+revenue. Each show is attributed to its primary client, falling back to the earliest
+linked client; multiple contacts at one company remain separate client records.
+Payment totals belong to the selected shows, not payment transaction dates.
+
+Apply `apps/server/schema.sql` before using this feature to create
+`overhead_expenses`. Enter actual overhead once per charge on its incurred date;
+future-dated entries are rejected. Show expenses are managed on each show's detail
+page. Reimbursements are excluded from service revenue and added back when
+calculating the balance after recorded costs. Labor billing rates and equipment
+rental prices are revenue, not payroll or asset expenses. Enter all costs before
+using the remaining balance to assess profitability.
+
+Focused checks:
+
+```bash
+node apps/server/analytics/businessSummary.test.js
+node apps/server/analytics/business.controller.test.js
+npm --prefix apps/client test -- Analytics.spec.ts
+npm --prefix apps/client run build
+```
+
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).

@@ -772,6 +772,18 @@ create index if not exists show_expenses_show_idx
 create index if not exists show_expenses_receipt_media_idx
   on show_expenses(receipt_media_upload_id);
 
+-- Actual business overhead, recorded once on the date incurred.
+create table if not exists overhead_expenses (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(trim(name)) between 1 and 200),
+  category text not null check (category in ('insurance', 'storage', 'software', 'vehicle', 'marketing', 'utilities', 'other')),
+  amount_cents int not null check (amount_cents > 0),
+  incurred_on date not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists overhead_expenses_date_idx on overhead_expenses(incurred_on);
+
 create table if not exists event_pages (
   id uuid primary key default gen_random_uuid(),
   show_id uuid not null references shows(id) on delete cascade,

@@ -39,6 +39,7 @@ const signingErrors = {
 
 const tagDescriptions = [
   { name: "Auth", description: "Session authentication" },
+  { name: "Analytics", description: "Business revenue, costs, and overhead reporting" },
   { name: "Contact", description: "Public contact and email inbox endpoints" },
   { name: "Quotes", description: "Public quote request intake" },
   { name: "Shows", description: "Show management, documents, labor, and media" },
@@ -406,6 +407,34 @@ export const openApiSpec = {
     },
   },
   paths: {
+    "/api/analytics/business": {
+      get: {
+        tags: ["Analytics"], summary: "Revenue by client and show, with overhead and growth totals",
+        description: "Uses current show pricing. Confirmed shows dated through today contribute revenue; future shows and quotes are separate. Payments are recorded balances on selected shows, not dated cash transactions. Every show is assigned once to its primary or earliest linked client.",
+        security: [{ cookieAuth: [] }],
+        parameters: [{ name: "year", in: "query", description: "Four-digit year or all; defaults to the current business year", schema: { type: "string", pattern: "^([1-9][0-9]{3}|all)$" } }],
+        responses: { 200: json({ type: "object", required: ["year", "years", "today", "totals", "clients", "shows", "monthly", "overhead"], properties: {
+          year: { type: "string" }, years: { type: "array", items: { type: "integer" } }, today: { type: "string", format: "date" },
+          totals: { type: "object", additionalProperties: { type: "integer" }, description: "Amounts in integer cents; also includes show/client counts and top_client_share as a percentage" },
+          clients: { type: "array", items: { type: "object" } }, shows: { type: "array", items: { type: "object" } },
+          monthly: { type: "array", items: { type: "object" } }, overhead: { type: "array", items: { type: "object" } },
+        } }), ...errorResponses },
+      },
+    },
+    "/api/analytics/overhead": {
+      post: {
+        tags: ["Analytics"], summary: "Record one actual overhead charge", security: [{ cookieAuth: [] }],
+        requestBody: { required: true, ...body({ type: "object", required: ["name", "category", "amount_cents", "incurred_on"], properties: {
+          name: { type: "string", minLength: 1, maxLength: 200 },
+          category: { type: "string", enum: ["insurance", "storage", "software", "vehicle", "marketing", "utilities", "other"] },
+          amount_cents: { type: "integer", minimum: 1, maximum: 2147483647 }, incurred_on: { type: "string", format: "date", description: "Must be today or earlier" },
+        } }) },
+        responses: { 201: json({ type: "object", properties: { expense: { type: "object" } } }), ...errorResponses },
+      },
+    },
+    "/api/analytics/overhead/{id}": {
+      delete: { tags: ["Analytics"], summary: "Remove an overhead charge", security: [{ cookieAuth: [] }], parameters: [idParam("id", "Overhead expense ID")], responses: { 200: okResponse, ...errorResponses } },
+    },
     "/api/auth/register": {
       post: {
         tags: ["Auth"],
