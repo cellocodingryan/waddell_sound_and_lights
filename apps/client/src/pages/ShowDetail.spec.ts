@@ -27,6 +27,93 @@ test("scheduled event end defaults to ten hours and follows labor minimums until
   await expect(page.getByLabel("End time", { exact: true })).toHaveValue("12:30");
 });
 
+test("historical scheduled bonuses stay visible, inherit into actual time, and can be removed independently", async ({ page }) => {
+  await expectPageToRender(page, { path: "/shows/show_test", expectedText: "Test Show" });
+  const bonus = { id: "on-time", name: "On time", amount_cents: 2500, is_applied: true };
+  const schedule = {
+    id: "schedule", item_type: "show", starts_at: "2026-11-18T13:00:00Z", ends_at: "2026-11-18T14:00:00Z",
+    labor_rate_id: "a1", labor_bonuses: [bonus], notes: null,
+  };
+  type Actual = { id: string | null; labor_bonuses: typeof bonus[] };
+  let entries: Actual[] = [];
+  let savedSelections: string[][] = [];
+  await page.route("**/api/shows/show_test", (route) => {
+    if (route.request().method() === "PATCH") {
+      const data = route.request().postDataJSON();
+      expect(data.labor_entries[0]).not.toHaveProperty("selected_labor_bonus_ids");
+      expect(data.schedule_items[0]).not.toHaveProperty("selected_labor_bonus_ids");
+      savedSelections = data.labor_entries.map((entry: Actual) => entry.labor_bonuses.filter((bonus) => bonus.is_applied).map((bonus) => bonus.id));
+      entries = data.labor_entries.map((entry: Actual) => ({
+        ...entry, id: "actual",
+      }));
+    }
+    return route.fulfill({ json: { show: {
+      id: "show_test", title: "Test Show", status: "QUOTE", parameters: [], schedule_items: [schedule], labor_entries: entries,
+      // The definition was deleted; stored bonus details must still be usable.
+      labor_rates: [{ id: "a1", name: "A1", rate_cents: 10000, charges_by_hour: true, overtime_after_hours: 8, bonuses: [] }],
+    } } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /Scheduled Events/ }).click();
+  const estimate = page.getByText("Estimate bonuses", { exact: true }).locator("..");
+  await expect(estimate.getByRole("checkbox", { name: /On time/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: /Scheduled Events/ })).toContainText("$125.00");
+  await page.getByRole("button", { name: /Actual Work/ }).click();
+  await page.getByRole("button", { name: "Add actual time", exact: true }).click();
+  const actual = page.getByText("Actual bonuses", { exact: true }).locator("..");
+  const checkbox = actual.getByRole("checkbox", { name: /On time/ });
+  await expect(checkbox).toBeChecked();
+  await expect(page.getByRole("button", { name: /Actual Work/ })).toContainText("$125.00");
+  await checkbox.uncheck();
+  await expect(estimate.getByRole("checkbox", { name: /On time/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: /Actual Work/ })).toContainText("$100.00");
+  await page.getByRole("button", { name: "Apply Changes", exact: true }).click();
+  await expect(page.getByText("Show saved.", { exact: true })).toBeVisible();
+  expect(savedSelections).toEqual([[]]);
+  await page.reload();
+  await page.getByRole("button", { name: /Actual Work/ }).click();
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.check();
+  await page.getByRole("button", { name: "Apply Changes", exact: true }).click();
+  await expect(page.getByText("Show saved.", { exact: true })).toBeVisible();
+  expect(savedSelections).toEqual([[bonus.id]]);
+});
+
+for (const [scheduled, actual, expected] of [[5, 4, 5], [10, 1, 10], [5, 6, 10], [5, 11, 10]]) {
+  test(`minimum-only preview: scheduled ${scheduled}, actual ${actual} bills ${expected} hours`, async ({ page }) => {
+    await expectPageToRender(page, { path: "/shows/show_test", expectedText: "Test Show" });
+    const at = (hours: number) => new Date(Date.parse("2026-11-18T13:00:00Z") + hours * 36e5).toISOString();
+    await page.route("**/api/shows/show_test", (route) => route.fulfill({ json: { show: {
+      id: "show_test", title: "Test Show", status: "QUOTE", parameters: [],
+      schedule_items: [{ id: "schedule", item_type: "show", starts_at: at(0), ends_at: at(scheduled),
+        labor_rate_id: "a1", labor_bonuses: [] }],
+      labor_entries: [{ id: "actual", schedule_item_id: "schedule", rate_id: "a1",
+        clock_in_at: at(0), clock_out_at: at(actual), labor_bonuses: [] }],
+      labor_rates: [{ id: "a1", name: "A1", rate_cents: 10000, possible_minimum_hours: [5, 10],
+        flat_minimum_hours: true, overtime_after_hours: 24, bonuses: [] }],
+    } } }));
+    await page.reload();
+    await expect(page.getByRole("button", { name: /Actual Work/ })).toContainText(new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(expected * 100));
+    await expect(page.getByRole("button", { name: /Scheduled Events/ })).toContainText(new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(scheduled * 100));
+  });
+}
+
+test("split actual previews count a scheduled guarantee once", async ({ page }) => {
+  await expectPageToRender(page, { path: "/shows/show_test", expectedText: "Test Show" });
+  const at = (hours: number) => new Date(Date.parse("2026-11-18T13:00:00Z") + hours * 36e5).toISOString();
+  await page.route("**/api/shows/show_test", (route) => route.fulfill({ json: { show: {
+    id: "show_test", title: "Test Show", status: "QUOTE", parameters: [],
+    schedule_items: [{ id: "schedule", item_type: "show", starts_at: at(0), ends_at: at(10),
+      labor_rate_id: "a1", labor_bonuses: [] }],
+    labor_entries: [0, 3].map((start) => ({ id: `actual-${start}`, schedule_item_id: "schedule", rate_id: "a1",
+      clock_in_at: at(start), clock_out_at: at(start + 3), labor_bonuses: [] })),
+    labor_rates: [{ id: "a1", name: "A1", rate_cents: 10000, possible_minimum_hours: [5, 10, 15],
+      flat_minimum_hours: true, overtime_after_hours: 24, bonuses: [] }],
+  } } }));
+  await page.reload();
+  await expect(page.getByRole("button", { name: /Actual Work/ })).toContainText("$1,000.00");
+});
+
 const inventory = [
   { id: "speaker", name: "Speaker", total_quantity: 8, default_rental_price_cents: 1000, linked_items: [{ inventory_item_id: "cable", quantity: 1 }] },
   { id: "mic", name: "Microphone", total_quantity: 5, default_rental_price_cents: 3000 },

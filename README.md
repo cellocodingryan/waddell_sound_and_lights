@@ -55,6 +55,19 @@ Apply `apps/server/schema.sql` to the database when upgrading (including the new
 used in emails; for local Vite development, use `http://localhost:5173`.
 PDF generation uses the existing Chrome/Chromium installation and `CHROME_PATH`.
 
+The existing schema-update command creates the labor history tables and removes
+the old bonus-ID columns without migrating their selections. Reselect bonuses on old shows manually to save
+their names and amounts in the new table.
+
+**Flat minimum only** uses the greater of scheduled and actual hours, rounds up
+to the next configured minimum, and caps at the highest minimum.
+
+Run the database regressions against an isolated test database:
+
+```sh
+LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor
+```
+
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).

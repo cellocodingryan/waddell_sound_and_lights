@@ -3714,7 +3714,7 @@ export default function SettingsPage() {
                         <label className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-white/15 bg-black/20 px-3 py-3 text-sm text-white/75">
                           <span>
                             <span className="block font-medium text-white">Flat minimum only</span>
-                            <span className="mt-1 block text-xs text-white/45">Charge the largest minimum that does not exceed the scheduled hours.</span>
+                            <span className="mt-1 block text-xs text-white/45">Use the greater of scheduled or actual hours, round up to a minimum-hour option, and cap at the highest option.</span>
                           </span>
                           <input
                             type="checkbox"

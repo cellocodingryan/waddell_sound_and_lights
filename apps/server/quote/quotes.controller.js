@@ -20,7 +20,16 @@ import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCale
 import { findInventoryStockConflicts, resolveShowInventory } from "../inventory/inventoryMath.js";
 import { getDocumentDisplayLines } from "../shows/documentLines.js";
 import { normalizeQuoteSchedule } from "./quoteSchedule.js";
+import { showLaborRateMaps } from "../labor-rates/showLaborRates.js";
 import { contractSigning, signatureDrawingDataUrl } from "../shows/contractSigning.js";
+import {
+  appliedBonusSelect,
+  inheritScheduledBonuses,
+  InvalidLaborBonusError,
+  normalizeLaborBonuses,
+  rateWithAppliedBonuses,
+  saveAppliedBonuses,
+} from "../labor-rates/appliedLaborBonuses.js";
 
 const execFileAsync = promisify(execFile);
 const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((s || "").trim());
@@ -295,12 +304,12 @@ function normalizeScheduleItems(value) {
     const startsAt = normalizeTimestamp(rawItem.starts_at);
     const endsAt = normalizeTimestamp(rawItem.ends_at);
     const laborRateId = cleanText(rawItem.labor_rate_id) || null;
-    const selectedLaborBonusIds = normalizeUuidArray(rawItem.selected_labor_bonus_ids);
+    const laborBonuses = normalizeLaborBonuses(rawItem.labor_bonuses);
     const notes = cleanText(rawItem.notes) || null;
 
     if (id && !uuidPattern.test(id)) return { error: "invalid_schedule_item_id" };
     if (laborRateId && !uuidPattern.test(laborRateId)) return { error: "invalid_labor_rate_id" };
-    if (!selectedLaborBonusIds) return { error: "invalid_labor_bonus_ids" };
+    if (laborBonuses === undefined) return { error: "invalid_labor_bonus_ids" };
     if (!allowedScheduleItemTypes.has(itemType)) return { error: "invalid_schedule_item_type" };
     if (startsAt === undefined || endsAt === undefined) return { error: "invalid_schedule_item_time" };
     if (startsAt && endsAt && new Date(endsAt) < new Date(startsAt)) {
@@ -313,7 +322,7 @@ function normalizeScheduleItems(value) {
       startsAt,
       endsAt,
       laborRateId,
-      selectedLaborBonusIds,
+      laborBonuses,
       notes,
       sortOrder: index,
     });
@@ -678,7 +687,7 @@ function normalizeLaborEntries(value, currentUserId) {
     const scheduleItemId = cleanText(rawEntry.schedule_item_id) || null;
     const rateId = cleanText(rawEntry.rate_id) || null;
     const personUserId = cleanText(rawEntry.person_user_id) || currentUserId || null;
-    const selectedLaborBonusIds = normalizeUuidArray(rawEntry.selected_labor_bonus_ids);
+    const laborBonuses = normalizeLaborBonuses(rawEntry.labor_bonuses);
     const clockInAt = normalizeTimestamp(rawEntry.clock_in_at);
     const clockOutAt = normalizeTimestamp(rawEntry.clock_out_at);
 
@@ -686,7 +695,7 @@ function normalizeLaborEntries(value, currentUserId) {
     if (scheduleItemId && !uuidPattern.test(scheduleItemId)) return { error: "invalid_labor_schedule_item_id" };
     if (rateId && !uuidPattern.test(rateId)) return { error: "invalid_labor_rate_id" };
     if (personUserId && !uuidPattern.test(personUserId)) return { error: "invalid_labor_person_user_id" };
-    if (!selectedLaborBonusIds) return { error: "invalid_labor_bonus_ids" };
+    if (laborBonuses === undefined) return { error: "invalid_labor_bonus_ids" };
     if (clockInAt === undefined || clockOutAt === undefined) return { error: "invalid_labor_entry_time" };
     if (clockInAt && clockOutAt && new Date(clockOutAt) < new Date(clockInAt)) {
       return { error: "invalid_labor_entry_range" };
@@ -697,7 +706,7 @@ function normalizeLaborEntries(value, currentUserId) {
       scheduleItemId,
       personUserId,
       rateId,
-      selectedLaborBonusIds,
+      laborBonuses,
       clockInAt,
       clockOutAt,
     });
@@ -807,13 +816,14 @@ function billableMinimumHours(chargeableHours, rate, actualHours = chargeableHou
     .sort((a, b) => a - b);
 
   if (rate.flat_minimum_hours) {
-    return [...minimums].reverse().find((minimum) => minimum <= actualHours) ?? actualHours;
+    return minimums.find((minimum) => actualHours <= minimum) ?? minimums.at(-1) ?? actualHours;
   }
 
   return minimums.find((minimum) => chargeableHours <= minimum) ?? chargeableHours;
 }
 
-function billableHours(hours, rate) {
+function billableHours(hours, rate, scheduledHours = 0) {
+  if (rate.flat_minimum_hours) hours = Math.max(hours, scheduledHours);
   if (hours <= 0) return 0;
 
   let chargeableHours = hours;
@@ -1108,13 +1118,13 @@ function workedTimeSegmentsBetween(startHours, endHours, rate) {
   });
 }
 
-function laborLineCostCents({ start, end, rate, selectedBonusIds = [], chainStart = start, previousChainActualHours = 0 }) {
+function laborLineCostCents({ start, end, rate, chainStart = start, previousChainActualHours = 0, previousChainScheduledHours = 0, chainScheduledHours = 0 }) {
   if (!rate) return 0;
 
   rate = effectiveLaborRate(rate, chainStart || start);
   const actualHours = hoursBetween(start, end);
-  const previousBillableHours = billableHours(previousChainActualHours, rate);
-  const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate);
+  const previousBillableHours = billableHours(previousChainActualHours, rate, previousChainScheduledHours);
+  const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate, chainScheduledHours);
   const hours = Math.max(chainBillableHours - previousBillableHours, 0);
   const workedTimePremium = Math.max(
     workedTimePremiumHours(chainBillableHours, rate) - workedTimePremiumHours(previousBillableHours, rate),
@@ -1123,7 +1133,6 @@ function laborLineCostCents({ start, end, rate, selectedBonusIds = [], chainStar
   const timeOfDayPremium = Math.min(overtimeWindowHours(start, end, rate.overtime_time_ranges ?? []), hours) * 0.5;
   const overtimeDatePremium = isOvertimeDay(chainStart, rate) ? hours * 0.5 : 0;
   const selectedBonusTotalCents = (rate.bonuses ?? [])
-    .filter((bonus) => selectedBonusIds.includes(bonus.id))
     .reduce((total, bonus) => total + Number(bonus.amount_cents ?? 0), 0);
 
   return Math.round(
@@ -1136,16 +1145,16 @@ function roundedHours(hours) {
   return Math.round(hours * 100) / 100;
 }
 
-function laborBreakdownLines({ start, end, rate, selectedBonusIds = [], description, chainStart = start, previousChainActualHours = 0 }) {
+function laborBreakdownLines({ start, end, rate, description, chainStart = start, previousChainActualHours = 0, previousChainScheduledHours = 0, chainScheduledHours = 0 }) {
   if (!rate) return [];
 
   rate = effectiveLaborRate(rate, chainStart || start);
   const rateCents = Number(rate.rate_cents ?? 0);
   const actualHours = hoursBetween(start, end);
-  const previousBillableHours = billableHours(previousChainActualHours, rate);
-  const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate);
+  const previousBillableHours = billableHours(previousChainActualHours, rate, previousChainScheduledHours);
+  const chainBillableHours = billableHours(previousChainActualHours + actualHours, rate, chainScheduledHours);
   const hours = Math.max(chainBillableHours - previousBillableHours, 0);
-  const expectedTotalCents = laborLineCostCents({ start, end, rate, selectedBonusIds, chainStart, previousChainActualHours });
+  const expectedTotalCents = laborLineCostCents({ start, end, rate, chainStart, previousChainActualHours, previousChainScheduledHours, chainScheduledHours });
   const lines = workedTimeSegmentsBetween(previousBillableHours, chainBillableHours, rate).map((segment) => ({
     kind: "labor",
     quantity: roundedHours(segment.hours),
@@ -1181,7 +1190,7 @@ function laborBreakdownLines({ start, end, rate, selectedBonusIds = [], descript
     });
   }
 
-  for (const bonus of (rate.bonuses ?? []).filter((item) => selectedBonusIds.includes(item.id))) {
+  for (const bonus of (rate.bonuses ?? [])) {
     lines.push({
       kind: "labor_bonus",
       quantity: 1,
@@ -1238,6 +1247,8 @@ function chainedLaborBreakdownLines(items) {
   let chainStart = "";
   let chainEnd = "";
   let previousChainActualHours = 0;
+  let chainScheduledHours = 0;
+  let scheduledIds = new Set();
 
   for (const item of items) {
     const continuesChain = Boolean(
@@ -1252,16 +1263,24 @@ function chainedLaborBreakdownLines(items) {
       chainRateId = item.rateId;
       chainStart = item.start;
       previousChainActualHours = 0;
+      chainScheduledHours = 0;
+      scheduledIds = new Set();
+    }
+    const previousChainScheduledHours = chainScheduledHours;
+    if (item.scheduleItemId && !scheduledIds.has(item.scheduleItemId)) {
+      chainScheduledHours += item.scheduledHours ?? 0;
+      scheduledIds.add(item.scheduleItemId);
     }
 
     lines.push(...laborBreakdownLines({
       start: item.start,
       end: item.end,
       rate: item.rate,
-      selectedBonusIds: item.selectedBonusIds,
       description: item.description,
       chainStart,
       previousChainActualHours,
+      previousChainScheduledHours,
+      chainScheduledHours,
     }));
 
     previousChainActualHours += hoursBetween(item.start, item.end);
@@ -1277,6 +1296,8 @@ function chainedLaborCostCents(items) {
   let chainStart = "";
   let chainEnd = "";
   let previousChainActualHours = 0;
+  let chainScheduledHours = 0;
+  let scheduledIds = new Set();
 
   for (const item of items) {
     const continuesChain = Boolean(
@@ -1291,15 +1312,23 @@ function chainedLaborCostCents(items) {
       chainRateId = item.rateId;
       chainStart = item.start;
       previousChainActualHours = 0;
+      chainScheduledHours = 0;
+      scheduledIds = new Set();
+    }
+    const previousChainScheduledHours = chainScheduledHours;
+    if (item.scheduleItemId && !scheduledIds.has(item.scheduleItemId)) {
+      chainScheduledHours += item.scheduledHours ?? 0;
+      scheduledIds.add(item.scheduleItemId);
     }
 
     total += laborLineCostCents({
       start: item.start,
       end: item.end,
       rate: item.rate,
-      selectedBonusIds: item.selectedBonusIds ?? [],
       chainStart,
       previousChainActualHours,
+      previousChainScheduledHours,
+      chainScheduledHours,
     });
 
     previousChainActualHours += hoursBetween(item.start, item.end);
@@ -1422,8 +1451,7 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
   const completeActualEntries = (show.labor_entries ?? []).filter((entry) => entry.clock_in_at && entry.clock_out_at);
   const useActualLabor = documentType === "invoice" && completeActualEntries.length > 0;
   const scheduledLaborItems = (show.schedule_items ?? []).filter((item) => item.labor_rate_id).map((item) => {
-    const rate = rateById.get(item.labor_rate_id);
-    const selectedBonusIds = item.selected_labor_bonus_ids ?? [];
+    const rate = rateWithAppliedBonuses(rateById.get(item.labor_rate_id), item);
     const description = `${item.item_type || "Scheduled"} labor${rate?.name ? ` - ${rate.name}` : ""}`;
 
     return {
@@ -1431,7 +1459,6 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
       end: item.ends_at,
       rateId: item.labor_rate_id,
       rate,
-      selectedBonusIds,
       description,
     };
   });
@@ -1439,9 +1466,8 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
 
   const laborLines = useActualLabor
     ? chainedLaborBreakdownLines(completeActualEntries.map((entry) => {
-        const rate = rateById.get(entry.rate_id);
+        const rate = rateWithAppliedBonuses(rateById.get(entry.rate_id), entry);
         const scheduleItem = scheduleById.get(entry.schedule_item_id);
-        const selectedBonusIds = entry.selected_labor_bonus_ids ?? scheduleItem?.selected_labor_bonus_ids ?? [];
         const billedStart = payableActualStart(entry, rate, scheduleById);
         const description = `${scheduleItem?.item_type || "Actual"} labor${rate?.name ? ` - ${rate.name}` : ""}`;
 
@@ -1449,8 +1475,9 @@ export function buildShowDocument(show, documentType, displayOptions = documentD
           start: billedStart,
           end: entry.clock_out_at,
           rateId: entry.rate_id,
+          scheduleItemId: entry.schedule_item_id,
+          scheduledHours: hoursBetween(scheduleItem?.starts_at, scheduleItem?.ends_at),
           rate,
-          selectedBonusIds,
           description,
         };
       }))
@@ -2155,20 +2182,6 @@ function normalizeOvertimeTimeRanges(value) {
   }
 
   return ranges;
-}
-
-function normalizeUuidArray(value) {
-  if (value == null) return [];
-  if (!Array.isArray(value)) return undefined;
-
-  const ids = [];
-  for (const item of value) {
-    const id = cleanText(item);
-    if (!uuidPattern.test(id)) return undefined;
-    ids.push(id);
-  }
-
-  return [...new Set(ids)];
 }
 
 export function normalizeLaborRate(body) {
@@ -2994,6 +3007,7 @@ export async function listLaborRates(req, res) {
   try {
     const result = await pool.query(`
       ${laborRateSelect}
+      where lr.deleted_at is null
       group by lr.id
       order by lower(lr.name), lr.name, lr.rate_cents
     `);
@@ -3105,7 +3119,7 @@ export async function updateLaborRate(req, res) {
           two_point_five_time_after_hours = $14,
           triple_time_after_hours = $15,
           updated_at = now()
-        where id = $1
+        where id = $1 and deleted_at is null
         returning *
       `,
       [
@@ -3154,7 +3168,7 @@ export async function deleteLaborRate(req, res) {
   if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_labor_rate_id" });
 
   try {
-    const result = await pool.query(`delete from labor_rates where id = $1`, [id]);
+    const result = await pool.query(`update labor_rates set deleted_at = now() where id = $1 and deleted_at is null`, [id]);
     if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
     return res.json({ ok: true });
   } catch (err) {
@@ -3657,9 +3671,10 @@ export async function listShows(req, res) {
         first_schedule as (
           select distinct on (ssi.show_id)
             ssi.show_id,
-            lr.name as first_schedule_role
+            coalesce(slr.rate->>'name', lr.name) as first_schedule_role
           from show_schedule_items ssi
           left join labor_rates lr on lr.id = ssi.labor_rate_id
+          left join show_labor_rates slr on slr.show_id = ssi.show_id and slr.labor_rate_id = ssi.labor_rate_id
           order by ssi.show_id, ssi.sort_order, ssi.starts_at nulls last, ssi.created_at
         ),
         schedule_actuals as (
@@ -3761,7 +3776,7 @@ export async function listShows(req, res) {
             starts_at,
             ends_at,
             labor_rate_id,
-            selected_labor_bonus_ids,
+            ${appliedBonusSelect("schedule_item_id", "show_schedule_items.id")},
             sort_order,
             created_at
           from show_schedule_items
@@ -3777,7 +3792,7 @@ export async function listShows(req, res) {
             show_id,
             schedule_item_id,
             rate_id,
-            selected_labor_bonus_ids,
+            ${appliedBonusSelect("labor_entry_id", "show_labor_entries.id")},
             clock_in_at,
             clock_out_at,
             created_at
@@ -3818,6 +3833,7 @@ export async function listShows(req, res) {
             ) as bonuses
           from labor_rates lr
           left join labor_rate_bonuses lrb on lrb.labor_rate_id = lr.id
+          where lr.deleted_at is null
           group by lr.id
         `
       ),
@@ -3838,7 +3854,7 @@ export async function listShows(req, res) {
       ),
     ]);
 
-    const laborRateById = new Map(laborRatesResult.rows.map((rate) => [rate.id, rate]));
+    const laborRatesByShow = await showLaborRateMaps(pool, showIds, laborRatesResult.rows);
     const scheduleItemsByShowId = new Map();
     const scheduleItemById = new Map();
     for (const item of scheduleItemsResult.rows) {
@@ -3862,6 +3878,7 @@ export async function listShows(req, res) {
     }
 
     const shows = result.rows.map((show) => {
+      const laborRateById = laborRatesByShow.get(show.id);
       const scheduleItems = scheduleItemsByShowId.get(show.id) ?? [];
       const laborEntries = laborEntriesByShowId.get(show.id) ?? [];
       const completeActualEntries = laborEntries.filter((entry) => entry.clock_in_at && entry.clock_out_at);
@@ -3872,21 +3889,22 @@ export async function listShows(req, res) {
           start: item.starts_at,
           end: item.ends_at,
           rateId: item.labor_rate_id,
-          rate: laborRateById.get(item.labor_rate_id),
-          selectedBonusIds: item.selected_labor_bonus_ids ?? [],
+          rate: rateWithAppliedBonuses(laborRateById.get(item.labor_rate_id), item),
         }));
       const actualLaborItems = completeActualEntries
         .filter((entry) => entry.rate_id)
         .map((entry) => {
-          const rate = laborRateById.get(entry.rate_id);
+          const rate = rateWithAppliedBonuses(laborRateById.get(entry.rate_id), entry);
           const billedStart = payableActualStart(entry, rate, scheduleItemById);
+          const scheduleItem = scheduleItemById.get(entry.schedule_item_id);
 
           return {
             start: billedStart,
             end: entry.clock_out_at,
             rateId: entry.rate_id,
+            scheduleItemId: entry.schedule_item_id,
+            scheduledHours: hoursBetween(scheduleItem?.starts_at, scheduleItem?.ends_at),
             rate,
-            selectedBonusIds: entry.selected_labor_bonus_ids ?? [],
           };
         })
         .filter((item) => item.start && item.end);
@@ -3944,7 +3962,7 @@ export async function parseQuoteDescription(req, res) {
 
 async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
   const model = await quoteCreationLlmModel();
-  const { rows: laborRates } = await pool.query("select id, name, possible_minimum_hours from labor_rates order by name");
+  const { rows: laborRates } = await pool.query("select id, name, possible_minimum_hours from labor_rates where deleted_at is null order by name");
   const now = new Date();
 
   const llmStartedAt = Date.now();
@@ -4273,12 +4291,13 @@ export async function createShow(req, res) {
     const scheduleItems = normalizedScheduleItems.items;
     if (scheduleItems) {
       for (const item of scheduleItems) {
-        await client.query(
+        const inserted = await client.query(
           `
             insert into show_schedule_items
-              (show_id, item_type, starts_at, ends_at, labor_rate_id, selected_labor_bonus_ids, notes, sort_order)
+              (show_id, item_type, starts_at, ends_at, labor_rate_id, notes, sort_order)
             values
-              ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6::uuid[], $7, $8)
+              ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6, $7)
+            returning id
           `,
           [
             result.rows[0].id,
@@ -4286,11 +4305,11 @@ export async function createShow(req, res) {
             item.startsAt,
             item.endsAt,
             item.laborRateId,
-            item.selectedLaborBonusIds,
             item.notes,
             item.sortOrder,
           ]
         );
+        await saveAppliedBonuses(client, { scheduleItemId: inserted.rows[0].id, rateId: item.laborRateId, bonuses: item.laborBonuses });
       }
     }
 
@@ -4302,6 +4321,7 @@ export async function createShow(req, res) {
     try {
       await client.query("rollback");
     } catch {}
+    if (err instanceof InvalidLaborBonusError) return res.status(400).json({ error: err.message });
     logRequestError(req, err, "Creating show failed");
     return res.status(500).json({ error: "server_error" });
   } finally {
@@ -4530,7 +4550,7 @@ async function selectShowById(showId) {
           u.first_name as person_first_name,
           u.last_name as person_last_name,
           sle.rate_id,
-          sle.selected_labor_bonus_ids,
+          ${appliedBonusSelect("labor_entry_id", "sle.id")},
           sle.clock_in_at,
           sle.clock_out_at,
           sle.created_at,
@@ -4550,7 +4570,7 @@ async function selectShowById(showId) {
           starts_at,
           ends_at,
           labor_rate_id,
-          selected_labor_bonus_ids,
+          ${appliedBonusSelect("schedule_item_id", "show_schedule_items.id")},
           notes,
           google_calendar_id,
           google_event_id,
@@ -4596,6 +4616,7 @@ async function selectShowById(showId) {
           ) as bonuses
         from labor_rates lr
         left join labor_rate_bonuses lrb on lrb.labor_rate_id = lr.id
+        where lr.deleted_at is null
         group by lr.id
         order by lr.name, lr.rate_cents
       `
@@ -4729,7 +4750,7 @@ async function selectShowById(showId) {
     parameters: parametersResult.rows,
     schedule_items: scheduleItemsResult.rows,
     labor_entries: laborEntriesResult.rows,
-    labor_rates: laborRatesResult.rows,
+    labor_rates: [...(await showLaborRateMaps(pool, [showId], laborRatesResult.rows)).get(showId).values()],
     show_equipment_items: showEquipmentItemsResult.rows,
     show_inventory_items: resolveShowInventory(showEquipmentItemsResult.rows, inventoryItemsResult.rows, packagesResult.rows),
     inventory_items: inventoryItemsResult.rows,
@@ -4883,7 +4904,6 @@ export async function clockShowLabor(req, res) {
   const laborEntryId = cleanText(req.body?.labor_entry_id);
   const scheduleItemId = cleanText(req.body?.schedule_item_id) || null;
   const rateId = cleanText(req.body?.rate_id) || null;
-  let selectedLaborBonusIds = [];
 
   if (!currentUserId || !uuidPattern.test(currentUserId)) return res.status(401).json({ error: "unauthorized" });
   if (!["clock_in", "clock_out"].includes(action)) return res.status(400).json({ error: "invalid_clock_action" });
@@ -4904,14 +4924,13 @@ export async function clockShowLabor(req, res) {
 
     if (scheduleItemId) {
       const scheduleResult = await client.query(
-        `select id, selected_labor_bonus_ids from show_schedule_items where id = $1 and show_id = $2`,
+        `select id from show_schedule_items where id = $1 and show_id = $2`,
         [scheduleItemId, showId]
       );
       if (scheduleResult.rowCount === 0) {
         await client.query("rollback");
         return res.status(400).json({ error: "invalid_labor_schedule_item_id" });
       }
-      selectedLaborBonusIds = scheduleResult.rows[0].selected_labor_bonus_ids ?? [];
     }
 
     if (action === "clock_in") {
@@ -4929,25 +4948,26 @@ export async function clockShowLabor(req, res) {
       );
 
       if (openResult.rowCount === 0) {
-        await client.query(
+        const inserted = await client.query(
           `
             insert into show_labor_entries (
               show_id,
               schedule_item_id,
               person_user_id,
               rate_id,
-              clock_in_at,
-              selected_labor_bonus_ids
+              clock_in_at
             )
-            values ($1, $2, $3, $4, now(), $5::uuid[])
+            values ($1, $2, $3, $4, now())
+            returning id
           `,
-          [showId, scheduleItemId, currentUserId, rateId, selectedLaborBonusIds]
+          [showId, scheduleItemId, currentUserId, rateId]
         );
+        await inheritScheduledBonuses(client, inserted.rows[0].id, scheduleItemId);
       }
     } else {
       const currentScheduleResult = await client.query(
         `
-          select id, labor_rate_id, starts_at, selected_labor_bonus_ids
+          select id, labor_rate_id, starts_at
           from show_schedule_items
           where show_id = $1
             and starts_at is not null
@@ -4980,7 +5000,6 @@ export async function clockShowLabor(req, res) {
             rate_id = coalesce($6, rate_id),
             clock_in_at = $4::timestamptz - interval '15 minutes',
             clock_out_at = now(),
-            selected_labor_bonus_ids = $7::uuid[],
             updated_at = now()
           where show_id = $1
             and clock_out_at is null
@@ -4998,12 +5017,11 @@ export async function clockShowLabor(req, res) {
           currentScheduleItem.starts_at,
           currentScheduleItem.id,
           currentScheduleItem.labor_rate_id,
-          currentScheduleItem.selected_labor_bonus_ids ?? [],
         ]
       );
 
       if (result.rowCount === 0) {
-        await client.query(
+        const inserted = await client.query(
           `
             insert into show_labor_entries (
               show_id,
@@ -5011,10 +5029,10 @@ export async function clockShowLabor(req, res) {
               person_user_id,
               rate_id,
               clock_in_at,
-              clock_out_at,
-              selected_labor_bonus_ids
+              clock_out_at
             )
-            values ($1, $2, $3, $4, $5::timestamptz - interval '15 minutes', now(), $6::uuid[])
+            values ($1, $2, $3, $4, $5::timestamptz - interval '15 minutes', now())
+            returning id
           `,
           [
             showId,
@@ -5022,9 +5040,9 @@ export async function clockShowLabor(req, res) {
             currentUserId,
             currentScheduleItem.labor_rate_id,
             currentScheduleItem.starts_at,
-            currentScheduleItem.selected_labor_bonus_ids ?? [],
           ]
         );
+        await inheritScheduledBonuses(client, inserted.rows[0].id, currentScheduleItem.id);
       }
     }
 
@@ -5244,8 +5262,9 @@ export async function updateShow(req, res) {
       }
 
       for (const item of scheduleItems) {
+        let savedItem;
         if (item.id) {
-          await client.query(
+          savedItem = await client.query(
             `
               update show_schedule_items
               set
@@ -5253,12 +5272,12 @@ export async function updateShow(req, res) {
                 starts_at = $4::timestamptz,
                 ends_at = $5::timestamptz,
                 labor_rate_id = $6,
-                selected_labor_bonus_ids = $7::uuid[],
-                notes = $8,
-                sort_order = $9,
+                notes = $7,
+                sort_order = $8,
                 updated_at = now()
               where show_id = $1
                 and id = $2
+              returning id
             `,
             [
               showId,
@@ -5267,18 +5286,18 @@ export async function updateShow(req, res) {
               item.startsAt,
               item.endsAt,
               item.laborRateId,
-              item.selectedLaborBonusIds,
               item.notes,
               item.sortOrder,
             ]
           );
         } else {
-          await client.query(
+          savedItem = await client.query(
             `
             insert into show_schedule_items
-              (show_id, item_type, starts_at, ends_at, labor_rate_id, selected_labor_bonus_ids, notes, sort_order)
+              (show_id, item_type, starts_at, ends_at, labor_rate_id, notes, sort_order)
             values
-              ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6::uuid[], $7, $8)
+              ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6, $7)
+            returning id
             `,
             [
               showId,
@@ -5286,11 +5305,13 @@ export async function updateShow(req, res) {
               item.startsAt,
               item.endsAt,
               item.laborRateId,
-              item.selectedLaborBonusIds,
               item.notes,
               item.sortOrder,
             ]
           );
+        }
+        if (savedItem.rowCount) {
+          await saveAppliedBonuses(client, { scheduleItemId: savedItem.rows[0].id, rateId: item.laborRateId, bonuses: item.laborBonuses });
         }
       }
     }
@@ -5334,8 +5355,12 @@ export async function updateShow(req, res) {
       }
 
       for (const entry of laborEntries) {
+        let savedEntry;
+        let shouldInherit = !entry.id;
         if (entry.id) {
-          await client.query(
+          const previous = await client.query(`select schedule_item_id from show_labor_entries where show_id = $1 and id = $2`, [showId, entry.id]);
+          shouldInherit = previous.rows[0]?.schedule_item_id !== entry.scheduleItemId;
+          savedEntry = await client.query(
             `
               update show_labor_entries
               set
@@ -5344,10 +5369,10 @@ export async function updateShow(req, res) {
                 rate_id = $5,
                 clock_in_at = $6::timestamptz,
                 clock_out_at = $7::timestamptz,
-                selected_labor_bonus_ids = $8::uuid[],
                 updated_at = now()
               where show_id = $1
                 and id = $2
+              returning id
             `,
             [
               showId,
@@ -5357,11 +5382,10 @@ export async function updateShow(req, res) {
               entry.rateId,
               entry.clockInAt,
               entry.clockOutAt,
-              entry.selectedLaborBonusIds,
             ]
           );
         } else {
-          await client.query(
+          savedEntry = await client.query(
             `
               insert into show_labor_entries (
                 show_id,
@@ -5369,10 +5393,10 @@ export async function updateShow(req, res) {
                 person_user_id,
                 rate_id,
                 clock_in_at,
-                clock_out_at,
-                selected_labor_bonus_ids
+                clock_out_at
               )
-              values ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, $7::uuid[])
+              values ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz)
+              returning id
             `,
             [
               showId,
@@ -5381,9 +5405,13 @@ export async function updateShow(req, res) {
               entry.rateId,
               entry.clockInAt,
               entry.clockOutAt,
-              entry.selectedLaborBonusIds,
             ]
           );
+        }
+        if (savedEntry.rowCount) {
+          const laborEntryId = savedEntry.rows[0].id;
+          if (shouldInherit) await inheritScheduledBonuses(client, laborEntryId, entry.scheduleItemId);
+          await saveAppliedBonuses(client, { laborEntryId, rateId: entry.rateId, bonuses: entry.laborBonuses });
         }
       }
     }
@@ -5515,6 +5543,7 @@ export async function updateShow(req, res) {
     try {
       await client.query("rollback");
     } catch {}
+    if (err instanceof InvalidLaborBonusError) return res.status(400).json({ error: err.message });
     logRequestError(req, err, "Updating show failed");
     return res.status(500).json({ error: "server_error" });
   } finally {

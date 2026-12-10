@@ -860,7 +860,7 @@ export default function ShowImportPage() {
           ),
           ends_at: endDateTimeForRow(row, draft),
           labor_rate_id: laborRateIdFor(row),
-          selected_labor_bonus_ids: [],
+          labor_bonuses: [],
           notes: valueFor(row, draft, "notes"),
         }));
 
