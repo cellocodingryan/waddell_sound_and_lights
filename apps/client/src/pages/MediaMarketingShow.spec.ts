@@ -1,6 +1,184 @@
 import { expect, test } from "@playwright/test";
 import { expectPageToRender } from "../test/pageSmoke";
 
+test("Instagram unpublishing beside the published draft deletes its original post, preserves edits, and survives reload", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  const publicationId = "22222222-2222-4222-8222-222222222222";
+  const draft = { id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: [],
+    social_posts: [{ id: postId, platform: "Instagram", post_type: "Feed caption", text: "Later saved draft", photo_ids: [], notes: "" }] };
+  const publication = { id: publicationId, social_post_id: postId, status: "published", media_id: "200", caption: "Original Instagram caption", published_at: "2026-12-23T12:00:00Z", deleted_at: null as string | null };
+  const other = { id: "33333333-3333-4333-8333-333333333333", social_post_id: "44444444-4444-4444-8444-444444444444", status: "published", media_id: "300", caption: "Another saved post" };
+  let saves = 0;
+  let deletions = 0;
+  await page.route("**/api/shows/show_test/event-page", (route) => {
+    if (route.request().method() === "PUT") saves++;
+    return route.fulfill({ json: { event_page: draft } });
+  });
+  await page.route("**/api/shows/show_test/instagram-publications", (route) => route.fulfill({ json: { publications: [publication, other], deletion_available: true } }));
+  await page.route("**/api/shows/show_test/instagram-publications/*", (route) => {
+    expect(route.request().method()).toBe("DELETE");
+    expect(route.request().url()).toContain(`instagram-publications/${publicationId}`);
+    expect(route.request().postData()).toBeNull();
+    deletions++;
+    publication.deleted_at = "2026-12-23T13:00:00Z";
+    return route.fulfill({ json: { deleted: true, publication_id: publicationId, deleted_at: publication.deleted_at } });
+  });
+  await page.reload();
+  const headline = page.getByRole("textbox", { name: "Marketing headline", exact: true });
+  const copy = page.getByRole("textbox", { name: "Post copy", exact: true });
+  await headline.fill("Unsaved headline");
+  await copy.fill("Unsaved new caption");
+  const panel = page.getByRole("region", { name: "Published Instagram posts", exact: true });
+  const target = panel.getByRole("listitem").filter({ hasText: "Original Instagram caption" });
+  const remove = page.getByRole("group", { name: "Instagram publishing", exact: true }).getByRole("button", { name: "Unpublish from Instagram", exact: true });
+  let confirmed = false;
+  page.on("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("Original Instagram caption");
+    expect(dialog.message()).toContain("permanently deletes");
+    if (confirmed) await dialog.accept(); else await dialog.dismiss();
+  });
+  await remove.click();
+  expect(deletions).toBe(0);
+  confirmed = true;
+  await remove.click();
+  await expect(target.getByRole("status")).toHaveText("Deleted from Instagram. The show's draft and media are saved.");
+  await expect(page.getByRole("button", { name: "Publish to Instagram again", exact: true })).toBeEnabled();
+  await expect(panel.getByRole("listitem").filter({ hasText: "Another saved post" }).getByRole("button", { name: "Unpublish from Instagram", exact: true })).toBeEnabled();
+  await expect(headline).toHaveValue("Unsaved headline");
+  await expect(copy).toHaveValue("Unsaved new caption");
+  expect(saves).toBe(0);
+  expect(deletions).toBe(1);
+  await page.reload();
+  await expect(target.getByRole("status")).toHaveText("Deleted from Instagram. The show's draft and media are saved.");
+  await expect(copy).toHaveValue("Later saved draft");
+});
+
+test("Instagram republishes a deleted draft and removes the new publication without changing its history", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  let draft = { id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: [],
+    social_posts: [{ id: postId, platform: "Instagram", post_type: "Feed caption", text: "Updated caption", photo_ids: [], notes: "" }] };
+  const old = { id: "old-publication", social_post_id: postId, status: "published", media_id: "200", caption: "Old caption", deleted_at: "2026-12-23T12:00:00Z" };
+  let current: typeof old | null = null;
+  let publishes = 0;
+  await page.route("**/api/shows/show_test/event-page", route => {
+    if (route.request().method() === "PUT") draft = { ...draft, ...route.request().postDataJSON() };
+    return route.fulfill({ json: { event_page: draft } });
+  });
+  await page.route("**/api/shows/show_test/instagram-publications", route => route.fulfill({ json: {
+    publications: current ? [old, current] : [old], deletion_available: true,
+  } }));
+  await page.route(`**/api/shows/show_test/event-page/social-posts/${postId}/instagram`, route => {
+    publishes++;
+    current = { ...old, id: "new-publication", media_id: "201", caption: draft.social_posts[0].text, deleted_at: "" };
+    return route.fulfill({ status: 202, json: { publication: current } });
+  });
+  await page.route("**/api/shows/show_test/instagram-publications/*", route => {
+    expect(route.request().method()).toBe("DELETE");
+    expect(route.request().url()).toContain("/new-publication");
+    current!.deleted_at = "2026-12-23T13:00:00Z";
+    return route.fulfill({ json: { deleted: true, publication_id: current!.id, deleted_at: current!.deleted_at } });
+  });
+  await page.reload();
+  page.on("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Publish to Instagram again", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Published to Instagram", exact: true })).toBeDisabled();
+  await page.reload();
+  const controls = page.getByRole("group", { name: "Instagram publishing", exact: true });
+  await expect(controls.getByRole("button", { name: "Published to Instagram", exact: true })).toBeDisabled();
+  await controls.getByRole("button", { name: "Unpublish from Instagram", exact: true }).click();
+  await expect(controls.getByRole("button", { name: "Publish to Instagram again", exact: true })).toBeEnabled();
+  const history = page.getByRole("region", { name: "Published Instagram posts", exact: true });
+  await expect(history.getByRole("listitem")).toHaveCount(2);
+  await expect(history.getByRole("status")).toHaveCount(2);
+  expect(old.deleted_at).toBe("2026-12-23T12:00:00Z");
+  expect(publishes).toBe(1);
+});
+
+test("Instagram unpublishing requires removal access even when publishing is configured", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  let removalAvailable = false;
+  await page.route("**/api/shows/show_test/event-page", (route) => route.fulfill({ json: { event_page: {
+    id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: [],
+    social_posts: [{ id: postId, platform: "Instagram", post_type: "Feed caption", text: "Saved caption", photo_ids: [], notes: "" }],
+  } } }));
+  await page.route("**/api/shows/show_test/instagram-publications", (route) => route.fulfill({ json: { deletion_available: removalAvailable, publications: [{
+    id: "22222222-2222-4222-8222-222222222222", social_post_id: postId, status: "published", media_id: "200", caption: "Saved caption",
+  }] } }));
+  await page.reload();
+  const controls = page.getByRole("group", { name: "Instagram publishing", exact: true });
+  await expect(controls.getByRole("button", { name: "Unpublish from Instagram", exact: true })).toBeDisabled();
+  await expect(controls.getByText("The server could not verify Instagram deletion permission. Reconnect Instagram in Settings and approve the required permissions, then refresh this page.", { exact: true })).toBeVisible();
+  removalAvailable = true;
+  await page.reload();
+  await expect(controls.getByRole("button", { name: "Unpublish from Instagram", exact: true })).toBeEnabled();
+});
+
+test("Instagram history remains removable after its draft was removed, and failed deletion leaves it available", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const publicationId = "22222222-2222-4222-8222-222222222222";
+  await page.route("**/api/shows/show_test/event-page", (route) => route.fulfill({ json: { event_page: {
+    id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: [], social_posts: [],
+  } } }));
+  await page.route("**/api/shows/show_test/instagram-publications", (route) => route.fulfill({ json: { deletion_available: true, publications: [{
+    id: publicationId, social_post_id: "11111111-1111-4111-8111-111111111111", status: "published", media_id: "200", caption: "A post whose draft was removed",
+  }] } }));
+  await page.route(`**/api/shows/show_test/instagram-publications/${publicationId}`, (route) => route.fulfill({ status: 502, json: { error: "Instagram denied deletion. Check the token's permissions." } }));
+  await page.reload();
+  page.on("dialog", (dialog) => dialog.accept());
+  const panel = page.getByRole("region", { name: "Published Instagram posts", exact: true });
+  await panel.getByRole("button", { name: "Unpublish from Instagram", exact: true }).click();
+  await expect(panel.getByRole("alert")).toHaveText("Instagram denied deletion. Check the token's permissions.");
+  await expect(panel.getByRole("button", { name: "Unpublish from Instagram", exact: true })).toBeEnabled();
+  await expect(panel.getByRole("status")).toHaveCount(0);
+});
+
+test("Instagram publishes the saved caption once and remembers completion after reload", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  let draft = { id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: ["A1"], social_posts: [{ id: postId, platform: "Instagram", post_type: "Feed caption", text: "Original caption", photo_ids: [], notes: "" }] };
+  let publication: Record<string, unknown> | null = null;
+  let saves = 0;
+  let publishes = 0;
+  await page.route("**/api/shows/show_test/event-page", async (route) => {
+    if (route.request().method() === "PUT") { saves++; draft = { ...draft, ...route.request().postDataJSON() }; }
+    await route.fulfill({ json: { event_page: draft } });
+  });
+  await page.route("**/api/shows/show_test/instagram-publications", (route) => route.fulfill({ json: { publications: publication ? [publication] : [] } }));
+  await page.route(`**/api/shows/show_test/event-page/social-posts/${postId}/instagram`, async (route) => {
+    publishes++;
+    expect(saves).toBe(1);
+    expect(draft.social_posts[0].text).toBe("Ready for Instagram");
+    publication = { id: "publication", social_post_id: postId, status: "published", published_at: "2026-12-22T15:00:00Z" };
+    await route.fulfill({ status: 202, json: { publication } });
+  });
+  await page.reload();
+  await page.getByRole("textbox", { name: "Post copy", exact: true }).fill("Ready for Instagram");
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Publish to Instagram", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Published to Instagram", exact: true })).toBeDisabled();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Published to Instagram", exact: true })).toBeDisabled();
+  expect(publishes).toBe(1);
+});
+
+test("uncertain Instagram publishing blocks retries and displays the verification instruction", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  await page.route("**/api/shows/show_test/event-page", (route) => route.fulfill({ json: { event_page: {
+    id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: [],
+    social_posts: [{ id: postId, platform: "Instagram", post_type: "Feed caption", text: "Caption", photo_ids: [], notes: "" }],
+  } } }));
+  await page.route("**/api/shows/show_test/instagram-publications", (route) => route.fulfill({ json: { publications: [{
+    social_post_id: postId, status: "unknown", error: "Check the account directly before creating another post.",
+  }] } }));
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Check Instagram account", exact: true })).toBeDisabled();
+  await expect(page.getByRole("alert")).toHaveText("Check the account directly before creating another post.");
+});
+
 test("MediaMarketingShow page renders", async ({ page }) => {
   await expectPageToRender(page, {
     path: "/media-marketing/shows/show_test",

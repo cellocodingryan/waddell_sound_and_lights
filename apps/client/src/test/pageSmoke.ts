@@ -144,6 +144,8 @@ async function handleApiRoute(route: Route, authenticated: boolean) {
   if (path === "/api/settings") return json(route, { settings: {} });
   if (path === "/api/settings/llm/models") return json(route, { models: [] });
   if (path === "/api/google-calendar/status") return json(route, { configured: false, connected: false });
+  if (path === "/api/instagram/status") return json(route, { configured: false, connected: false });
+  if (/^\/api\/shows\/[^/]+\/instagram-publications$/.test(path)) return json(route, { publications: [] });
   if (path === "/api/show-parameters") return json(route, { parameters: [] });
   if (path === "/api/clients") return json(route, { clients: [] });
   if (path === "/api/venues") return json(route, { venues: [] });

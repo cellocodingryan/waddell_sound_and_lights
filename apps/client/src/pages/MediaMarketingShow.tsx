@@ -4,6 +4,8 @@ import { Archive, ArrowLeft, Check, ChevronLeft, ChevronRight, Download, Externa
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
+import InstagramPublishButton from "../components/InstagramPublishButton";
+import InstagramPublishedPosts from "../components/InstagramPublishedPosts";
 
 type Tab = "media" | "marketing";
 
@@ -312,6 +314,7 @@ export default function MediaMarketingShow() {
   const [compressingShowMedia, setCompressingShowMedia] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const [instagramRefresh, setInstagramRefresh] = useState(0);
 
   useEffect(() => {
     if (location.hash === "#media") setActiveTab("media");
@@ -1102,7 +1105,7 @@ export default function MediaMarketingShow() {
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <h2 className="text-lg font-semibold">Social Media Copy</h2>
-                      <p className="mt-1 text-sm text-white/55">Each post includes approved social media in the order above, up to 10 distinct images or videos.</p>
+                      <p className="mt-1 text-sm text-white/55">Each post includes approved social media in the order above, up to 10 distinct images or videos. A Reel requires exactly one video.</p>
                     </div>
                     <button type="button" onClick={addSocialPost} disabled={marketingBusy} className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-sm text-white/80 hover:border-white/40 hover:text-white disabled:opacity-50">
                       <Plus className="h-4 w-4" />
@@ -1141,7 +1144,7 @@ export default function MediaMarketingShow() {
                                 <option value={post.post_type} disabled>{post.post_type} (saved post type)</option>
                               )}
                               {postTypesForPlatform(post.platform).map((postType) => (
-                                <option key={postType} value={postType}>{postType}</option>
+                                <option key={postType} value={postType}>{postType === "Feed caption" ? "Post" : postType}</option>
                               ))}
                             </select>
                           </label>
@@ -1178,9 +1181,15 @@ export default function MediaMarketingShow() {
                             </button>
                           </div>
                         </div>
+                        {post.platform.trim().toLowerCase() === "instagram" && post.id && id && (
+                          <InstagramPublishButton showId={id} postId={post.id} busy={marketingBusy}
+                            refreshKey={instagramRefresh} onPublicationChanged={() => setInstagramRefresh((current) => current + 1)}
+                            onSave={async () => Boolean(await saveMarketing(false, true))} />
+                        )}
                       </article>
                     ); })}
                   </fieldset>
+                  {id && <InstagramPublishedPosts showId={id} refreshKey={instagramRefresh} onDeleted={() => setInstagramRefresh((current) => current + 1)} />}
                 </div>
               </section>
             ) : (

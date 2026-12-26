@@ -2774,7 +2774,7 @@ export default function ShowDetailPage() {
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
                     <div>
                       <div className="font-semibold text-white">{post.platform}</div>
-                      <div className="mt-1 text-xs text-white/50">{post.post_type}</div>
+                      <div className="mt-1 text-xs text-white/50">{post.post_type === "Feed caption" ? "Post" : post.post_type}</div>
                     </div>
                     <div className="flex items-center gap-2 text-xs text-white/45">
                       {postPhotos.length} photo{postPhotos.length === 1 ? "" : "s"}

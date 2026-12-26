@@ -33,6 +33,7 @@ import InventoryVerificationModal from "../components/InventoryVerificationModal
 import BallparkQuoteSettings from "../components/BallparkQuoteSettings";
 import AiPromptSettings from "../components/AiPromptSettings";
 import CompressionSettings from "../components/CompressionSettings";
+import InstagramIntegration from "../components/InstagramIntegration";
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
 import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../utils/inventory";
 
@@ -3056,6 +3057,8 @@ export default function SettingsPage() {
           <div className="border-b border-white/10 px-4 py-4 md:px-6">
             <h2 className="text-lg font-semibold">Integrations</h2>
           </div>
+
+          <InstagramIntegration />
 
           <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_16rem]">
             <div className="p-4 md:p-6">
