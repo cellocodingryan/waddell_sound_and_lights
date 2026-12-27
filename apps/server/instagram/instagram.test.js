@@ -558,6 +558,111 @@ test("a failed long-lived exchange never saves the short-lived token", async (t)
   assert.equal(JSON.stringify(req.session.instagramDiagnostics).includes("private-"), false);
 });
 
+test("Facebook OAuth verifies expiration when the successful exchange omits a positive lifetime", async (t) => {
+  env(t, { INSTAGRAM_LOGIN_METHOD: "facebook" });
+  const future = Math.floor(Date.now() / 1000) + 86400;
+  for (const [lifetime, expiry] of [[undefined, future], [undefined, 0], [0, future], [null, 0], ["invalid", future]]) {
+    const replies = [
+      { access_token: "private-same-token", expires_in: 3600 },
+      { access_token: "private-same-token", expires_in: lifetime },
+      { data: { is_valid: true, app_id: "123", expires_at: expiry } },
+      grantedPermissions(),
+      { data: [{ id: "111", instagram_business_account: { id: "789", username: "company" } }] },
+    ];
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      calls.push({ url: new URL(url), options });
+      return { ok: true, status: 200, json: async () => replies.shift() };
+    });
+    let saved;
+    t.mock.method(pool, "query", async (_sql, args) => { saved = args; return { rows: [] }; });
+    const req = facebookCallback();
+    const res = response();
+    await handleInstagramCallback(req, res);
+    assert.equal(res.location, "/settings?instagram=connected");
+    assert.equal(saved[2], "private-same-token");
+    assert.equal(saved[3]?.getTime() ?? null, expiry ? expiry * 1000 : null);
+    assert.equal(calls.length, 5);
+    assert.equal(calls[2].url.pathname, "/v27.0/debug_token");
+    assert.equal(calls[2].url.searchParams.get("input_token"), "private-same-token");
+    assert.equal(calls[2].options.headers.Authorization, "Bearer 123|private-app-secret");
+    assert.equal(calls[3].options.headers.Authorization, "Bearer private-same-token");
+    assert.equal(req.session.instagramDiagnostics.steps[2].step, "Verify exchanged token expiration");
+    assert.equal(req.session.instagramDiagnostics.discoveryComplete, true);
+    assert.equal(JSON.stringify(req.session.instagramDiagnostics).includes("private-"), false);
+    const status = response();
+    await getInstagramStatus(req, status);
+    assert.equal(status.body.connection_diagnostics.failure_reason, null);
+    assert.equal(JSON.stringify(status.body.connection_diagnostics).includes("private-"), false);
+  }
+});
+
+test("unverified or expired exchanged tokens stop before discovery and preserve the saved connection", async (t) => {
+  env(t, { INSTAGRAM_LOGIN_METHOD: "facebook" });
+  const valid = { is_valid: true, app_id: "123", expires_at: 0 };
+  for (const [metadata, reason] of [
+    [{ ...valid, is_valid: false }, "invalid_token_metadata"],
+    [{ ...valid, app_id: "999" }, "invalid_token_metadata"],
+    [null, "invalid_token_metadata"],
+    [{ ...valid, expires_at: undefined }, "invalid_token_expiry"],
+    [{ ...valid, expires_at: null }, "invalid_token_expiry"],
+    [{ ...valid, expires_at: "0" }, "invalid_token_expiry"],
+    [{ ...valid, expires_at: -1 }, "invalid_token_expiry"],
+    [{ ...valid, expires_at: Math.floor(Date.now() / 1000) - 1 }, "invalid_token_expiry"],
+    [{ ...valid, expires_at: 1e20 }, "invalid_token_expiry"],
+  ]) {
+    const replies = [{ access_token: "private-short-token" }, { access_token: "private-long-token" }, { data: metadata }];
+    t.mock.method(globalThis, "fetch", async () => ({ ok: true, status: 200, json: async () => replies.shift() }));
+    t.mock.method(pool, "query", async (sql) => {
+      assert.equal(sql, "select * from instagram_connection where id = 1");
+      return { rows: [] };
+    });
+    const req = facebookCallback();
+    const res = response();
+    await handleInstagramCallback(req, res);
+    assert.equal(res.location, "/settings?instagram=failed");
+    assert.equal(pool.query.mock.callCount(), 0);
+    assert.equal(fetch.mock.callCount(), 3);
+    assert.equal(req.session.instagramPending, undefined);
+    assert.equal(req.session.instagramDiagnostics.discoveryComplete, false);
+    const status = response();
+    await getInstagramStatus(req, status);
+    assert.equal(status.body.connection_diagnostics.failure_reason, reason);
+    assert.equal(JSON.stringify(status.body).includes("private-"), false);
+    req.session.instagramDiagnostics.failureReason = "private-provider-message";
+    const sanitized = response();
+    await getInstagramStatus(req, sanitized);
+    assert.equal(sanitized.body.connection_diagnostics.failure_reason, null);
+    assert.equal(JSON.stringify(sanitized.body).includes("private-"), false);
+  }
+});
+
+test("a missing exchanged token and a failed token inspection never reach discovery", async (t) => {
+  env(t, { INSTAGRAM_LOGIN_METHOD: "facebook" });
+  for (const exchange of [{}, { access_token: "private-long-token" }]) {
+    const replies = [
+      { access_token: "private-short-token" }, exchange,
+      { error: { code: 190, message: "private-provider-message" } },
+    ];
+    t.mock.method(globalThis, "fetch", async () => ({ ok: true, status: 200, json: async () => replies.shift() }));
+    t.mock.method(pool, "query", async () => { throw new Error("must not replace the saved connection"); });
+    const req = facebookCallback();
+    const res = response();
+    await handleInstagramCallback(req, res);
+    assert.equal(res.location, "/settings?instagram=failed");
+    assert.equal(pool.query.mock.callCount(), 0);
+    if (exchange.access_token) {
+      assert.equal(fetch.mock.callCount(), 3);
+      assert.equal(req.session.instagramDiagnostics.errorCode, 190);
+      assert.equal(req.session.instagramDiagnostics.steps[2].result, "failed");
+    } else {
+      assert.equal(fetch.mock.callCount(), 2);
+      assert.equal(req.session.instagramDiagnostics.failureReason, "invalid_long_lived_token");
+    }
+    assert.equal(JSON.stringify(req.session.instagramDiagnostics).includes("private-"), false);
+  }
+});
+
 test("changing login type during OAuth requires starting a new login", async (t) => {
   env(t, { INSTAGRAM_LOGIN_METHOD: "unified" });
   t.mock.method(globalThis, "fetch", async () => { throw new Error("must not call Meta"); });

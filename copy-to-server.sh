@@ -35,6 +35,7 @@ excludes=(
   --exclude='ops/.env'
   --exclude='ops/postgres/'
   --exclude='ops/postgres_dev/'
+  --exclude='ops/postgres_backup/'
   --exclude='ops/postgres_dev_test/'
   --exclude='ops/pgadmin_data/'
   --exclude='ops/uploads/'

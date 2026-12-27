@@ -6,6 +6,7 @@ import { logRequestError } from "../utils/logging.js";
 const facebookPermissions = ["instagram_basic", "instagram_content_publish", "instagram_manage_contents", "pages_show_list", "pages_read_engagement"];
 const diagnosticPermissions = [...facebookPermissions, "instagram_manage_messages", "pages_messaging", "ads_read", "ads_management", "business_management"];
 const accountSelectionLifetime = 10 * 60_000;
+const callbackFailureReasons = new Set(["missing_token", "invalid_long_lived_token", "invalid_token_metadata", "invalid_token_expiry", "invalid_pagination", "too_many_pages"]);
 
 function instagramConnectionDiagnostics(req) {
   const diagnostics = req.session?.instagramDiagnostics;
@@ -21,6 +22,7 @@ function instagramConnectionDiagnostics(req) {
     steps_omitted: diagnostics.stepsOmitted || 0,
     discovery_complete: diagnostics.discoveryComplete,
     error_code: diagnostics.errorCode || null,
+    failure_reason: callbackFailureReasons.has(diagnostics.failureReason) ? diagnostics.failureReason : null,
   };
 }
 
@@ -148,6 +150,28 @@ async function metaJson(url, options, diagnostics, step = "Meta API request") {
   }
 }
 
+async function facebookTokenExpiry(token, config, version, diagnostics) {
+  const lifetime = Number(token.expires_in);
+  if (Number.isFinite(lifetime) && lifetime > 0) {
+    const expiresAt = new Date(Date.now() + lifetime * 1000);
+    if (!Number.isFinite(expiresAt.getTime())) throw new Error("invalid_token_expiry");
+    return expiresAt;
+  }
+  // Some successful exchanges omit expires_in. Ask Meta for the actual expiry
+  // instead of assuming either a 60-day lifetime or a non-expiring token.
+  const url = new URL(`https://graph.facebook.com/${version}/debug_token`);
+  url.searchParams.set("input_token", token.access_token);
+  const { data } = await metaJson(url, { headers: { Authorization: `Bearer ${config.appId}|${config.appSecret}` } }, diagnostics, "Verify exchanged token expiration");
+  if (data?.is_valid !== true || data.app_id !== config.appId) throw new Error("invalid_token_metadata");
+  const expiry = data.expires_at;
+  if (!Number.isInteger(expiry) || expiry < 0) throw new Error("invalid_token_expiry");
+  // Only an explicit zero from Meta confirms that there is no scheduled expiry.
+  if (expiry === 0) return null;
+  const expiresAt = new Date(expiry * 1000);
+  if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) throw new Error("invalid_token_expiry");
+  return expiresAt;
+}
+
 async function sharedInstagramAccounts(version, headers, loginMethod, diagnostics) {
   const facebook = loginMethod === "facebook";
   const accounts = new Map();
@@ -229,12 +253,14 @@ export async function handleInstagramCallback(req, res) {
     for (const [key, value] of Object.entries({ client_id: config.appId, client_secret: config.appSecret, redirect_uri: config.redirectUri, code: req.query.code })) tokenUrl.searchParams.set(key, value);
     let token = await metaJson(tokenUrl, undefined, diagnostics, "Exchange OAuth authorization code");
     if (typeof token.access_token !== "string" || !token.access_token) throw new Error("missing_token");
+    let expiresAt;
     if (config.loginMethod === "facebook") {
       const exchange = new URL(`https://graph.facebook.com/${apiConfig.version}/oauth/access_token`);
       for (const [key, value] of Object.entries({ grant_type: "fb_exchange_token", client_id: config.appId, client_secret: config.appSecret, fb_exchange_token: token.access_token })) exchange.searchParams.set(key, value);
       token = await metaJson(exchange, undefined, diagnostics, "Exchange long-lived access token");
-      if (typeof token.access_token !== "string" || !token.access_token || !Number.isFinite(Number(token.expires_in)) || Number(token.expires_in) <= 0) throw new Error("invalid_long_lived_token");
-    }
+      if (typeof token.access_token !== "string" || !token.access_token) throw new Error("invalid_long_lived_token");
+      expiresAt = await facebookTokenExpiry(token, config, apiConfig.version, diagnostics);
+    } else expiresAt = Number(token.expires_in) > 0 ? new Date(Date.now() + Number(token.expires_in) * 1000) : null;
     const headers = { Authorization: `Bearer ${token.access_token}` };
     let businessId = null;
     if (config.loginMethod === "facebook") {
@@ -262,7 +288,6 @@ export async function handleInstagramCallback(req, res) {
       await saveSession(req.session);
       return res.redirect(`/settings?instagram=${reason}`);
     }
-    const expiresAt = Number(token.expires_in) > 0 ? new Date(Date.now() + Number(token.expires_in) * 1000) : null;
     const connection = { accessToken: token.access_token, expiresAt, businessId, configId: config.configId, loginMethod: config.loginMethod };
     if (accounts.length > 1) {
       diagnostics.outcome = "choose_account";
@@ -282,6 +307,7 @@ export async function handleInstagramCallback(req, res) {
     if (req.session.instagramDiagnostics) {
       req.session.instagramDiagnostics.outcome = "failed";
       req.session.instagramDiagnostics.errorCode = error.metaCode || null;
+      if (callbackFailureReasons.has(error.message)) req.session.instagramDiagnostics.failureReason = error.message;
       try { await saveSession(req.session); } catch { /* Keep the redirect usable if session storage failed. */ }
     }
     return res.redirect("/settings?instagram=failed");

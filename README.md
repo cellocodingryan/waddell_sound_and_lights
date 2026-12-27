@@ -182,12 +182,17 @@ Meta's Advanced Access and review.
 The Facebook User flow exchanges the token server-side for a long-lived token,
 checks all five grants, and discovers accounts through `/me/accounts` using
 `instagram_business_account` or the Page-settings link `connected_instagram_account`.
+If the exchange does not return a positive `expires_in`, the server verifies the
+token's validity, app ID, and actual expiration through Meta's
+[`/debug_token`](https://developers.facebook.com/docs/graph-api/reference/debug_token/)
+before continuing. Only an explicit zero expiration is saved without an expiry date.
 Page-settings candidates are verified by reading their Instagram profile before
 they can be selected. Missing permissions do not replace a saved connection.
 If discovery fails, Settings shows the Facebook Pages Meta actually shared,
 whether their Instagram links were readable, and which permissions Meta granted.
 The temporary verbose connection log also records each API request's path,
 requested fields, timing, HTTP status, result counts, and numeric Meta error codes.
+It also includes a safe `failure_reason` for local token-validation or pagination errors.
 The log is available as copyable JSON on the Settings page.
 These details are visible only to the user who attempted the connection for
 10 minutes. Access tokens and Meta's raw error messages are not included.
