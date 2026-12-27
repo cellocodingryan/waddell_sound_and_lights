@@ -38,6 +38,9 @@ export function createInstagramApi(config, fetchImpl = fetch) {
     const method = options.method || (body ? "POST" : "GET");
     const url = new URL(`https://${config.host}/${config.version}/${endpoint}`);
     if (method === "GET" && options.fields !== null) url.searchParams.set("fields", options.fields || "status_code");
+    for (const [key, value] of Object.entries(options.query || {})) {
+      if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+    }
     let response;
     let data;
     try {
@@ -48,6 +51,7 @@ export function createInstagramApi(config, fetchImpl = fetch) {
         signal: AbortSignal.timeout(30_000),
       });
       data = await response.json();
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("invalid_response");
     } catch {
       // Do not expose fetch errors, URLs, or Meta's raw response; they can contain credentials.
       throw new Error("Could not reach Instagram. Check the connection and try again.");
@@ -59,6 +63,8 @@ export function createInstagramApi(config, fetchImpl = fetch) {
         ? "Instagram access expired or is invalid. Reconnect Instagram in Settings."
         : `Instagram rejected the request${Number.isFinite(code) ? ` (code ${code}${Number.isFinite(subcode) ? `/${subcode}` : ""})` : ""}. Check account permissions and media requirements.`);
       error.metaRejected = response.status < 500 && !data.error?.is_transient;
+      error.metaCode = code;
+      error.metaSubcode = subcode;
       throw error;
     }
     return data;

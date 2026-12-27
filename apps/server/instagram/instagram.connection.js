@@ -4,7 +4,7 @@ import { instagramConfig } from "./instagram.api.js";
 import { logRequestError } from "../utils/logging.js";
 
 const facebookPermissions = ["instagram_basic", "instagram_content_publish", "instagram_manage_contents", "pages_show_list", "pages_read_engagement"];
-const diagnosticPermissions = [...facebookPermissions, "ads_read", "ads_management", "business_management"];
+const diagnosticPermissions = [...facebookPermissions, "instagram_manage_messages", "pages_messaging", "ads_read", "ads_management", "business_management"];
 const accountSelectionLifetime = 10 * 60_000;
 
 function instagramConnectionDiagnostics(req) {

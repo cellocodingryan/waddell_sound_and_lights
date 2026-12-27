@@ -77,7 +77,7 @@ export default function InstagramIntegration() {
   return (
     <div className="border-b border-white/10 p-4 md:p-6">
       <div className="flex items-center gap-3"><Instagram className="h-6 w-6" /><h3 className="text-xl font-semibold">Instagram</h3></div>
-      <p className="mt-2 text-sm text-white/60">Connect the company account to publish approved photos, carousels, and Reels from Media & Marketing. This connection is shared with your team.</p>
+      <p className="mt-2 text-sm text-white/60">Connect the company account to publish approved photos, carousels, and Reels from Media & Marketing and reply to Instagram messages in Messages. This connection is shared with your team.</p>
       {result && messages[result] && (result !== "choose_account" || pendingAccounts.length > 0) && <p role="status" className="mt-3 text-sm">{messages[result]}</p>}
       {error && <p role="alert" className="mt-3 text-sm text-red-200">{error}</p>}
       {status ? <>
