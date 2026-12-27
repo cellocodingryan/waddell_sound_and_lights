@@ -25,12 +25,7 @@ test("real PostgreSQL preserves publications across draft saves, claims jobs onc
     await pool.end();
     await rm(directory, { recursive: true, force: true });
   });
-  await pool.query(`create table shows (id uuid primary key, deleted_at timestamptz);
-    create table event_pages (id uuid primary key, show_id uuid references shows(id));
-    create table event_page_social_posts (id uuid primary key, event_page_id uuid references event_pages(id), platform text, post_type text, body text);
-    create table media_uploads (id uuid primary key, show_id uuid references shows(id), filename text, storage_path text, mime_type text, byte_size bigint, is_social_approved boolean, uploaded_at timestamptz default now());
-    create table event_page_social_post_media (social_post_id uuid references event_page_social_posts(id) on delete cascade, media_upload_id uuid references media_uploads(id), sort_order int);`);
-  const schema = await readFile(new URL("./schema.sql", import.meta.url), "utf8");
+  const schema = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
   await pool.query(schema);
   // Upgrade an installation with the original unconditional draft uniqueness.
   await pool.query("alter table instagram_publications add constraint instagram_publications_social_post_id_key unique (social_post_id)");
@@ -50,9 +45,9 @@ test("real PostgreSQL preserves publications across draft saves, claims jobs onc
   const file = path.join(directory, "photo.jpg");
   await writeFile(file, "test-photo");
   await pool.query("insert into shows (id) values ($1)", [showId]);
-  await pool.query("insert into event_pages (id, show_id) values ($1, $2)", [pageId, showId]);
-  await pool.query("insert into event_page_social_posts values ($1, $2, 'Instagram', 'Feed caption', 'Saved caption')", [postId, pageId]);
-  await pool.query("insert into media_uploads (id, show_id, storage_path, mime_type, byte_size, is_social_approved) values ($1, $2, $3, 'image/jpeg', 10, true), ($4, $2, $3, 'image/jpeg', 10, true)", [mediaId, showId, file, otherMediaId]);
+  await pool.query("insert into event_pages (id, show_id, slug, title, city) values ($1, $2, 'instagram-test', 'Instagram test', 'Test city')", [pageId, showId]);
+  await pool.query("insert into event_page_social_posts (id, event_page_id, platform, post_type, body) values ($1, $2, 'Instagram', 'Feed caption', 'Saved caption')", [postId, pageId]);
+  await pool.query("insert into media_uploads (id, show_id, filename, storage_path, mime_type, byte_size, is_social_approved) values ($1, $2, 'photo.jpg', $3, 'image/jpeg', 10, true), ($4, $2, 'photo.jpg', $3, 'image/jpeg', 10, true)", [mediaId, showId, file, otherMediaId]);
   await pool.query("insert into event_page_social_post_media values ($1, $2, 0)", [postId, mediaId]);
   const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, set() { return this; }, json(body) { this.body = body; return this; }, sendStatus(code) { this.statusCode = code; return this; }, type() { return this; }, sendFile(value) { this.file = value; return this; } });
   const request = { params: { id: showId, socialPostId: postId } };
@@ -118,7 +113,7 @@ test("real PostgreSQL preserves publications across draft saves, claims jobs onc
   assert.equal(row.instagram_media_id, "200");
   assert.equal(publishes, 1);
   await pool.query("delete from event_page_social_posts where id = $1", [postId]);
-  await pool.query("insert into event_page_social_posts values ($1, $2, 'Instagram', 'Feed caption', 'Later caption')", [postId, pageId]);
+  await pool.query("insert into event_page_social_posts (id, event_page_id, platform, post_type, body) values ($1, $2, 'Instagram', 'Feed caption', 'Later caption')", [postId, pageId]);
   const retry = response();
   await publishInstagramPost(request, retry);
   assert.equal(retry.body.publication.status, "published");

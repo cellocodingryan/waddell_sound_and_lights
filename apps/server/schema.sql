@@ -353,6 +353,13 @@ begin
     from pg_constraint
     where conname = 'show_schedule_items_item_type_check'
       and conrelid = 'show_schedule_items'::regclass
+  ) and exists (
+    -- The legacy check applies only before item_type is upgraded to an enum.
+    select 1
+    from pg_attribute
+    where attrelid = 'show_schedule_items'::regclass
+      and attname = 'item_type'
+      and atttypid = 'text'::regtype
   ) then
     alter table show_schedule_items
       add constraint show_schedule_items_item_type_check
@@ -1375,7 +1382,6 @@ begin
 end $$;
 
 -- Instagram connection and durable publishing jobs.
--- Also included in apps/server/schema.sql for the normal schema-update workflow.
 create table if not exists instagram_connection (
   id integer primary key check (id = 1),
   account_id text not null,

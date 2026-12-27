@@ -1,8 +1,9 @@
 # Automatic message reply drafts — issue #8
 
-Apply `apps/server/schema.sql` before deploying this branch. The standalone
-`reply-drafts/schema.sql` adds the draft, audit, and inbound-email receipt tables
-when the rest of the schema is already current. Never run tests against production.
+Apply `apps/server/schema.sql` before deploying this branch. This shared schema
+includes the draft, audit, and inbound-email receipt tables and is used for both
+new and existing databases. Keep future database changes in this file as well.
+Never run tests against production.
 
 ## Enable and review
 

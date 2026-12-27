@@ -22,11 +22,9 @@ test('PostgreSQL: inbound retry receipts, conversation history, process locks an
   const originalQuery = pool.query; const originalConnect = pool.connect;
   pool.query = db.query.bind(db); pool.connect = db.connect.bind(db);
   try {
-    await db.query(`create table users(id uuid primary key default gen_random_uuid(),email text unique,first_name text,last_name text,is_created boolean,created_at timestamptz);
-      create table messages(id uuid primary key default gen_random_uuid(),from_user_id uuid references users(id),to_user_id uuid references users(id),
-      subject text,body text,is_filtered boolean default false,filter_reasons text[] default '{}',email_message_id text,created_at timestamptz default clock_timestamp());
-      create table app_settings(key text primary key,value jsonb,updated_at timestamptz default now());`);
-    await db.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
+    const schemaSql = await readFile(new URL('../schema.sql', import.meta.url), 'utf8');
+    await db.query(schemaSql);
+    await db.query(schemaSql); // The shared schema also upgrades existing databases.
     await db.query('insert into users(id,email) values($1,$2)', [ownerId, 'office@example.com']);
     const { inboundEmail } = await import('../contact/inboundEmail.js');
     const { emailSnapshot } = await import('./adapters.js');
