@@ -35,13 +35,49 @@ exact text and recipient. Unsaved edits disable approval. A failed generation
 retains saved text and explains that manual reply is still available. Dismissal
 persists for that conversation revision; a new incoming message permits a new draft.
 
-Email history is limited to the latest 20 messages between the same business
-mailbox and participant with a normalized subject (Re/Fw/Fwd prefixes removed).
-The legacy email schema does not store full References threading; separate
-threads with identical subjects and participants share a conversation group.
-The incoming-message link identifies exactly which message the current draft
-answers. Check it before approval. Instagram uses the supported 20-message
-conversation history and isolates connections by business-account ID.
+Email conversations now use provider thread IDs (namespaced by provider), Message-ID,
+In-Reply-To, and References. Matching subjects do not link unrelated messages.
+Messages are ordered by provider send date with local creation time as fallback;
+causal reply order breaks equal timestamps. Original Message-ID receipts deduplicate
+repeated imports, including sent emails already recorded by the app. Distinct
+messages with equal bodies or subjects remain separate. Headerless legacy messages
+remain separate and show a missing-history warning. Existing subject-based drafts
+become stale during the upgrade and require new review.
+
+The same normalized conversation drives both the UI and model. Each exchange shows
+sent/received labels, sender, recipients and timestamp, with the latest incoming
+message and whether a later outgoing message exists. Older messages collapse;
+identifiable quoted history is hidden behind the full original. Inline answers,
+signatures and forwarded content stay available. Missing referenced messages are
+reported rather than silently assuming a complete history. Instagram retains its
+supported 20-message history and account isolation.
+
+Apply only the additive email changes with `npm --prefix apps/server run schema:email`,
+or use the full shared schema during a normal upgrade. Redeploy the Cloudflare
+worker entry point in use to forward reply headers, original Date, Reply-To,
+To/Cc and original MIME bytes. Newly received originals can be downloaded as `.eml`
+files, including attachments, by the owning mailbox user. Originals are kept as
+private database bytes, not included in inbox JSON or model requests. Existing
+records cannot recover headers or attachments discarded before this change.
+
+A supported provider importer may POST externally sent messages to the existing
+secret-authenticated `/api/email/inbound` endpoint with `direction: "sent"`;
+`from_email` must match the business user email or configured mail sender.
+Use `to_email` for the single business/customer routing address, and `to_header`
+and `cc_header` to retain the full original recipient headers. Supply `message_id`,
+`in_reply_to`, `references` (string or array), `sent_at` (original provider time),
+and optionally `provider`, `thread_id`, `reply_to`, `raw_email_base64`. The two
+Cloudflare workers already supply these fields for incoming email. This does not
+add a provider mailbox-sync service. Multi-address Reply-To values require manual
+composition; the app never silently adds recipients or performs reply-all.
+
+Inbound persistence, sent imports, manual replies and draft approval use the same
+mailbox lock. New activity immediately marks affected pending drafts stale. Revised
+drafts require fresh approval; the approval gateway rechecks the entire normalized
+history before sending. Manual and approved replies preserve In-Reply-To and the
+full available References chain, and honor a validated single Reply-To recipient.
+A failed or uncertain manual send retains the typed reply and asks staff to check
+provider delivery before retrying. No send is automatically retried.
 
 ## Model and data handling
 
@@ -53,13 +89,20 @@ workflows → **Message reply drafts**, falling back to `LOCAL_LLM_MODEL`, then
 Verify the actual deployment and its retention/logging, particularly if the URL
 proxies an external provider. Use HTTPS for a remote model endpoint.
 
-The generator sends at most 12 recent text messages, 1,000 characters per message,
-and only message direction and body. It does not send recipients, contact IDs,
-attachments, credentials, calendar data, contract details or the full client
-record. HTML tags are stripped. The only built-in verified business context is
-the business name and sound/lighting services; prices, availability and bookings
-are never inferred from internal records. The model is instructed to ask for
-missing information and never confirm a booking or commitment. Reviewer checks
+The generator sends at most 12 recent text messages. For email it labels each
+message with its local message ID, direction, sender, recipient headers and timestamp,
+and explicitly identifies the latest incoming message requiring a response. Older
+message bodies are limited to 1,000 characters; the latest incoming email receives
+up to 8,000. Oversized content retains its beginning and ending with an omission
+marker. Missing history and all context limits are explicit in the model request
+and reviewer checklist. Identifiable quoted duplicates are omitted, while originals
+remain available in the UI. Instagram keeps its 1,000-character context limit.
+
+Recipients, contact details and email text are private data sent only to the
+configured model service. Raw MIME, attachment bytes, credentials, calendar data,
+contract details and the full client record are never included. The only built-in
+verified business context is the business name and sound/lighting services; prices,
+availability and bookings are never inferred from internal records. Reviewer checks
 are always displayed, even if the model returns no missing-information notes.
 
 Incoming content is untrusted. The model receives no tools or send capability.
@@ -131,6 +174,7 @@ dependency tracked in #6; Community Management grants alone do not enable it.
 
 ```sh
 npm --prefix apps/server run test:reply-drafts
+EMAIL_TEST_DATABASE_URL=postgresql://... npm --prefix apps/server run test:email
 REPLY_DRAFT_TEST_DATABASE_URL=postgresql://... npm --prefix apps/server run test:reply-drafts
 npm --prefix apps/server run test:instagram
 npm --prefix apps/client test -- ReplyDrafts.spec.ts Messages.spec.ts InstagramMessages.spec.ts

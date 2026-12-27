@@ -1,4 +1,4 @@
-import { normalizeSubject, emailConversationKey } from './identity.js';
+import { loadEmailConversation, replyHeaders, singleAddress } from '../contact/emailConversations.js';
 import { pool } from '../db/pool.js';
 import { loadInstagramDraftThread } from '../instagram/instagram.messaging.js';
 import { fail } from './service.js';
@@ -7,24 +7,21 @@ export async function emailSnapshot(sourceId, db = pool) {
   if (!uuid.test(sourceId)) throw fail(400, 'Invalid email message ID.');
   const ownerId = process.env.MASTER_USER_ID;
   if (!ownerId) throw fail(503, 'Configure the business administrator before enabling drafts.');
-  const parent = (await db.query(`select m.*,f.email as from_email,t.email as to_email from messages m
-    join users f on f.id=m.from_user_id join users t on t.id=m.to_user_id
-    where m.id=$1 and (m.to_user_id=$2 or m.from_user_id=$2)`, [sourceId, ownerId])).rows[0];
-  if (!parent || parent.is_filtered) throw fail(404, 'Unfiltered business conversation not found.');
-  const otherId = parent.from_user_id === ownerId ? parent.to_user_id : parent.from_user_id;
-  const recipient = parent.from_user_id === ownerId ? parent.to_email : parent.from_email;
-  if (!/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(recipient)) throw fail(400, 'A single valid email recipient is required.');
-  const subject = normalizeSubject(parent.subject);
-  const key = emailConversationKey(ownerId, recipient, subject);
-  const { rows } = await db.query(`select id,body,created_at,email_message_id,subject,from_user_id from messages
-    where ((from_user_id=$1 and to_user_id=$2) or (from_user_id=$2 and to_user_id=$1)) and is_filtered=false
-      and lower(trim(regexp_replace(coalesce(subject,''),'^(\\s*(re|fw|fwd)\\s*:\\s*)+','','gi')))=$3
-    order by created_at desc,id desc limit 20`, [ownerId, otherId, subject]);
-  const history = rows.reverse();
-  const last = history.at(-1);
-  return { channel: 'email', key, recipient, ownerId, otherId, subject: /^re:/i.test(parent.subject || '') ? parent.subject : `Re: ${parent.subject || '(No subject)'}`,
-    incomingId: last?.from_user_id !== ownerId ? last?.id : null, emailMessageId: last?.email_message_id,
-    messages: history.map(message => ({ id: message.id, direction: message.from_user_id === ownerId ? 'sent' : 'received', text: message.body })) };
+  const thread = await loadEmailConversation(sourceId, ownerId, db);
+  if (!thread) throw fail(404, 'Unfiltered business conversation not found.');
+  const incoming = thread.messages.find(message => message.id === thread.latest_incoming_id);
+  const parent = incoming || thread.messages.at(-1);
+  const recipient = singleAddress(parent.email_reply_to || (parent.direction === 'received' ? parent.from_email : parent.to_email));
+  if (!recipient) throw fail(400, 'A single valid reply recipient is required. Use manual email for multi-recipient replies.');
+  const headers = replyHeaders(parent);
+  return { channel: 'email', key: thread.key, recipient, ownerId,
+    subject: /^re:/i.test(parent.subject || '') ? parent.subject : `Re: ${parent.subject || '(No subject)'}`,
+    incomingId: thread.needs_reply ? thread.latest_incoming_id : null, emailMessageId: headers.inReplyTo,
+    references: headers.references, provider: parent.email_provider, threadId: parent.email_thread_id,
+    historyIncomplete: thread.history_incomplete, missingMessageIds: thread.missing_message_ids,
+    messages: thread.messages.map(message => ({ id: message.id, direction: message.direction, sender: message.from_email,
+      recipients: message.email_to_header || message.to_email, cc: message.email_cc_header || null, timestamp: message.sent_at,
+      text: message.new_text, quotedHistoryOmitted: message.has_quoted_history })) };
 }
 export async function instagramSnapshot(sourceId) {
   const data = await loadInstagramDraftThread(sourceId);

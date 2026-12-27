@@ -1,3 +1,4 @@
+import { originalEmail } from './originalEmail.js';
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { inboundEmail } from "./inboundEmail.js";
@@ -22,5 +23,6 @@ messagesRouter.use(
 messagesRouter.post("/inbound", inboundEmail);
 messagesRouter.get('/messages', requireAuth, messagesInbox);
 messagesRouter.post('/messages', requireAuth, sendMessageHandler);
+messagesRouter.get('/messages/:id/original', requireAuth, originalEmail);
 messagesRouter.post('/messages/:id/reply', requireAuth, replyMessageHandler);
 messagesRouter.post("/messages/reclassify", requireAuth, reclassifyMessagesHandler);

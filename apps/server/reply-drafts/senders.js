@@ -14,9 +14,9 @@ return {
       return async () => {
         // SMTP has no reliable delivery-status query here. Lost responses remain unknown.
         const accepted = await sendEmail({ to: snapshot.recipient, subject: snapshot.subject, text: draft.body,
-          messageId, inReplyTo: snapshot.emailMessageId || undefined, references: snapshot.emailMessageId || undefined });
+          messageId, inReplyTo: snapshot.emailMessageId || undefined, references: snapshot.references?.join(' ') || snapshot.emailMessageId || undefined });
         if (accepted?.success !== true || !Array.isArray(accepted.message_ids) || !accepted.message_ids[0]) throw new Error('unconfirmed_delivery');
-        await recordEmail(snapshot.ownerId, snapshot.recipient, null, snapshot.subject, draft.body, { emailMessageId: messageId, db });
+        await recordEmail(snapshot.ownerId, snapshot.recipient, null, snapshot.subject, draft.body, { emailMessageId: messageId, inReplyTo: snapshot.emailMessageId, references: snapshot.references || [snapshot.emailMessageId].filter(Boolean), provider: snapshot.provider, threadId: snapshot.threadId, db });
         return { messageId: accepted.message_ids[0] };
       };
     },

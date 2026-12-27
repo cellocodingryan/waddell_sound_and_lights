@@ -1,3 +1,4 @@
+import { messageIds } from './emailConversations.js';
 import { pool } from "../db/pool.js";
 
 /**
@@ -24,8 +25,8 @@ export async function createMessage(from_user_id, to_user_id, subject, body, opt
   const { isFiltered = false, filterReasons = [], emailMessageId = null } = options;
 
   const { rows } = await (options.db || pool).query(
-    `insert into messages (from_user_id, to_user_id, subject, body, is_filtered, filter_reasons, email_message_id)
-     values ($1, $2, $3, $4, $5, $6::text[], $7)
+    `insert into messages (from_user_id, to_user_id, subject, body, is_filtered, filter_reasons, email_message_id, email_in_reply_to, email_references, email_provider, email_thread_id, email_sent_at, email_reply_to, email_to_header, email_cc_header, email_raw)
+     values ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9::text[], $10, $11, $12, $13, $14, $15, $16)
      returning id, created_at`,
     [
       from_user_id || null,
@@ -34,7 +35,16 @@ export async function createMessage(from_user_id, to_user_id, subject, body, opt
       body,
       isFiltered,
       filterReasons,
-      emailMessageId,
+      messageIds(emailMessageId)[0] || null,
+      messageIds(options.inReplyTo)[0] || null,
+      messageIds(options.references),
+      options.provider || null,
+      options.threadId || null,
+      options.sentAt || null,
+      options.replyTo || null,
+      options.toHeader || null,
+      options.ccHeader || null,
+      options.rawEmail || null,
     ]
   );
 

@@ -4,24 +4,15 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Loader2, Mail, MailOpen, Pencil, Reply, Send } from "lucide-react";
 import { useAuth } from "../AuthContext";
 
-import EmailBody from "../components/messages/EmailBody";
+import EmailConversation from "../components/messages/EmailConversation";
 import ClientEmailInput from "../components/messages/ClientEmailInput";
 import { decodeEmailHeader } from "../components/messages/emailDisplay";
-import type { Message } from "../components/messages/messageTypes";
+import type { EmailThread, Message } from "../components/messages/messageTypes";
 import ReplyDraftControls from "../components/messages/ReplyDraftControls";
 import ReplyDraftReview from "../components/messages/ReplyDraftReview";
 import InstagramInbox from "../components/messages/InstagramInbox";
 
 const API_BASE = "/api/email/messages";
-
-function senderName(message: Message) {
-  const name = [message.first_name, message.last_name].filter(Boolean).join(" ").trim();
-  return name ? `${decodeEmailHeader(name)} (${message.from_email})` : message.from_email;
-}
-
-function recipientLabel(message: Message) {
-  return message.to_email || "Unknown recipient";
-}
 
 export default function MessagesPage() {
   const navigate = useNavigate();
@@ -30,6 +21,7 @@ export default function MessagesPage() {
   const { user, loading: authLoading } = useAuth();
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const [threads, setThreads] = useState<EmailThread[]>([]);
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const [messagesLoading, setMessagesLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +65,9 @@ export default function MessagesPage() {
 
       const list: Message[] = data.messages ?? data;
       setMessages(list);
+      setThreads(data.conversations || list.map(message => ({ key: String(message.id), messages: [message],
+        latest_incoming_id: message.direction === 'sent' ? null : message.id,
+        needs_reply: message.direction !== 'sent', history_incomplete: true })));
 
       const requestedMessageId = searchParams.get("message");
       const matchingMessage = requestedMessageId
@@ -80,8 +75,8 @@ export default function MessagesPage() {
         : null;
 
       setSelectedId((current) => {
-        if (list.some((message) => message.id === current)) return current;
         if (matchingMessage) return matchingMessage.id;
+        if (list.some((message) => message.id === current)) return current;
         return list[0]?.id ?? null;
       });
     } catch {
@@ -101,10 +96,14 @@ export default function MessagesPage() {
   }, [user, authLoading, loadMessages, channel]);
 
   const selected = messages.find((m) => m.id === selectedId) ?? null;
-  const replyDraft = replyDrafts[String(selectedId)] || "";
+  const thread = threads.find(item => item.messages.some(message => message.id === selectedId) || item.message_ids?.includes(selectedId!));
+  const replyKey = thread?.key || String(selectedId);
+  const replyParentId = thread?.latest_incoming_id || selectedId;
+  const replyDraft = replyDrafts[replyKey] || "";
 
   function showMessage(id: string | number) {
     setSelectedId(id);
+    setSearchParams(current => { current.set("message", String(id)); return current; }, { replace: true });
     setViewingMessage(true);
     if (window.matchMedia("(max-width: 767px)").matches) {
       requestAnimationFrame(() => {
@@ -164,7 +163,7 @@ export default function MessagesPage() {
     setError(null);
 
     try {
-      const res = await fetch(`${API_BASE}/${selected.id}/reply`, {
+      const res = await fetch(`${API_BASE}/${replyParentId}/reply`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -176,7 +175,7 @@ export default function MessagesPage() {
         return;
       }
 
-      setReplyDrafts((current) => ({ ...current, [String(selected.id)]: "" }));
+      setReplyDrafts((current) => ({ ...current, [replyKey]: "" }));
       await loadMessages();
     } catch {
       setError("Unable to send the reply right now.");
@@ -259,6 +258,8 @@ export default function MessagesPage() {
               <Pencil className="h-3.5 w-3.5" />
               {composeOpen ? "Close" : "New"}
             </button>
+            <button type="button" disabled={messagesLoading} onClick={() => void loadMessages()}
+              className="min-h-11 rounded-full border border-white/20 px-3 text-xs disabled:opacity-50">Refresh email</button>
             <button
               type="button"
               onClick={handleReclassifyMessages}
@@ -337,11 +338,12 @@ export default function MessagesPage() {
           {!messagesLoading && messages.length > 0 && (
             <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,0.45fr)_minmax(0,0.55fr)]">
               <nav ref={listRef} tabIndex={-1} aria-label="Message list" className={`${viewingMessage ? "hidden md:block" : "block"} min-w-0 scroll-mt-[calc(var(--site-nav-height,0px)+4rem)] space-y-2 md:max-h-[70dvh] md:overflow-y-auto md:pr-1`}>
-                {messages.map((m) => {
-                  const isActive = m.id === selectedId;
+                {threads.map((conversation) => {
+                  const m = conversation.messages.at(-1)!;
+                  const isActive = conversation.key === thread?.key;
                   return (
                     <button
-                      key={m.id}
+                      key={conversation.key}
                       type="button"
                       onClick={() => showMessage(m.id)}
                       aria-pressed={isActive}
@@ -356,8 +358,9 @@ export default function MessagesPage() {
                         <MailOpen className={`h-3.5 w-3.5 shrink-0 ${m.handled ? "text-emerald-300" : "text-white/40"}`} />
                       </div>
                       <div className="truncate text-xs text-white/60">
-                        {m.direction === "sent" ? `To: ${recipientLabel(m)}` : `From: ${m.from_email}`}
+                        {m.direction === "sent" ? `To: ${m.to_email || "Unknown recipient"}` : `From: ${m.from_email}`}
                       </div>
+                      <div className="mt-1 text-xs text-white/70">{conversation.messages.length} message{conversation.messages.length === 1 ? '' : 's'} · {conversation.needs_reply ? 'Needs reply' : 'Replied / sent'}</div>
                       {m.is_filtered && <div className="mt-1 text-[11px] text-amber-300">Filtered</div>}
                       <div className="mt-1 text-xs text-white/50">{new Date(m.created_at).toLocaleString()}</div>
                     </button>
@@ -371,35 +374,13 @@ export default function MessagesPage() {
                 </button>
                 {selected ? (
                   <>
-                    <div className="mb-3 border-b border-white/10 pb-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-base font-semibold">{decodeEmailHeader(selected.subject) || "(No subject)"}</h3>
-                        <span className="shrink-0 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-xs text-white/70">
-                          {selected.direction === "sent" ? "Sent" : "Received"}
-                        </span>
-                      </div>
-                      {selected.is_filtered && (
-                        <div className="mt-2 inline-flex rounded-full border border-amber-300/40 bg-amber-300/10 px-2 py-0.5 text-xs text-amber-200">
-                          Filtered by inbox rules
-                        </div>
-                      )}
-                      <div className="mt-2 text-xs text-white/60">
-                        From: <span className="font-mono">{senderName(selected)}</span>
-                      </div>
-                      <div className="mt-1 text-xs text-white/60">
-                        To: <span className="font-mono">{recipientLabel(selected)}</span>
-                      </div>
-                      <div className="mt-1 text-xs text-white/50">{new Date(selected.created_at).toLocaleString()}</div>
-                      {selected.is_filtered && selected.filter_reasons && selected.filter_reasons.length > 0 && (
-                        <div className="mt-2 text-xs text-white/60">Filter reasons: {selected.filter_reasons.join(", ")}</div>
-                      )}
-                    </div>
-                    <EmailBody key={selected.id} message={selected} />
-                    {!selected.is_filtered && <ReplyDraftReview key={String(selected.id)} channel="email" sourceId={String(selected.id)} onSent={() => { void loadMessages(); }} />}
+                    <h3 className="mb-3 text-base font-semibold">{decodeEmailHeader(selected.subject) || "(No subject)"}</h3>
+                    {thread && <EmailConversation thread={thread} selectedId={selectedId} />}
+                    {!selected.is_filtered && <ReplyDraftReview key={thread?.key || String(selected.id)} channel="email" sourceId={String(replyParentId)} onSent={() => { void loadMessages(); }} />}
                     <form onSubmit={handleReply} className="mt-4 grid gap-3 border-t border-white/10 pt-4">
                       <textarea
                         value={replyDraft}
-                        onChange={(event) => setReplyDrafts((current) => ({ ...current, [String(selectedId)]: event.target.value }))}
+                        onChange={(event) => setReplyDrafts((current) => ({ ...current, [replyKey]: event.target.value }))}
                         aria-label="Reply"
                         placeholder="Reply"
                         required

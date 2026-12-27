@@ -57,10 +57,8 @@ function parseAddress(value) {
   };
 }
 
-async function streamToText(stream) {
-  const response = new Response(stream);
-  const buffer = await response.arrayBuffer();
-  return new TextDecoder().decode(buffer);
+async function streamToBytes(stream) {
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 function headerValue(headers, name) {
@@ -151,9 +149,9 @@ async function forwardInboundEmail(message) {
     return;
   }
 
-  const rawEmail = await streamToText(message.raw);
+  const rawBytes = await streamToBytes(message.raw);
+  const rawEmail = new TextDecoder().decode(rawBytes);
   const from = parseAddress(headerValue(message.headers, "from") || message.from);
-  const to = parseAddress(headerValue(message.headers, "to") || message.to);
   const subject = headerValue(message.headers, "subject");
   const messageId = headerValue(message.headers, "message-id");
   const contentType = headerValue(message.headers, "content-type");
@@ -168,10 +166,17 @@ async function forwardInboundEmail(message) {
       secret: INBOUND_EMAIL_SECRET,
       from_email: from.email,
       from_name: from.name,
-      to_email: to.email,
+      to_email: message.to,
       subject,
       body,
       message_id: messageId || null,
+      in_reply_to: headerValue(message.headers, "in-reply-to"),
+      references: headerValue(message.headers, "references"),
+      sent_at: headerValue(message.headers, "date"),
+      reply_to: headerValue(message.headers, "reply-to"),
+      to_header: headerValue(message.headers, "to"),
+      cc_header: headerValue(message.headers, "cc"),
+      raw_email_base64: bytesToBase64(rawBytes),
     }),
   });
 
@@ -179,4 +184,10 @@ async function forwardInboundEmail(message) {
     const text = await response.text().catch(() => "");
     throw new Error(`Inbound email forward failed: ${response.status} ${text}`);
   }
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  return btoa(binary);
 }

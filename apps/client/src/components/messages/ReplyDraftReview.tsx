@@ -20,7 +20,7 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
   const load = useCallback(async () => {
     const version = requestVersion.current;
     try {
-      const query = new URLSearchParams({ channel, ...(key.current ? { conversation_key: key.current } : { source_id: sourceId }) });
+      const query = new URLSearchParams({ channel, ...(channel !== 'email' && key.current ? { conversation_key: key.current } : { source_id: sourceId }) });
       const data = await request(`/conversation?${query}`);
       if (version !== requestVersion.current) return;
       key.current = data.conversation_key || key.current;

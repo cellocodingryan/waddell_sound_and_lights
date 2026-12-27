@@ -50,6 +50,19 @@ create index if not exists messages_email_message_id_idx
   on messages(email_message_id)
   where email_message_id is not null;
 
+-- Email provider metadata: additive, with original bodies preserved.
+alter table messages add column if not exists email_raw bytea;
+alter table messages add column if not exists email_in_reply_to text;
+alter table messages add column if not exists email_references text[] not null default '{}';
+alter table messages add column if not exists email_provider text;
+alter table messages add column if not exists email_thread_id text;
+alter table messages add column if not exists email_sent_at timestamptz;
+alter table messages add column if not exists email_reply_to text;
+alter table messages add column if not exists email_to_header text;
+alter table messages add column if not exists email_cc_header text;
+create index if not exists messages_email_thread_idx on messages(email_provider,email_thread_id) where email_thread_id is not null;
+-- End email provider metadata.
+
 create table if not exists analytics_visitors (
   visitor_id text primary key,
   first_seen_at timestamptz not null default now(),
@@ -1454,6 +1467,11 @@ create table if not exists reply_draft_events (
   revision integer not null,
   created_at timestamptz not null default now()
 );
+
+-- Old subject-only drafts cannot be approved for the new header-based threads.
+update reply_drafts set status='stale', revision=revision+1,
+  error='Email threading was upgraded. Generate and review a fresh draft.', updated_at=now()
+where channel='email' and conversation_key not like 'email-thread:%' and status in ('pending','failed','generating');
 
 -- Receipt retention matches the linked email message lifecycle.
 create table if not exists inbound_email_events (

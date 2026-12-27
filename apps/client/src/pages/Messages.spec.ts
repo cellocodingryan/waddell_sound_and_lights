@@ -206,3 +206,63 @@ test("email display decodes MIME text while preserving normal and malformed cont
     expect(decodeEmailBody(body)).toBe(body);
   }
 });
+
+test('email conversations label directions, collapse older and quoted content, and reply to the latest incoming', async ({ page }) => {
+  await mockInbox(page);
+  const history = Array.from({ length: 5 }, (_, index) => ({
+    id: `message-${index}`, from_email: index % 2 ? 'office@example.com' : 'client@example.com',
+    to_email: index % 2 ? 'client@example.com' : 'office@example.com', first_name: null, last_name: null,
+    subject: 'Event', direction: index % 2 ? 'sent' : 'received', body: `Exchange ${index}`,
+    created_at: `2026-12-${20 + index}T12:00:00Z`, sent_at: `2026-12-${20 + index}T12:00:00Z`,
+    new_text: `Exchange ${index}`, has_quoted_history: false, has_raw_email: false,
+  }));
+  history[4] = { ...history[4], body: 'Correction: Friday, please.\nRegards, Renée\n> Old quoted question',
+    new_text: 'Correction: Friday, please.\nRegards, Renée', has_quoted_history: true, has_raw_email: true };
+  const conversation = { key: 'thread-one', messages: history, latest_incoming_id: 'message-4', needs_reply: true, history_incomplete: false };
+  await page.route('**/api/email/messages', route => route.fulfill({ json: { messages: [...history, messages[1]], conversations: [conversation,
+    { key: 'unrelated', messages: [{ ...messages[1], subject: 'Event' }], latest_incoming_id: messages[1].id, needs_reply: true, history_incomplete: true }] } }));
+  await page.goto('/messages?message=message-4');
+  const list = page.getByRole('navigation', { name: 'Message list' });
+  await expect(list.getByRole('button')).toHaveCount(2);
+  const thread = page.getByRole('region', { name: 'Email conversation history' });
+  await expect(thread.getByRole('status')).toHaveText('Latest incoming message needs a reply.');
+  await expect(thread.getByText('Received · Latest incoming message', { exact: true })).toContainText('Received');
+  await expect(thread.getByText('Exchange 0', { exact: true })).toBeHidden();
+  await expect(thread.getByText('Exchange 1', { exact: true })).toBeHidden();
+  await expect(thread.getByText('Exchange 2', { exact: true })).toBeVisible();
+  await expect(thread.getByText('Old quoted question', { exact: false })).toBeHidden();
+  await expect(thread).toContainText('Correction: Friday, please.');
+  await expect(thread).toContainText('Regards, Renée');
+  await expect(thread.getByRole('link', { name: 'Download original email with attachments (.eml)' })).toHaveAttribute('href','/api/email/messages/message-4/original');
+  await thread.getByText('Show full original and quoted history').click();
+  await expect(thread.getByText('Old quoted question', { exact: false })).toBeVisible();
+  await thread.locator('summary').filter({ hasText: 'Received · client@example.com' }).first().click();
+  await expect(thread.getByText('Exchange 0', { exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('We will check Friday for you.');
+  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/message-4/reply'));
+  await page.getByRole('button', { name: 'Reply', exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({ body: 'We will check Friday for you.' });
+});
+
+test('repeated refreshes show an external sent reply once and preserve a manual draft', async ({ page }) => {
+  await mockInbox(page);
+  const incoming = { ...messages[1], id: 'incoming', subject: 'Event', direction: 'received' };
+  const outgoing = { ...incoming, id: 'outgoing', from_email: 'office@example.com', to_email: 'other@example.com', direction: 'sent',
+    body: 'Sent from the business mailbox.', created_at: '2026-12-26T12:00:00Z' };
+  let replied = false;
+  await page.route('**/api/email/messages', route => {
+    const history = replied ? [incoming,outgoing] : [incoming];
+    return route.fulfill({ json: { messages: [...history].reverse(), conversations: [{ key: 'stable-thread', messages: history,
+      latest_incoming_id: incoming.id, needs_reply: !replied, history_incomplete: false }] } });
+  });
+  await page.goto('/messages?message=incoming');
+  const thread = page.getByRole('region', { name: 'Email conversation history' });
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('My unsent follow-up');
+  replied = true;
+  await page.getByRole('button', { name: 'Refresh email' }).click();
+  await expect(thread.getByRole('status')).toHaveText('A sent reply follows the latest incoming message.');
+  await expect(thread.getByText('Sent from the business mailbox.', { exact: true })).toHaveCount(1);
+  await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('My unsent follow-up');
+  await page.getByRole('button', { name: 'Refresh email' }).click();
+  await expect(thread.getByText('Sent from the business mailbox.', { exact: true })).toHaveCount(1);
+});

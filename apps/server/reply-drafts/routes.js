@@ -27,7 +27,7 @@ replyDraftRouter.get('/', route(async (req, res) => {
 replyDraftRouter.get('/conversation', route(async (req, res) => {
   const { channel, source_id: sourceId, conversation_key: conversationKey } = req.query;
   if (typeof channel !== 'string' || !['email','instagram'].includes(channel)) throw fail(400, 'Choose a conversation.');
-  if (typeof conversationKey === 'string' && conversationKey.length < 1024) {
+  if (channel !== 'email' && typeof conversationKey === 'string' && conversationKey.length < 1024) {
     const row = await draftService.store.lock(channel, conversationKey, tx => tx.get());
     return res.json({ draft: draftView(row), conversation_key: conversationKey });
   }
