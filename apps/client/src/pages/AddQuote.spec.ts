@@ -39,7 +39,7 @@ test("queued AI schedule is reviewed, approved, and saved with every event", asy
   await page.getByRole("button", { name: "Create Quote" }).click();
   await expect(page).toHaveURL(/\/shows\/show_test$/);
   expect(saved?.schedule_items).toEqual(scheduleItems.map(({ duration_minutes: _duration, ...item }) => ({
-    ...item, id: null, labor_rate_id: null, selected_labor_bonus_ids: [],
+    ...item, id: null, labor_rate_id: null, labor_bonuses: [],
   })));
 });
 

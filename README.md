@@ -86,6 +86,142 @@ npm --prefix apps/client test -- Analytics.spec.ts
 npm --prefix apps/client run build
 ```
 
+The existing schema-update command creates the labor history tables and removes
+the old bonus-ID columns without migrating their selections. Reselect bonuses on old shows manually to save
+their names and amounts in the new table.
+
+**Flat minimum only** uses the greater of scheduled and actual hours, rounds up
+to the next configured minimum, and caps at the highest minimum.
+
+Run the database regressions against an isolated test database:
+
+```sh
+LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor
+```
+
+## Instagram publishing
+
+For the Facebook User-token flow verified for publishing and deletion, open
+**Facebook Login for Business → Configurations → Create configuration** in the
+Meta developer app. Select **User access token**, include the connected Facebook
+Page/Instagram assets, and add `instagram_basic`, `instagram_content_publish`,
+`instagram_manage_contents`, `pages_show_list`, and `pages_read_engagement`.
+If Page access is granted through Business Manager, Meta may also require `ads_read`.
+Set `INSTAGRAM_LOGIN_METHOD=facebook`. Under **Facebook Login for Business →
+Settings → Valid OAuth redirect URIs**, register this exact production redirect:
+
+```text
+https://waddellsoundandlights.com/api/instagram/callback
+```
+
+Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_CONFIG_ID`, and
+`INSTAGRAM_REDIRECT_URI` from `.env.example` in the server environment (`ops/.env`
+for production). These are the **Meta** app credentials. Set `PUBLIC_SITE_URL` to
+the site's publicly accessible HTTPS origin. Apply `apps/server/schema.sql` with
+the normal schema-update workflow, or apply just `apps/server/instagram/schema.sql`
+to an existing database. Restart/deploy the app before testing the callback.
+For local development through a tunnel, use its HTTPS origin instead of the
+production origin in `INSTAGRAM_REDIRECT_URI` and Meta's allowed redirects.
+Open the app and log in through that same origin before connecting Instagram;
+the callback needs the login session cookie. If a quick-tunnel URL changes,
+update both redirect settings and `PUBLIC_SITE_URL`.
+Add the tunnel's HTTPS origin to `CLIENT_ORIGINS` alongside any local origins,
+then restart the server. Register the complete `/api/instagram/callback` URL in
+Meta and `INSTAGRAM_REDIRECT_URI`; the tunnel homepage is not the callback.
+
+Instagram connections use OAuth2 exclusively. In **Settings → Integrations**,
+select **Connect Instagram** and share the company
+professional account. The token stays on the server in the database, alongside
+its expiration, business ID, and configuration ID. If Meta shares one account, it
+connects automatically. If Meta shares multiple accounts, choose the account in
+Settings and select **Use selected account**. Account selection is available for
+10 minutes in the login session; restart Instagram login if it expires. Your
+existing connection stays active until you confirm a replacement account.
+`INSTAGRAM_ACCOUNT_ID` is no longer needed; account selection happens in Settings.
+Reconnect if Meta revokes the token or it expires. Standard Access supports your
+own managed accounts with the required app roles; serving other clients requires
+Meta's Advanced Access and review.
+The Facebook User flow exchanges the token server-side for a long-lived token,
+checks all five grants, and discovers accounts through `/me/accounts` using
+`instagram_business_account` or the Page-settings link `connected_instagram_account`.
+Page-settings candidates are verified by reading their Instagram profile before
+they can be selected. Missing permissions do not replace a saved connection.
+If discovery fails, Settings shows the Facebook Pages Meta actually shared,
+whether their Instagram links were readable, and which permissions Meta granted.
+The temporary verbose connection log also records each API request's path,
+requested fields, timing, HTTP status, result counts, and numeric Meta error codes.
+The log is available as copyable JSON on the Settings page.
+These details are visible only to the user who attempted the connection for
+10 minutes. Access tokens and Meta's raw error messages are not included.
+Settings shows when access expires; reconnect to renew it. A long-lived User token
+generally lasts [about 60 days](https://developers.facebook.com/documentation/facebook-login/guides/access-tokens/get-long-lived).
+
+The existing Unified Login flow remains available with
+`INSTAGRAM_LOGIN_METHOD=unified`: create a System-user configuration under the
+Instagram use case's **API setup with Unified login**. That flow reads
+`/me/assigned_instagram_accounts` and saves `client_business_id`. Deletion eligibility
+for system-user tokens still needs verification; the live publish/delete test used
+a Facebook User token. Saved connections retain their own login method.
+
+In a show's **Media & Marketing** page, approve and arrange social media, review
+the Instagram caption, and select **Publish to Instagram**. The app saves the
+draft and queues a single JPEG photo, a carousel of up to 10 JPEG/MP4/MOV files,
+or a Reel with exactly one video. A single feed video is published as a Reel.
+JPEG files must be at most 8 MB; Meta also enforces its aspect ratio, codec, and
+duration requirements. Stories are not supported by this initial integration.
+Website publishing and Instagram publishing have separate buttons.
+
+The server exposes only the selected social-approved media to Meta through
+unguessable URLs that expire after 24 hours. It saves publication status separately
+from editable drafts and resumes pending work after a server restart. Retrying a
+completed post does not publish it again. If a publish response is lost, the app
+blocks automatic retries and asks you to check Instagram directly; verify whether
+it posted before creating another post. Editing or deleting a draft does not change
+an existing Instagram post. Disconnecting here removes the local token; revoke the
+integration in Meta/Instagram as well if you want to revoke its access.
+
+Each show also lists **Published Instagram posts**, with the caption saved at the
+time of publishing, even if its draft was later removed. **Unpublish from Instagram**
+appears beside a published draft and in that history. It deletes the saved Instagram
+media ID after confirmation and an ownership check; it does not archive the post
+or change its privacy settings.
+It removes the entire post/carousel, keeps the show's draft and media, and retains
+the publication record marked deleted. Use **Publish to Instagram again** to publish
+the same draft as a new post. Each publication keeps its own Instagram ID and deletion
+history, and publishing is blocked while an undeleted publication already exists.
+
+The app checks `/me/permissions` for granted `instagram_basic` and
+`instagram_manage_contents` before enabling removal, and checks again on each
+deletion. Publishing and removal both use the saved OAuth2 connection.
+The login-method label alone does not
+enable or disable removal. UI permission checks are cached for up to 30 seconds.
+Meta's [Facebook Login for Business permissions table](https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business#supported-permissions)
+lists the deletion permission for both user and system-user tokens, while its
+[Instagram deletion reference](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media#delete)
+specifically documents a Facebook User token and linked Facebook Page. A granted
+permission is a prerequisite, not proof that Meta accepts deletion for every
+token/setup. Meta still enforces token and account eligibility; the app marks a
+post deleted only after checking its owner and receiving confirmation from Meta.
+
+Manually supplied access tokens are no longer supported. Existing
+`INSTAGRAM_ACCESS_TOKEN` and `INSTAGRAM_DELETE_ACCESS_TOKEN` environment variables
+are ignored and can be removed. Connect through Settings if no OAuth2 connection
+has been saved. OAuth consent must include the required permissions; reconnect
+to approve missing grants.
+For local development (`./start-dev.sh` or `cd apps/server && npm start`), these
+values belong in `apps/server/.env`. Production Docker reads `ops/.env` via
+`env_file`; changing it requires recreating the app container. `.env.example` is
+only a template. Settings lists the specific missing or invalid values seen by
+the running server, without displaying credentials.
+
+References: [Meta Unified Login setup](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started),
+[content publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing).
+
+Run the mocked API and publishing regressions with `npm --prefix apps/server run test:instagram`.
+The PostgreSQL integration test additionally runs when `INSTAGRAM_TEST_DATABASE_URL`
+points to an isolated test database named `instagram_test`; it creates and removes
+its own schema.
+
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).

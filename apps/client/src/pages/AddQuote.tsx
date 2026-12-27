@@ -454,7 +454,7 @@ export default function AddQuotePage() {
             starts_at: item.starts_at,
             ends_at: item.ends_at,
             labor_rate_id: item.labor_rate_id || null,
-            selected_labor_bonus_ids: [],
+            labor_bonuses: [],
             notes: scheduleNotes(item),
           })),
         }),

@@ -14,6 +14,7 @@ export async function listLaborRates(req, res) {
   try {
     const result = await pool.query(`
       ${laborRateSelect}
+      where lr.deleted_at is null
       group by lr.id
       order by lower(lr.name), lr.name, lr.rate_cents
     `);
@@ -125,7 +126,7 @@ export async function updateLaborRate(req, res) {
           two_point_five_time_after_hours = $14,
           triple_time_after_hours = $15,
           updated_at = now()
-        where id = $1
+        where id = $1 and deleted_at is null
         returning *
       `,
       [
@@ -174,7 +175,7 @@ export async function deleteLaborRate(req, res) {
   if (!uuidPattern.test(id)) return res.status(400).json({ error: "invalid_labor_rate_id" });
 
   try {
-    const result = await pool.query(`delete from labor_rates where id = $1`, [id]);
+    const result = await pool.query(`update labor_rates set deleted_at = now() where id = $1 and deleted_at is null`, [id]);
     if (result.rowCount === 0) return res.status(404).json({ error: "not_found" });
     return res.json({ ok: true });
   } catch (err) {

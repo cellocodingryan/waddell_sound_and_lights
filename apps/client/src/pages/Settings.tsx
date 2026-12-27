@@ -33,6 +33,7 @@ import InventoryVerificationModal from "../components/InventoryVerificationModal
 import BallparkQuoteSettings from "../components/BallparkQuoteSettings";
 import AiPromptSettings from "../components/AiPromptSettings";
 import CompressionSettings from "../components/CompressionSettings";
+import InstagramIntegration from "../components/InstagramIntegration";
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
 import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../utils/inventory";
 
@@ -3057,6 +3058,8 @@ export default function SettingsPage() {
             <h2 className="text-lg font-semibold">Integrations</h2>
           </div>
 
+          <InstagramIntegration />
+
           <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_16rem]">
             <div className="p-4 md:p-6">
               <div className="flex flex-wrap items-center gap-3">
@@ -3714,7 +3717,7 @@ export default function SettingsPage() {
                         <label className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-white/15 bg-black/20 px-3 py-3 text-sm text-white/75">
                           <span>
                             <span className="block font-medium text-white">Flat minimum only</span>
-                            <span className="mt-1 block text-xs text-white/45">Charge the largest minimum that does not exceed the scheduled hours.</span>
+                            <span className="mt-1 block text-xs text-white/45">Use the greater of scheduled or actual hours, round up to a minimum-hour option, and cap at the highest option.</span>
                           </span>
                           <input
                             type="checkbox"

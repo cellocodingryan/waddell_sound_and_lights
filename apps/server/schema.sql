@@ -626,7 +626,6 @@ create table if not exists show_labor_entries (
 
   clock_in_at timestamptz,
   clock_out_at timestamptz,
-  selected_labor_bonus_ids uuid[],
 
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -642,9 +641,6 @@ create index if not exists show_labor_entries_schedule_item_idx
 
 create index if not exists show_labor_entries_rate_idx
   on show_labor_entries(rate_id);
-
-alter table show_labor_entries
-  add column if not exists selected_labor_bonus_ids uuid[];
 
 create index if not exists show_labor_entries_person_open_idx
   on show_labor_entries(show_id, person_user_id)
@@ -1287,9 +1283,6 @@ alter table labor_rates
 alter table show_schedule_items
   add column if not exists labor_rate_id uuid references labor_rates(id) on delete set null;
 
-alter table show_schedule_items
-  add column if not exists selected_labor_bonus_ids uuid[] not null default '{}'::uuid[];
-
 create index if not exists show_schedule_items_labor_rate_idx
   on show_schedule_items(labor_rate_id);
 
@@ -1298,3 +1291,132 @@ create index if not exists show_schedule_items_labor_rate_idx
 /* docker exec -i waddell-sound-and-lights-db-1 psql -U postgres_production -d wsl -f - < apps/server/schema.sql */
 
 /* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
+
+-- Labor billing history. Existing bonus selections are not migrated.
+alter table show_schedule_items drop column if exists selected_labor_bonus_ids;
+alter table show_labor_entries drop column if exists selected_labor_bonus_ids;
+alter table labor_rates add column if not exists deleted_at timestamptz;
+
+create table if not exists applied_labor_bonuses (
+  id uuid primary key default gen_random_uuid(),
+  schedule_item_id uuid references show_schedule_items(id) on delete cascade,
+  labor_entry_id uuid references show_labor_entries(id) on delete cascade,
+  bonus_id uuid not null,
+  name text not null,
+  amount_cents int not null check (amount_cents >= 0),
+  is_applied boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (num_nonnulls(schedule_item_id, labor_entry_id) = 1)
+);
+
+create unique index if not exists applied_labor_bonuses_schedule_bonus_idx
+  on applied_labor_bonuses(schedule_item_id, bonus_id) where schedule_item_id is not null;
+create unique index if not exists applied_labor_bonuses_actual_bonus_idx
+  on applied_labor_bonuses(labor_entry_id, bonus_id) where labor_entry_id is not null;
+
+create table if not exists show_labor_rates (
+  show_id uuid not null references shows(id) on delete cascade,
+  labor_rate_id uuid not null,
+  rate jsonb not null check (jsonb_typeof(rate) = 'object'),
+  primary key (show_id, labor_rate_id)
+);
+
+create or replace function capture_show_labor_rate() returns trigger language plpgsql as $$
+declare selected_rate_id uuid;
+begin
+  if tg_table_name = 'show_schedule_items' then
+    selected_rate_id := new.labor_rate_id;
+  else
+    selected_rate_id := new.rate_id;
+  end if;
+  insert into show_labor_rates (show_id, labor_rate_id, rate)
+  select new.show_id, lr.id, to_jsonb(lr) - 'created_at' - 'updated_at'
+  from labor_rates lr where lr.id = selected_rate_id
+  for share
+  on conflict do nothing;
+  return new;
+end;
+$$;
+
+
+do $$
+begin
+  if not exists (select 1 from pg_trigger where tgrelid = 'show_schedule_items'::regclass and tgname = 'capture_scheduled_labor_rate') then
+    create trigger capture_scheduled_labor_rate after insert or update of labor_rate_id on show_schedule_items
+      for each row execute function capture_show_labor_rate();
+  end if;
+  if not exists (select 1 from pg_trigger where tgrelid = 'show_labor_entries'::regclass and tgname = 'capture_actual_labor_rate') then
+    create trigger capture_actual_labor_rate after insert or update of rate_id on show_labor_entries
+      for each row execute function capture_show_labor_rate();
+  end if;
+end $$;
+
+-- Capture old terms only when the user explicitly edits a catalog rate. This
+-- appends missing history before that edit; deployment itself copies no records.
+create or replace function retain_referenced_show_rate() returns trigger language plpgsql as $$
+begin
+  insert into show_labor_rates (show_id, labor_rate_id, rate)
+  select used.show_id, old.id, to_jsonb(old) - 'created_at' - 'updated_at'
+  from (
+    select show_id from show_schedule_items where labor_rate_id = old.id
+    union select show_id from show_labor_entries where rate_id = old.id
+  ) used
+  on conflict do nothing;
+  return new;
+end;
+$$;
+do $$
+begin
+  if not exists (select 1 from pg_trigger where tgrelid = 'labor_rates'::regclass and tgname = 'retain_referenced_show_rate') then
+    create trigger retain_referenced_show_rate before update on labor_rates
+      for each row execute function retain_referenced_show_rate();
+  end if;
+end $$;
+
+-- Instagram connection and durable publishing jobs.
+-- Also included in apps/server/schema.sql for the normal schema-update workflow.
+create table if not exists instagram_connection (
+  id integer primary key check (id = 1),
+  account_id text not null,
+  username text not null default '',
+  access_token text not null,
+  expires_at timestamptz,
+  business_id text,
+  config_id text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists instagram_publications (
+  id uuid primary key default gen_random_uuid(),
+  show_id uuid not null references shows(id) on delete cascade,
+  -- Intentionally not a foreign key: marketing saves replace the draft rows.
+  social_post_id uuid not null,
+  snapshot jsonb not null,
+  status text not null default 'queued' check (status in ('queued', 'preparing', 'processing', 'publishing', 'published', 'failed', 'unknown')),
+  media_token text not null,
+  media_expires_at timestamptz not null,
+  container_id text,
+  instagram_media_id text,
+  error text,
+  published_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table instagram_connection add column if not exists login_method text not null default 'unified'
+  check (login_method in ('unified', 'facebook'));
+
+create index if not exists instagram_publications_show_idx on instagram_publications(show_id);
+create index if not exists instagram_publications_active_idx on instagram_publications(created_at)
+  where status in ('queued', 'preparing', 'processing', 'publishing');
+
+alter table instagram_publications add column if not exists deleted_at timestamptz;
+alter table instagram_publications add column if not exists deletion_status text
+  check (deletion_status in ('failed', 'unknown', 'deleted'));
+alter table instagram_publications add column if not exists deletion_error text;
+
+-- Preserve deleted posts while preventing concurrent duplicate publication of a draft.
+create unique index if not exists instagram_publications_current_post_idx
+  on instagram_publications(social_post_id) where deleted_at is null;
+alter table instagram_publications drop constraint if exists instagram_publications_social_post_id_key;

@@ -26,7 +26,8 @@ test("business report shares show pricing, including labor, defaults, overrides 
     }
     if (sql.includes("from show_schedule_items\n")) return { rows: [{ id: "sched", show_id: "one", starts_at: "2026-01-01T10:00:00Z", ends_at: "2026-01-01T12:00:00Z", labor_rate_id: "rate" }] };
     if (sql.includes("from show_labor_entries\n")) return { rows: [] };
-    if (sql.includes("from labor_rates lr")) return { rows: [{ id: "rate", rate_cents: 5000, charges_by_hour: true, overtime_after_hours: 8 }] };
+    if (sql.includes("from labor_rates lr")) return { rows: [{ id: "rate", rate_cents: 9000, charges_by_hour: true, overtime_after_hours: 8 }] };
+    if (sql.includes("from show_labor_rates")) return { rows: [{ show_id: "one", labor_rate_id: "rate", rate: { rate_cents: 5000 } }] };
     if (sql.includes("from show_equipment_items sei")) return { rows: [{ show_id: "one", quantity: 2, equipment_default_rental_price_cents: 1000 }] };
     if (sql.includes("select distinct on (s.id)")) return { rows: [{ show_id: "one", id: "client", company_name: "Acme" }] };
     if (sql.includes("from show_expenses")) return { rows: [{ show_id: "one", name: "Travel", amount_cents: 1000, is_reimbursable: true }] };

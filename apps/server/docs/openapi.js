@@ -189,6 +189,17 @@ export const openApiSpec = {
           amount_cents: { type: "integer" },
         },
       },
+      AppliedLaborBonus: {
+        type: "object",
+        description: "Stored bonus snapshot. Removed bonuses remain with is_applied=false.",
+        required: ["id", "is_applied"],
+        properties: {
+          id: { type: "string", format: "uuid", description: "Original bonus definition ID" },
+          name: { type: "string", readOnly: true },
+          amount_cents: { type: "integer", readOnly: true },
+          is_applied: { type: "boolean", default: true },
+        },
+      },
       OvertimeRange: {
         type: "object",
         properties: {
@@ -204,7 +215,7 @@ export const openApiSpec = {
           rate_cents: { type: "integer" },
           pays_before_scheduled_time: { type: "boolean" },
           charges_by_hour: { type: "boolean" },
-          flat_minimum_hours: { type: "boolean" },
+          flat_minimum_hours: { type: "boolean", description: "Use the greater of scheduled and actual hours, round up to a configured minimum, and cap at the highest minimum." },
           hourly_rounding_threshold_minutes: { type: "integer" },
           possible_minimum_hours: { type: "array", items: { type: "number" } },
           effective_rate_changes: {
@@ -265,7 +276,7 @@ export const openApiSpec = {
           starts_at: { type: "string", format: "date-time", nullable: true },
           ends_at: { type: "string", format: "date-time", nullable: true },
           labor_rate_id: { type: "string", format: "uuid", nullable: true },
-          selected_labor_bonus_ids: { type: "array", items: { type: "string", format: "uuid" } },
+          labor_bonuses: { type: "array", description: "Bonus records and their is_applied state. Omit to preserve or inherit; [] disables saved bonuses. Names and amounts are read from server snapshots.", items: { $ref: "#/components/schemas/AppliedLaborBonus" } },
           notes: { type: "string", nullable: true },
           google_calendar_id: { type: "string", nullable: true },
           google_event_id: { type: "string", nullable: true },
@@ -281,7 +292,7 @@ export const openApiSpec = {
           schedule_item_id: { type: "string", format: "uuid", nullable: true },
           person_user_id: { type: "string", format: "uuid", nullable: true },
           rate_id: { type: "string", format: "uuid", nullable: true },
-          selected_labor_bonus_ids: { type: "array", items: { type: "string", format: "uuid" } },
+          labor_bonuses: { type: "array", description: "Bonus records and their is_applied state. Omit to preserve or inherit; [] disables saved bonuses. Names and amounts are read from server snapshots.", items: { $ref: "#/components/schemas/AppliedLaborBonus" } },
           clock_in_at: { type: "string", format: "date-time", nullable: true },
           clock_out_at: { type: "string", format: "date-time", nullable: true },
         },
@@ -1013,7 +1024,7 @@ Object.assign(openApiSpec.components.schemas, {
       rate_cents: { type: "integer" },
       pays_before_scheduled_time: { type: "boolean" },
       charges_by_hour: { type: "boolean" },
-      flat_minimum_hours: { type: "boolean" },
+      flat_minimum_hours: { type: "boolean", description: "Use the greater of scheduled and actual hours, round up to a configured minimum, and cap at the highest minimum." },
       hourly_rounding_threshold_minutes: { type: "integer" },
       possible_minimum_hours: { type: "array", items: { type: "number" } },
       effective_rate_changes: {

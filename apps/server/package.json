@@ -8,7 +8,9 @@
     "start": "node server.js",
     "schema:diagram": "node scripts/db-schema-visualizer.mjs",
     "reclassify-messages": "node contact/reclassifyMessages.js",
-    "send-test-email": "node email/sendTestEmail.js"
+    "send-test-email": "node email/sendTestEmail.js",
+    "test:labor": "node --test --test-concurrency=1 labor-rates/*.test.js",
+    "test:instagram": "node --test --test-concurrency=1 instagram/*.test.js"
   },
   "keywords": [],
   "author": "",
