@@ -12,6 +12,8 @@ import { quickRouter } from "./contact/quick.routes.js";
 import { messagesRouter } from "./contact/messages.routes.js";
 import { clientsRouter } from "./clients/clients.routes.js";
 import { googleCalendarRouter } from "./google-calendar/googleCalendar.routes.js";
+import { recoverEmailDrafts } from "./reply-drafts/runtime.js";
+import { replyDraftRouter } from "./reply-drafts/routes.js";
 import { instagramRouter } from "./instagram/instagram.routes.js";
 import { startInstagramPublishingSchedule } from "./instagram/instagram.publishing.js";
 import { inventoryRouter } from "./inventory/inventory.routes.js";
@@ -176,6 +178,7 @@ app.use("/api/venues", venuesRouter);
 app.use("/api/packages", packagesRouter);
 app.use("/api/google-calendar", googleCalendarRouter);
 app.use("/api/instagram", instagramRouter);
+app.use("/api/reply-drafts", replyDraftRouter);
 app.use("/api/analytics", analyticsRouter);
 app.use("/api/marketing", marketingRouter);
 app.get("/__analytics/honeypot", recordHoneypotHit);
@@ -267,6 +270,7 @@ async function startServer() {
   });
   startMediaUploadCleanupSchedule();
   startInstagramPublishingSchedule();
+  void recoverEmailDrafts();
 }
 
 await startServer();

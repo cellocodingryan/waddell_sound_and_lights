@@ -25,6 +25,8 @@ async function mockInbox(page: Page, inbox = messages) {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/auth/me") return route.fulfill({ json: { user: { id: "office", email: "office@example.com" } } });
     if (path === "/api/email/messages") return route.fulfill({ json: { messages: inbox } });
+    if (path === "/api/reply-drafts") return route.fulfill({ json: { pending_count: 0, enabled: false, drafts: [] } });
+    if (path === "/api/reply-drafts/conversation") return route.fulfill({ json: { draft: null } });
     if (path === "/api/clients") return route.fulfill({ json: { clients } });
     return route.fulfill({ json: {} });
   });
@@ -168,7 +170,7 @@ test("client lookup failure still allows a new email address", async ({ page }) 
   await page.getByRole("button", { name: "New", exact: true }).click();
   const recipient = page.getByRole("combobox", { name: "To", exact: true });
   await recipient.fill("new@example.com");
-  await expect(page.getByRole("status")).toContainText("suggestions are unavailable");
+  await expect(page.getByRole("status").filter({ hasText: "suggestions are unavailable" })).toBeVisible();
   await expect(recipient).toHaveValue("new@example.com");
   expect(await recipient.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(true);
 });
@@ -183,7 +185,7 @@ aWxzIGhhdmUgYmVlbiBjaGFuZ2VkIHRvOiBXZSdyZSBzcGVjaWZpY2FsbHkgc2Vla2luZyBhIHNw`;
 test("existing GigSalad records display decoded subjects and bodies", async ({ page }) => {
   await mockInbox(page, [{ ...messages[0], subject: "=?utf-8?b?4pyP77iP?= Details in your lead have changed.", body: storedGigSaladBody }]);
   await page.goto("/messages");
-  await expect(page.getByRole("heading", { level: 3 })).toHaveText("✏️ Details in your lead have changed.");
+  await expect(page.getByRole("article").getByRole("heading", { level: 3 })).toHaveText("✏️ Details in your lead have changed.");
   const details = page.getByRole("article");
   await expect(details).toContainText("Hi Waddell Sound and Lights,");
   await expect(details).toContainText("The event details have been changed to:");

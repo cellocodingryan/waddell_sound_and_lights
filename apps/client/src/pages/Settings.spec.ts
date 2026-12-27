@@ -1,6 +1,30 @@
 import { expect, test } from "@playwright/test";
 import { expectPageToRender } from "../test/pageSmoke";
 
+test("automatic drafting is controlled in Settings and stays in sync with Messages", async ({ page }) => {
+  await expectPageToRender(page, { path: "/settings?tab=integrations", expectedText: "Settings" });
+  let enabled = false;
+  await page.route("**/api/reply-drafts**", route => {
+    if (new URL(route.request().url()).pathname === '/api/reply-drafts/settings') {
+      expect(route.request().method()).toBe('PUT');
+      enabled = route.request().postDataJSON().enabled;
+      return route.fulfill({ json: { enabled } });
+    }
+    return route.fulfill({ json: { enabled, pending_count: 0, drafts: [], draft: null } });
+  });
+  await page.reload();
+  const controls = page.getByRole('region', { name: 'Reply drafting controls' });
+  await controls.getByRole('button', { name: 'Enable automatic drafting' }).click();
+  await expect(controls.getByRole('status')).toContainText('Enabled');
+  await page.reload();
+  await expect(controls.getByRole('button', { name: 'Disable automatic drafting' })).toBeEnabled();
+  await page.goto('/messages');
+  await controls.getByRole('button', { name: 'Disable automatic drafting' }).click();
+  await page.goto('/settings?tab=integrations');
+  await expect(controls.getByRole('status')).toContainText('Disabled');
+  await expect(controls.getByRole('button', { name: 'Enable automatic drafting' })).toBeEnabled();
+});
+
 test("an OAuth connection is shown separately from a missing public media URL", async ({ page }) => {
   await expectPageToRender(page, { path: "/settings", expectedText: "Settings" });
   await page.route("**/api/instagram/status", (route) => route.fulfill({ json: {
@@ -51,7 +75,7 @@ test("Instagram OAuth shows expiry and gives a specific missing-grants message",
   } }));
   await page.goto("/settings?instagram=permissions");
   await expect(page.getByText(/Instagram access expires/)).toContainText("Reconnect Instagram to renew access.");
-  await expect(page.getByRole("status")).toContainText("instagram_manage_contents");
+  await expect(page.getByRole("status").filter({ hasText: "Instagram was not connected" })).toContainText("instagram_manage_contents");
   await expect(page.getByRole("link", { name: "Reconnect Instagram", exact: true })).toBeVisible();
 });
 

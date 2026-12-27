@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import ReplyDraftReview from "./ReplyDraftReview";
+import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Instagram, Loader2, RefreshCw, Send } from "lucide-react";
 
 type Conversation = { id: string; participant: { id: string; username: string } | null; updated_at?: string };
@@ -52,8 +53,9 @@ function attachmentUrl(value: string) {
 }
 
 export default function InstagramInbox({ active }: { active: boolean }) {
+  const [searchParams] = useSearchParams();
   const [inbox, setInbox] = useState<Inbox | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get("conversation"));
   const [thread, setThread] = useState<Thread | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -79,12 +81,12 @@ export default function InstagramInbox({ active }: { active: boolean }) {
     const controller = new AbortController();
     request<Inbox>(base, { signal: controller.signal }).then((data) => {
       setInbox(data);
-      setSelectedId((current) => data.conversations.some((item) => item.id === current) ? current : data.conversations[0]?.id || null);
+      setSelectedId((current) => data.conversations.some((item) => item.id === current) ? current : searchParams.get("conversation") || data.conversations[0]?.id || null);
       setError(null);
     }).catch((err: Error) => { if (!controller.signal.aborted) setError(err.message); })
       .finally(() => { if (!controller.signal.aborted) setLoadedRefresh(refresh); });
     return () => controller.abort();
-  }, [active, refresh]);
+  }, [active, refresh, searchParams]);
 
   useEffect(() => {
     if (!active || !selectedId) return;
@@ -171,13 +173,14 @@ export default function InstagramInbox({ active }: { active: boolean }) {
           <p className="mb-3 text-xs text-white/50">Showing up to 20 recent messages.</p>
           <div className="max-h-[55dvh] space-y-3 overflow-y-auto" aria-label="Instagram message history">
             {currentThread.messages.length === 0 && <p className="text-sm text-white/60">No messages available in this conversation.</p>}
-            {currentThread.messages.map((message) => <div key={message.id} className={`max-w-[95%] rounded-2xl p-3 text-sm ${message.direction === "sent" ? "ml-auto bg-white/15" : "mr-auto bg-white/5"}`}>
+            {currentThread.messages.map((message) => <div id={`instagram-message-${encodeURIComponent(message.id)}`} key={message.id} className={`max-w-[95%] rounded-2xl p-3 text-sm ${message.direction === "sent" ? "ml-auto bg-white/15" : "mr-auto bg-white/5"}`}>
               <span className="mb-1 block text-xs text-white/50">{message.direction === "sent" ? (inbox?.username ? `@${inbox.username} (your business)` : "Your business") : `@${currentThread.conversation.participant?.username}`}</span>
               <p className="whitespace-pre-wrap">{message.text || (message.attachments.length ? "Attachment" : "View this message in Instagram.")}</p>
               {message.attachments.map((attachment, index) => attachmentUrl(attachment.url) && <a key={attachment.id || index} href={attachmentUrl(attachment.url)} target="_blank" rel="noopener noreferrer" className="mt-2 block underline">Open attachment {index + 1}</a>)}
               <time className="mt-2 block text-xs text-white/40">{new Date(message.created_at).toLocaleString()}</time>
             </div>)}
           </div>
+          <ReplyDraftReview key={selectedId!} channel="instagram" sourceId={selectedId!} onSent={() => setThreadRefresh(value => value + 1)} />
           <form onSubmit={reply} className="mt-4 space-y-3 border-t border-white/10 pt-4">
             <textarea aria-label="Instagram reply" aria-invalid={draftTooLong} aria-describedby="instagram-reply-size" placeholder="Reply on Instagram" rows={4} required disabled={sending}
               value={draft} onChange={(event) => setDrafts((current) => ({ ...current, [selectedId!]: event.target.value }))}

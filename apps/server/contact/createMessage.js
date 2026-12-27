@@ -23,7 +23,7 @@ export async function createMessage(from_user_id, to_user_id, subject, body, opt
 
   const { isFiltered = false, filterReasons = [], emailMessageId = null } = options;
 
-  const { rows } = await pool.query(
+  const { rows } = await (options.db || pool).query(
     `insert into messages (from_user_id, to_user_id, subject, body, is_filtered, filter_reasons, email_message_id)
      values ($1, $2, $3, $4, $5, $6::text[], $7)
      returning id, created_at`,
@@ -40,11 +40,11 @@ export async function createMessage(from_user_id, to_user_id, subject, body, opt
 
   return rows[0];
 }
-async function getOrCreateUserByEmailAndName(email, name) {
+async function getOrCreateUserByEmailAndName(email, name, db = pool) {
   const cleanEmail = email.trim().toLowerCase();
 
   // Try to find existing user
-  const { rows } = await pool.query(
+  const { rows } = await db.query(
     `select id, first_name, last_name, is_created
      from users
      where email = $1`,
@@ -69,33 +69,34 @@ async function getOrCreateUserByEmailAndName(email, name) {
   }
 
   // Create placeholder user
-  const { rows: inserted } = await pool.query(
+  const { rows: inserted } = await db.query(
     `insert into users (email, first_name, last_name, is_created, created_at)
      values ($1, $2, $3, false, null)
+     on conflict(email) do update set email=excluded.email
      returning id`,
     [cleanEmail, first_name, last_name]
   );
 
   return inserted[0].id;
 }
-export async function createMessageFromEmail(from_email, name, to_user_id, subject, body, options) {
+export async function createMessageFromEmail(from_email, name, to_user_id, subject, body, options = {}) {
   if (!from_email) throw new Error("from_email is required");
   if (!to_user_id) throw new Error("to_user_id is required");
   if (!body) throw new Error("body is required");
 
   // Convert email → user_id (create placeholder if needed, with name)
-  const from_user_id = await getOrCreateUserByEmailAndName(from_email, name);
+  const from_user_id = await getOrCreateUserByEmailAndName(from_email, name, options.db || pool);
 
   // Insert the message
   return await createMessage(from_user_id, to_user_id, subject, body, options);
 }
-export async function createMessageToEmail(from_user_id, to_email, name, subject, body, options) {
+export async function createMessageToEmail(from_user_id, to_email, name, subject, body, options = {}) {
   if (!from_user_id) throw new Error("from_user_id is required");
   if (!to_email) throw new Error("to_email is required");
   if (!body) throw new Error("body is required");
 
   // Convert email → placeholder user (with name)
-  const to_user_id = await getOrCreateUserByEmailAndName(to_email, name);
+  const to_user_id = await getOrCreateUserByEmailAndName(to_email, name, options.db || pool);
 
   // Insert the message
   return await createMessage(from_user_id, to_user_id, subject, body, options);

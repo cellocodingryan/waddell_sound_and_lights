@@ -353,6 +353,13 @@ begin
     from pg_constraint
     where conname = 'show_schedule_items_item_type_check'
       and conrelid = 'show_schedule_items'::regclass
+  ) and exists (
+    -- The legacy check applies only before item_type is upgraded to an enum.
+    select 1
+    from pg_attribute
+    where attrelid = 'show_schedule_items'::regclass
+      and attname = 'item_type'
+      and atttypid = 'text'::regtype
   ) then
     alter table show_schedule_items
       add constraint show_schedule_items_item_type_check
@@ -1375,7 +1382,6 @@ begin
 end $$;
 
 -- Instagram connection and durable publishing jobs.
--- Also included in apps/server/schema.sql for the normal schema-update workflow.
 create table if not exists instagram_connection (
   id integer primary key check (id = 1),
   account_id text not null,
@@ -1420,3 +1426,39 @@ alter table instagram_publications add column if not exists deletion_error text;
 create unique index if not exists instagram_publications_current_post_idx
   on instagram_publications(social_post_id) where deleted_at is null;
 alter table instagram_publications drop constraint if exists instagram_publications_social_post_id_key;
+
+-- Automatic reply drafts, explicit approval and audit history.
+create table if not exists reply_drafts (
+  id uuid primary key default gen_random_uuid(),
+  channel text not null,
+  conversation_key text not null,
+  source_id text not null,
+  incoming_id text not null,
+  recipient text not null,
+  fingerprint text not null,
+  revision integer not null default 1,
+  status text not null check(status in ('generating','pending','failed','dismissed','sending','sent','unknown','stale')),
+  body text not null default '',
+  missing_information jsonb not null default '[]'::jsonb,
+  error text,
+  provider_message_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(channel, conversation_key)
+);
+create table if not exists reply_draft_events (
+  id bigint generated always as identity primary key,
+  draft_id uuid not null references reply_drafts(id) on delete cascade,
+  actor_id uuid references users(id) on delete set null,
+  action text not null,
+  revision integer not null,
+  created_at timestamptz not null default now()
+);
+
+-- Receipt retention matches the linked email message lifecycle.
+create table if not exists inbound_email_events (
+  owner_id uuid not null references users(id) on delete cascade,
+  provider_id text not null,
+  message_id uuid not null references messages(id) on delete cascade,
+  primary key(owner_id,provider_id)
+);

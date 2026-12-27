@@ -20,6 +20,10 @@ The onboarding logo and public privacy-policy draft are documented in
 
 ## Development
 
+Keep all database definitions and upgrades in `apps/server/schema.sql`. Apply that
+file for both new and existing databases; feature-specific schema files should not
+be added. Integration tests also use this shared schema.
+
 ```bash
 docker compose -f docker-compose.dev.yaml up --build
 ```
@@ -104,6 +108,12 @@ Run the database regressions against an isolated test database:
 LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor
 ```
 
+## Automatic reply drafts
+
+Email and Instagram can automatically prepare unsent replies for business administrator
+review. Setup, model/data handling, approval controls, delivery limitations and tests are
+documented in [docs/reply-drafts.md](docs/reply-drafts.md). Apply the schema before deployment.
+
 ## Instagram messaging
 
 Open **Messages → Instagram** to read recent conversations and send text replies.
@@ -146,8 +156,8 @@ Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_CONFIG_ID`, and
 `INSTAGRAM_REDIRECT_URI` from `.env.example` in the server environment (`ops/.env`
 for production). These are the **Meta** app credentials. Set `PUBLIC_SITE_URL` to
 the site's publicly accessible HTTPS origin. Apply `apps/server/schema.sql` with
-the normal schema-update workflow, or apply just `apps/server/instagram/schema.sql`
-to an existing database. Restart/deploy the app before testing the callback.
+the normal schema-update workflow for both new and existing databases.
+Restart/deploy the app before testing the callback.
 For local development through a tunnel, use its HTTPS origin instead of the
 production origin in `INSTAGRAM_REDIRECT_URI` and Meta's allowed redirects.
 Open the app and log in through that same origin before connecting Instagram;

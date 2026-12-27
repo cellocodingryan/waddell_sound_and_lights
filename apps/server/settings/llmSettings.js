@@ -5,6 +5,7 @@ const localLlmBaseUrl = process.env.LOCAL_LLM_BASE_URL || "http://localhost:8080
 
 const workflowLabels = {
   event_pages: "Event pages",
+  message_replies: "Message reply drafts",
   quote_creation: "Creating quote",
   event_editing: "Editing an event",
 };
@@ -21,8 +22,8 @@ export function llmWorkflowKeys() {
   return Object.keys(workflowLabels);
 }
 
-async function ensureSettingsTable() {
-  await pool.query(`
+async function ensureSettingsTable(db = pool) {
+  await db.query(`
     create table if not exists app_settings (
       key text primary key,
       value jsonb not null default '{}'::jsonb,
@@ -31,19 +32,21 @@ async function ensureSettingsTable() {
   `);
 }
 
-async function loadStoredModels() {
-  await ensureSettingsTable();
-  const result = await pool.query(
+async function loadStoredModels(db = pool) {
+  await ensureSettingsTable(db);
+  const result = await db.query(
     `select value from app_settings where key = 'llm_models' limit 1`
   );
   const value = result.rows[0]?.value;
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
-export async function getLlmModelForWorkflow(workflow) {
+// Draft generation can reuse its lock-holding client instead of waiting for
+// another pool connection while concurrent requests hold the remaining clients.
+export async function getLlmModelForWorkflow(workflow, db = pool) {
   if (!workflowLabels[workflow]) return defaultModel;
   try {
-    const storedModels = await loadStoredModels();
+    const storedModels = await loadStoredModels(db);
     return cleanModel(storedModels[workflow]) || defaultModel;
   } catch (err) {
     console.error("Loading LLM model setting failed", err);

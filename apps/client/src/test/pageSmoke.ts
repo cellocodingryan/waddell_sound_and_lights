@@ -129,6 +129,8 @@ async function handleApiRoute(route: Route, authenticated: boolean) {
   const request = route.request();
   const url = new URL(request.url());
   const path = url.pathname;
+  if (path === "/api/reply-drafts") return json(route, { pending_count: 0, enabled: false, drafts: [] });
+  if (path === "/api/reply-drafts/conversation") return json(route, { draft: null });
 
   if (request.method() !== "GET" && path !== "/api/auth/logout") {
     return json(route, { ok: true });
