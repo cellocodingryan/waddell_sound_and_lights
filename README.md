@@ -68,6 +68,29 @@ Run the database regressions against an isolated test database:
 LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor
 ```
 
+## Instagram messaging
+
+Open **Messages → Instagram** to read recent conversations and send text replies.
+The inbox reuses the account connected in **Settings → Instagram** and checks for
+new messages when you select **Refresh**. Tokens stay on the server; DMs are read
+from Meta rather than stored locally. Clients use Instagram normally and do not
+need website accounts or app roles.
+
+Use the Facebook User-token configuration described below and include
+`instagram_manage_messages` and `pages_messaging` in
+addition to the publishing permissions. Reconnect in Settings after changing
+permissions, share the linked Page with messaging access, and enable **Allow
+access to messages** in Instagram's connected-tools settings. Configure the
+app's production access according to [Meta's Instagram messaging requirements](https://developers.facebook.com/documentation/business-messaging/instagram-messaging/features/send-message).
+
+The inbox supports one-to-one conversations, the latest 20 messages, attachment
+links, and text replies up to 1,000 UTF-8 bytes. Meta enforces messaging windows.
+Failed sends preserve drafts; check the conversation before retrying if delivery
+was not confirmed. Replies are never retried automatically.
+
+Run `npm --prefix apps/server run test:instagram` for server regressions and
+`cd apps/client && npx playwright test InstagramMessages.spec.ts` for the inbox UI.
+
 ## Instagram publishing
 
 For the Facebook User-token flow verified for publishing and deletion, open

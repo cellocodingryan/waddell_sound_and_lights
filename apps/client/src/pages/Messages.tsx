@@ -8,6 +8,7 @@ import EmailBody from "../components/messages/EmailBody";
 import ClientEmailInput from "../components/messages/ClientEmailInput";
 import { decodeEmailHeader } from "../components/messages/emailDisplay";
 import type { Message } from "../components/messages/messageTypes";
+import InstagramInbox from "../components/messages/InstagramInbox";
 
 const API_BASE = "/api/email/messages";
 
@@ -22,7 +23,8 @@ function recipientLabel(message: Message) {
 
 export default function MessagesPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const channel = searchParams.get("channel") === "instagram" ? "instagram" : "email";
   const { user, loading: authLoading } = useAuth();
 
   const [messages, setMessages] = useState<Message[]>([]);
@@ -88,13 +90,13 @@ export default function MessagesPage() {
   }, [showFiltered, searchParams]);
 
   useEffect(() => {
-    if (!user || authLoading) return;
+    if (!user || authLoading || channel !== "email") return;
     let cancelled = false;
     loadMessages(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading, loadMessages]);
+  }, [user, authLoading, loadMessages, channel]);
 
   const selected = messages.find((m) => m.id === selectedId) ?? null;
   const replyDraft = replyDrafts[String(selectedId)] || "";
@@ -223,7 +225,15 @@ export default function MessagesPage() {
       </header>
 
       <main className="mx-auto max-w-7xl px-2 py-4 sm:px-4 md:px-6">
-        <section className="rounded-3xl border border-white/15 bg-white/10 p-3 backdrop-blur-xl sm:p-4 md:p-6">
+        <nav aria-label="Message channels" className="mb-4 flex gap-2">
+          {(["email", "instagram"] as const).map((value) => <button key={value} type="button" aria-pressed={channel === value}
+            onClick={() => setSearchParams((current) => { current.set("channel", value); return current; })}
+            className={`min-h-11 rounded-full border px-5 py-2 text-sm ${channel === value ? "border-white/60 bg-white text-black" : "border-white/20 bg-white/5 text-white/80 hover:bg-white/10"}`}>
+            {value === "email" ? "Email" : "Instagram"}
+          </button>)}
+        </nav>
+        {user && !authLoading && <InstagramInbox active={channel === "instagram"} />}
+        {channel === "email" && <section className="rounded-3xl border border-white/15 bg-white/10 p-3 backdrop-blur-xl sm:p-4 md:p-6">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
               <h2 className="flex items-center gap-2 text-xl font-semibold">
@@ -411,7 +421,7 @@ export default function MessagesPage() {
               </article>
             </div>
           )}
-        </section>
+        </section>}
       </main>
 
       <footer className="mx-auto max-w-7xl px-4 py-10 text-center text-sm text-gray-400 md:px-6">
