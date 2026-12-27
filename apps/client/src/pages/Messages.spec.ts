@@ -1,9 +1,206 @@
-import { test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { expectPageToRender } from "../test/pageSmoke";
+import { decodeEmailBody, decodeEmailHeader } from "../components/messages/emailDisplay";
+
+const firstId = "11111111-1111-4111-8111-111111111111";
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+const messages = [
+  {
+    id: firstId, from_email: `${"client".repeat(15)}@example.com`, to_email: "office@example.com",
+    first_name: "Renée", last_name: "Client", subject: `Event details ${"longsubject".repeat(20)}`,
+    created_at: "2026-12-26T12:00:00Z", direction: "received",
+    body: `<html><head><style>td{padding:10px}</style></head><body><table width="1200"><tr><td><strong>Café event details</strong><img src="data:image/png;base64,${png}" alt="Inline logo"><img src="https://tracking.example.com/pixel" alt="Remote logo"></td></tr></table><script>parent.document.body.dataset.compromised='yes'</script><img src="x" onerror="parent.document.body.dataset.compromised='yes'"><a href="javascript:alert(1)">Unsafe link</a><a href="https://example.com">Event website</a><form action="https://tracking.example.com/send"><input name="secret"></form><p><a href="https://media.example.com/stage-plan.pdf">Stage plan</a> <a href="https://media.example.com/stage-video.mp4">Stage video</a> <a href="https://media.example.com/logo.png">Logo</a></p></body></html>`,
+  },
+  { id: "second", from_email: "other@example.com", to_email: "office@example.com", first_name: null, last_name: null, subject: "Second message", body: "A different conversation", created_at: "2026-12-25T12:00:00Z" },
+];
+const clients = [
+  { email: "renee@example.com", first_name: "Renée", last_name: "Client", company_name: "Stage Company" },
+  { email: "RENEE@example.com", first_name: "Duplicate", company_name: null },
+  { email: "alex@example.com", first_name: "Alex", last_name: "Customer", company_name: "Lighting Events" },
+  { email: null, first_name: "No email" },
+];
+
+async function mockInbox(page: Page, inbox = messages) {
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { user: { id: "office", email: "office@example.com" } } });
+    if (path === "/api/email/messages") return route.fulfill({ json: { messages: inbox } });
+    if (path === "/api/clients") return route.fulfill({ json: { clients } });
+    return route.fulfill({ json: {} });
+  });
+  await page.route("https://media.example.com/**", (route) => route.fulfill({
+    contentType: route.request().url().endsWith(".png") ? "image/png" : "application/octet-stream", body: Buffer.from(png, "base64"),
+  }));
+}
+
+async function expectNoOverflow(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
 
 test("Messages page renders", async ({ page }) => {
-  await expectPageToRender(page, {
-    path: "/messages",
-    expectedText: "Messages",
+  await expectPageToRender(page, { path: "/messages", expectedText: "Messages" });
+});
+
+for (const width of [320, 390, 768, 1280]) {
+  test(`inbox, formatted email and linked media fit a ${width}px viewport`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockInbox(page);
+    await page.goto("/messages");
+    const list = page.getByRole("navigation", { name: "Message list" });
+    const details = page.getByRole("article", { name: "Message details" });
+    await expect(list).toBeVisible();
+    if (width < 768) await expect(details).toBeHidden();
+    await list.getByRole("button").first().click();
+    await expect(details).toBeVisible();
+    if (width < 768) await expect(list).toBeHidden();
+    await expectNoOverflow(page);
+    const email = page.frameLocator('iframe[title="Email content"]');
+    await expect(email.getByText("Café event details")).toBeVisible();
+    await expect(email.getByAltText("Inline logo")).toHaveJSProperty("naturalWidth", 1);
+    const media = details.getByRole("region", { name: "Linked media" });
+    await expect(media.locator("video, iframe, img")).toHaveCount(0);
+    await media.getByText("Preview logo.png", { exact: true }).click();
+    await expect(media.getByRole("img", { name: "logo.png", exact: true })).toBeVisible();
+    await media.getByText("Preview stage-video.mp4", { exact: true }).click();
+    await expect(media.locator("video")).toHaveAttribute("controls", "");
+    await media.getByText("Preview stage-plan.pdf", { exact: true }).click();
+    await expect(media.getByTitle("PDF: stage-plan.pdf")).toBeVisible();
+    await expectNoOverflow(page);
+    if (width < 768) {
+      await page.getByRole("button", { name: "Back to inbox" }).click();
+      await expect(list).toBeVisible();
+      await expect(details).toBeHidden();
+    }
   });
+}
+
+test("HTML is isolated and sanitized, remote images require an explicit click", async ({ page }) => {
+  let remoteRequests = 0;
+  await page.route("https://tracking.example.com/**", (route) => {
+    remoteRequests++;
+    return route.fulfill({ contentType: "image/png", body: Buffer.from(png, "base64") });
+  });
+  await mockInbox(page);
+  await page.goto(`/messages?message=${firstId}`);
+  const email = page.frameLocator('iframe[title="Email content"]');
+  await expect(email.getByText("Café event details")).toBeVisible();
+  await expect(email.locator("script, form, input, [onerror]")).toHaveCount(0);
+  await expect(email.getByText("Unsafe link")).not.toHaveAttribute("href");
+  await expect(email.getByText("Event website")).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(email.getByAltText("Remote logo")).not.toHaveAttribute("src");
+  expect(remoteRequests).toBe(0);
+  expect(await page.locator("body").getAttribute("data-compromised")).toBeNull();
+  await page.getByRole("button", { name: "Load remote images" }).click();
+  await expect(email.getByAltText("Remote logo")).toHaveAttribute("src", "https://tracking.example.com/pixel");
+  await expect.poll(() => remoteRequests).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Show plain text" }).click();
+  await expect(page.getByRole("article").getByText("Café event details", { exact: false }).first()).toBeVisible();
+});
+
+test("mobile deep links open the message and preserve drafts separately", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockInbox(page);
+  await page.goto(`/messages?message=${firstId}`);
+  await expect(page.getByRole("article", { name: "Message details" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Reply", exact: true }).fill("Draft for first client");
+  await page.getByRole("button", { name: "Back to inbox" }).click();
+  await page.getByRole("button", { name: /Second message/ }).click();
+  await expect(page.getByRole("textbox", { name: "Reply", exact: true })).toHaveValue("");
+  await page.getByRole("button", { name: "Back to inbox" }).click();
+  await page.getByRole("navigation", { name: "Message list" }).getByRole("button").first().click();
+  await expect(page.getByRole("textbox", { name: "Reply", exact: true })).toHaveValue("Draft for first client");
+});
+
+test("compose and replies keep the existing JSON API and preserve failed drafts", async ({ page }) => {
+  await mockInbox(page);
+  await page.goto("/messages");
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("combobox", { name: "To", exact: true }).fill("new@example.com");
+  await page.getByRole("textbox", { name: "Subject", exact: true }).fill("Updated plan");
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Here is the plan.");
+  await page.route("**/api/email/messages", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 500, json: { error: "send_failed" } }) : route.fallback());
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Failed to send message");
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Here is the plan.");
+  await page.route("**/api/email/messages", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 201, json: { ok: true } }) : route.fallback());
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/email/messages");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({ to_email: "new@example.com", subject: "Updated plan", body: "Here is the plan." });
+  await expect(page.getByRole("button", { name: "New", exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "Reply", exact: true }).fill("Thanks for the update.");
+  const reply = page.waitForRequest((request) => request.url().endsWith(`/${firstId}/reply`));
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  expect((await reply).postDataJSON()).toEqual({ body: "Thanks for the update." });
+});
+
+for (const width of [320, 1280]) {
+  test(`recipient autocomplete searches client names, companies and emails at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockInbox(page);
+    await page.goto("/messages");
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    const recipient = page.getByRole("combobox", { name: "To", exact: true });
+    await recipient.fill("renee");
+    await expect(page.getByRole("option")).toHaveCount(1);
+    await expect(page.getByRole("option")).toContainText("Renée Client");
+    await recipient.press("ArrowDown");
+    await recipient.press("Enter");
+    await expect(recipient).toHaveValue("renee@example.com");
+    await expect(page.getByRole("listbox")).toBeHidden();
+    await recipient.fill("lighting");
+    await page.getByRole("option", { name: /alex@example.com/ }).click();
+    await expect(recipient).toHaveValue("alex@example.com");
+    await recipient.fill("alex@");
+    await expect(page.getByRole("option")).toContainText("Alex Customer");
+    await recipient.press("Escape");
+    await expect(page.getByRole("listbox")).toBeHidden();
+    await expect(recipient).toHaveValue("alex@");
+    await expectNoOverflow(page);
+  });
+}
+
+test("client lookup failure still allows a new email address", async ({ page }) => {
+  await mockInbox(page);
+  await page.route("**/api/clients", (route) => route.fulfill({ status: 500, json: {} }));
+  await page.goto("/messages");
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  const recipient = page.getByRole("combobox", { name: "To", exact: true });
+  await recipient.fill("new@example.com");
+  await expect(page.getByRole("status")).toContainText("suggestions are unavailable");
+  await expect(recipient).toHaveValue("new@example.com");
+  expect(await recipient.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(true);
+});
+
+const storedGigSaladBody = `R2lnU2FsYWQ6IGh0dHBzOi8vdHJhY2tpbmcuZ2lnc2FsYWQuY29tL3RyYWNraW5nL2NsaWNrP2Q9
+bXhwZ2t6SEtjNWFHV1NMOVltSEZGR3FmOVU0VTNfMWlNc25jOWZ3WFdjeVRILTJmRkNubW5ndVBX
+enVrdUdaVk9tSnVqODhienFlTk5kSXVGSHVzTE1KNUYyamNQbjJWQjhMVXI2ZGNfMlljZ3BibXdV
+akJOeUVkelV3a0Jmc1Nud2c2d0lMQ19pS0VlMG9XTWlDM2RuUTEKCiMgUmdpIEUuIG1hZGUgc29t
+ZSBjaGFuZ2VzCgpIaSBXYWRkZWxsIFNvdW5kIGFuZCBMaWdodHMsCgotIFRoZSBldmVudCBkZXRh
+aWxzIGhhdmUgYmVlbiBjaGFuZ2VkIHRvOiBXZSdyZSBzcGVjaWZpY2FsbHkgc2Vla2luZyBhIHNw`;
+
+test("existing GigSalad records display decoded subjects and bodies", async ({ page }) => {
+  await mockInbox(page, [{ ...messages[0], subject: "=?utf-8?b?4pyP77iP?= Details in your lead have changed.", body: storedGigSaladBody }]);
+  await page.goto("/messages");
+  await expect(page.getByRole("heading", { level: 3 })).toHaveText("✏️ Details in your lead have changed.");
+  const details = page.getByRole("article");
+  await expect(details).toContainText("Hi Waddell Sound and Lights,");
+  await expect(details).toContainText("The event details have been changed to:");
+  await expect(details).not.toContainText("R2lnU2FsYWQ6");
+  await expect(details.getByRole("link", { name: /^https:\/\/tracking.gigsalad.com/ })).toBeVisible();
+});
+
+test("email display decodes MIME text while preserving normal and malformed content", () => {
+  expect(decodeEmailHeader("=?utf-8?b?8J+UlA==?= New lead")).toBe("🔔 New lead");
+  expect(decodeEmailHeader("Let us know how =?utf-8?b?d2XigJlyZQ==?= doing!")).toBe("Let us know how we’re doing!");
+  expect(decodeEmailHeader("=?utf-8?Q?Ren=C3=A9e_?=\r\n =?utf-8?Q?Client?=")).toBe("Renée Client");
+  expect(decodeEmailHeader("=?iso-8859-1?Q?Caf=E9?=")).toBe("Café");
+  expect(decodeEmailHeader("=?unknown?b?aGVsbG8=?=")).toBe("=?unknown?b?aGVsbG8=?=");
+  expect(decodeEmailBody(storedGigSaladBody)).toContain("Hi Waddell Sound and Lights,");
+  expect(decodeEmailBody("Caf=C3=A9 event=\r\n details")).toBe("Café event details");
+  expect(decodeEmailBody("Content-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCaf=E9 event")).toBe("Café event");
+  for (const body of ["Ordinary email text", "x=20 and y=30", "=?broken header", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "not-valid-base64==="]) {
+    expect(decodeEmailBody(body)).toBe(body);
+  }
 });

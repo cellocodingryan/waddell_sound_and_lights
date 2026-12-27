@@ -1,30 +1,19 @@
 // src/pages/Messages.tsx
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Loader2, Mail, MailOpen, Pencil, Reply, Send } from "lucide-react";
+import { ArrowLeft, Loader2, Mail, MailOpen, Pencil, Reply, Send } from "lucide-react";
 import { useAuth } from "../AuthContext";
 
-type Message = {
-  id: string | number;
-  from_email: string;
-  to_email?: string;
-  first_name: string | null;
-  last_name: string | null;
-  subject: string | null;
-  body: string;
-  created_at: string;
-  direction?: "sent" | "received";
-  handled?: boolean;
-  is_filtered?: boolean;
-  filter_reasons?: string[];
-  email_message_id?: string | null;
-};
+import EmailBody from "../components/messages/EmailBody";
+import ClientEmailInput from "../components/messages/ClientEmailInput";
+import { decodeEmailHeader } from "../components/messages/emailDisplay";
+import type { Message } from "../components/messages/messageTypes";
 
 const API_BASE = "/api/email/messages";
 
 function senderName(message: Message) {
   const name = [message.first_name, message.last_name].filter(Boolean).join(" ").trim();
-  return name ? `${name} (${message.from_email})` : message.from_email;
+  return name ? `${decodeEmailHeader(name)} (${message.from_email})` : message.from_email;
 }
 
 function recipientLabel(message: Message) {
@@ -47,7 +36,10 @@ export default function MessagesPage() {
   const [toEmail, setToEmail] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
-  const [replyBody, setReplyBody] = useState("");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [viewingMessage, setViewingMessage] = useState(Boolean(searchParams.get("message")));
+  const detailsRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLElement>(null);
   const [sending, setSending] = useState(false);
   const [replying, setReplying] = useState(false);
 
@@ -57,7 +49,7 @@ export default function MessagesPage() {
     }
   }, [user, authLoading, navigate]);
 
-  async function loadMessages(cancelled?: () => boolean) {
+  const loadMessages = useCallback(async (cancelled?: () => boolean) => {
     setMessagesLoading(true);
     setError(null);
     try {
@@ -68,7 +60,7 @@ export default function MessagesPage() {
 
       const res = await fetch(url.toString(), { credentials: "include" });
       if (!res.ok) {
-        setError("Failed to load messages.");
+        if (!cancelled?.()) setError("Failed to load messages.");
         return;
       }
 
@@ -84,8 +76,8 @@ export default function MessagesPage() {
         : null;
 
       setSelectedId((current) => {
-        if (matchingMessage) return matchingMessage.id;
         if (list.some((message) => message.id === current)) return current;
+        if (matchingMessage) return matchingMessage.id;
         return list[0]?.id ?? null;
       });
     } catch {
@@ -93,7 +85,7 @@ export default function MessagesPage() {
     } finally {
       if (!cancelled?.()) setMessagesLoading(false);
     }
-  }
+  }, [showFiltered, searchParams]);
 
   useEffect(() => {
     if (!user || authLoading) return;
@@ -102,9 +94,34 @@ export default function MessagesPage() {
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading, showFiltered, searchParams]);
+  }, [user, authLoading, loadMessages]);
 
   const selected = messages.find((m) => m.id === selectedId) ?? null;
+  const replyDraft = replyDrafts[String(selectedId)] || "";
+
+  function showMessage(id: string | number) {
+    setSelectedId(id);
+    setViewingMessage(true);
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      requestAnimationFrame(() => {
+        detailsRef.current?.focus({ preventScroll: true });
+        detailsRef.current?.scrollIntoView({ block: "start" });
+      });
+    }
+  }
+
+  function backToInbox() {
+    setViewingMessage(false);
+    requestAnimationFrame(() => {
+      listRef.current?.focus({ preventScroll: true });
+      listRef.current?.scrollIntoView({ block: "start" });
+    });
+  }
+
+  async function sendError(res: Response, fallback: string) {
+    const data = await res.json().catch(() => null);
+    return data?.message || fallback;
+  }
 
   async function handleSendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -120,7 +137,7 @@ export default function MessagesPage() {
       });
 
       if (!res.ok) {
-        setError("Failed to send message.");
+        setError(await sendError(res, "Failed to send message."));
         return;
       }
 
@@ -147,15 +164,15 @@ export default function MessagesPage() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: replyBody }),
+        body: JSON.stringify({ body: replyDraft }),
       });
 
       if (!res.ok) {
-        setError("Failed to send reply.");
+        setError(await sendError(res, "Failed to send reply."));
         return;
       }
 
-      setReplyBody("");
+      setReplyDrafts((current) => ({ ...current, [String(selected.id)]: "" }));
       await loadMessages();
     } catch {
       setError("Unable to send the reply right now.");
@@ -194,7 +211,7 @@ export default function MessagesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-black text-white">
+    <div className="min-h-screen min-w-0 bg-black text-white">
       <header className="sticky top-[var(--site-nav-height,0px)] z-40 border-b border-white/10 bg-black/30 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 md:px-6">
           <a href="/" className="text-sm text-gray-200 hover:text-white">
@@ -205,8 +222,8 @@ export default function MessagesPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 md:px-6">
-        <section className="rounded-3xl border border-white/15 bg-white/10 p-4 backdrop-blur-xl md:p-6">
+      <main className="mx-auto max-w-7xl px-2 py-4 sm:px-4 md:px-6">
+        <section className="rounded-3xl border border-white/15 bg-white/10 p-3 backdrop-blur-xl sm:p-4 md:p-6">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
               <h2 className="flex items-center gap-2 text-xl font-semibold">
@@ -223,7 +240,8 @@ export default function MessagesPage() {
             <button
               type="button"
               onClick={() => setComposeOpen((current) => !current)}
-              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/30 px-3 py-1.5 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50"
+              aria-expanded={composeOpen}
+              className="inline-flex items-center gap-2 min-h-11 rounded-full border border-white/20 bg-black/30 px-3 py-2 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50"
             >
               <Pencil className="h-3.5 w-3.5" />
               {composeOpen ? "Close" : "New"}
@@ -232,14 +250,14 @@ export default function MessagesPage() {
               type="button"
               onClick={handleReclassifyMessages}
               disabled={reclassifying || messagesLoading}
-              className="rounded-full border border-white/20 bg-black/30 px-3 py-1.5 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 rounded-full border border-white/20 bg-black/30 px-3 py-2 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {reclassifying ? "Re-filtering..." : "Re-filter"}
             </button>
             <button
               type="button"
               onClick={() => setShowFiltered((current) => !current)}
-              className="rounded-full border border-white/20 bg-black/30 px-3 py-1.5 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50"
+              className="min-h-11 rounded-full border border-white/20 bg-black/30 px-3 py-2 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50"
             >
               {showFiltered ? "Hide filtered" : "Show filtered"}
             </button>
@@ -247,27 +265,23 @@ export default function MessagesPage() {
 
           {composeOpen && (
             <form onSubmit={handleSendMessage} className="mb-4 grid gap-3 rounded-2xl border border-white/15 bg-black/40 p-3">
-              <input
-                type="email"
-                value={toEmail}
-                onChange={(event) => setToEmail(event.target.value)}
-                placeholder="To"
-                required
-                className="rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
-              />
+              <ClientEmailInput value={toEmail} onChange={setToEmail} disabled={sending} />
               <input
                 value={subject}
                 onChange={(event) => setSubject(event.target.value)}
+                aria-label="Subject"
                 placeholder="Subject"
-                className="rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                className="min-w-0 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-base md:text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
               />
               <textarea
                 value={body}
                 onChange={(event) => setBody(event.target.value)}
+                aria-label="Message"
                 placeholder="Message"
                 required
+                disabled={sending}
                 rows={5}
-                className="rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                className="min-w-0 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-base md:text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
               />
               <div className="flex justify-end">
                 <button
@@ -297,8 +311,8 @@ export default function MessagesPage() {
             </div>
           )}
 
-          {!messagesLoading && error && (
-            <div className="rounded-2xl border border-red-500/60 bg-red-500/10 px-3 py-2 text-xs text-red-100">
+          {error && (
+            <div role="alert" className="mb-4 rounded-2xl border border-red-500/60 bg-red-500/10 px-3 py-2 text-xs text-red-100">
               {error}
             </div>
           )}
@@ -307,16 +321,17 @@ export default function MessagesPage() {
             <p className="py-8 text-center text-sm text-white/70">No messages yet.</p>
           )}
 
-          {!messagesLoading && !error && messages.length > 0 && (
+          {!messagesLoading && messages.length > 0 && (
             <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,0.45fr)_minmax(0,0.55fr)]">
-              <div className="max-h-[32rem] space-y-2 overflow-y-auto pr-1">
+              <nav ref={listRef} tabIndex={-1} aria-label="Message list" className={`${viewingMessage ? "hidden md:block" : "block"} min-w-0 scroll-mt-[calc(var(--site-nav-height,0px)+4rem)] space-y-2 md:max-h-[70dvh] md:overflow-y-auto md:pr-1`}>
                 {messages.map((m) => {
                   const isActive = m.id === selectedId;
                   return (
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setSelectedId(m.id)}
+                      onClick={() => showMessage(m.id)}
+                      aria-pressed={isActive}
                       className={`w-full rounded-2xl border px-3 py-3 text-left text-sm transition ${
                         isActive
                           ? "border-white/60 bg-white/20"
@@ -324,7 +339,7 @@ export default function MessagesPage() {
                       }`}
                     >
                       <div className="mb-0.5 flex items-center justify-between gap-2">
-                        <span className="truncate font-medium">{m.subject || "(No subject)"}</span>
+                        <span className="truncate font-medium">{decodeEmailHeader(m.subject) || "(No subject)"}</span>
                         <MailOpen className={`h-3.5 w-3.5 shrink-0 ${m.handled ? "text-emerald-300" : "text-white/40"}`} />
                       </div>
                       <div className="truncate text-xs text-white/60">
@@ -335,15 +350,18 @@ export default function MessagesPage() {
                     </button>
                   );
                 })}
-              </div>
+              </nav>
 
-              <div className="rounded-2xl border border-white/15 bg-black/40 p-4 text-sm">
+              <article ref={detailsRef} tabIndex={-1} aria-label="Message details" className={`${viewingMessage ? "block" : "hidden md:block"} min-w-0 scroll-mt-[calc(var(--site-nav-height,0px)+4rem)] rounded-2xl border border-white/15 bg-black/40 p-3 text-sm sm:p-4 [overflow-wrap:anywhere]`}>
+                <button type="button" onClick={backToInbox} className="mb-3 inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/20 px-3 text-sm md:hidden">
+                  <ArrowLeft className="h-4 w-4" />Back to inbox
+                </button>
                 {selected ? (
                   <>
                     <div className="mb-3 border-b border-white/10 pb-3">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-base font-semibold">{selected.subject || "(No subject)"}</h3>
-                        <span className="rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-xs text-white/70">
+                        <h3 className="text-base font-semibold">{decodeEmailHeader(selected.subject) || "(No subject)"}</h3>
+                        <span className="shrink-0 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-xs text-white/70">
                           {selected.direction === "sent" ? "Sent" : "Received"}
                         </span>
                       </div>
@@ -363,15 +381,17 @@ export default function MessagesPage() {
                         <div className="mt-2 text-xs text-white/60">Filter reasons: {selected.filter_reasons.join(", ")}</div>
                       )}
                     </div>
-                    <div className="whitespace-pre-wrap text-sm text-white/85">{selected.body}</div>
+                    <EmailBody key={selected.id} message={selected} />
                     <form onSubmit={handleReply} className="mt-4 grid gap-3 border-t border-white/10 pt-4">
                       <textarea
-                        value={replyBody}
-                        onChange={(event) => setReplyBody(event.target.value)}
+                        value={replyDraft}
+                        onChange={(event) => setReplyDrafts((current) => ({ ...current, [String(selectedId)]: event.target.value }))}
+                        aria-label="Reply"
                         placeholder="Reply"
                         required
+                        disabled={replying}
                         rows={4}
-                        className="rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                        className="min-w-0 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-base md:text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                       />
                       <div className="flex justify-end">
                         <button
@@ -388,7 +408,7 @@ export default function MessagesPage() {
                 ) : (
                   <p className="text-sm text-white/70">Select a message from the list to view its details.</p>
                 )}
-              </div>
+              </article>
             </div>
           )}
         </section>
