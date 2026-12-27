@@ -23,18 +23,15 @@ This branch adds the unauthenticated `/privacy` route and a sitewide footer link
 It is not live until this branch is merged and deployed. No production files
 or deployment scripts were changed.
 
-The page is explicitly marked **Draft for business review**. Confirm the legal
-business identity, public privacy contact, service providers (including hosting,
-email and the language-model deployment), retention and backup-deletion periods,
-and request-handling practices. Finish the pending wording, then set the
-`VITE_PRIVACY_*` build variables from `apps/client/.env.example`, including an
-approved effective date. The page stays a draft until business name, contact, effective date, provider
-notice and retention notice have all been supplied. Do not submit the draft as an effective
-privacy policy for developer approval.
+The page uses plain language: information is kept to plan and run the customer's
+show, and personal information is not sold or rented. It briefly explains service
+providers, website activity data, record retention, and how to request access,
+correction or deletion. It links to the existing contact page by default.
 
-The draft describes current contact, booking, contracts, analytics, Instagram,
-and AI-assisted task processing. LinkedIn functionality is described as planned,
-with no claim that Page messages or publishing are currently enabled.
+Optional `VITE_PRIVACY_BUSINESS_NAME`, `VITE_PRIVACY_CONTACT_EMAIL` and
+`VITE_PRIVACY_EFFECTIVE_DATE` build variables override the displayed business name,
+contact and effective date. No approval flag or setup notes appear on the public
+page. LinkedIn API integration and messaging remain deferred.
 
 After deployment, open the HTTPS URL in a signed-out/private browser, verify the
 footer link and final business details, and put that URL in the developer app.

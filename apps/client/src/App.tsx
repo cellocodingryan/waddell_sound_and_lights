@@ -22,7 +22,7 @@ export default function App() {
         <main className="site-main flex-1 print:pt-0" style={{ paddingTop: 'var(--site-nav-height, 4rem)' }}>
           <Outlet />
         </main>
-        <footer className="no-print border-t border-white/10 px-5 py-6 text-center text-sm text-white/60"><Link to="/privacy" className="underline">Privacy policy</Link></footer>
+        <footer className="no-print border-t border-white/10 bg-neutral-950 px-5 py-6 text-center text-sm text-white/70"><Link to="/privacy" className="underline">Privacy policy</Link></footer>
         <CompressionQueue />
       </div>
     </CompressionJobsProvider>

@@ -1,31 +1,78 @@
+import { Link } from 'react-router-dom';
 import SEO from '../components/SEO';
-const businessName = import.meta.env.VITE_PRIVACY_BUSINESS_NAME || '';
-const retention = import.meta.env.VITE_PRIVACY_RETENTION_NOTICE || '';
-const providers = import.meta.env.VITE_PRIVACY_SERVICE_PROVIDERS || '';
-const effectiveDate = import.meta.env.VITE_PRIVACY_EFFECTIVE_DATE || '';
-const approved = import.meta.env.VITE_PRIVACY_POLICY_APPROVED === 'true' && Boolean(businessName && retention && providers
-  && import.meta.env.VITE_PRIVACY_CONTACT_EMAIL && /^\d{4}-\d{2}-\d{2}$/.test(effectiveDate));
+
+const businessName = import.meta.env.VITE_PRIVACY_BUSINESS_NAME || 'Waddell Sound & Lights';
 const contact = import.meta.env.VITE_PRIVACY_CONTACT_EMAIL || '';
+const effectiveDate = import.meta.env.VITE_PRIVACY_EFFECTIVE_DATE || 'December 26, 2026';
+
 export default function Privacy() {
-  return <article className="mx-auto max-w-3xl space-y-6 px-5 py-12 text-white/80">
-    <SEO path="/privacy" title="Privacy policy | Waddell Sound & Lights" description="How Waddell Sound & Lights handles website, booking, and connected social account data." />
-    <h1 className="text-3xl font-semibold text-white">Privacy policy</h1>
-    {!approved && <p role="status" className="rounded-xl border border-amber-300/40 p-4 text-amber-100">Draft for business review. Legal identity, privacy contact, service providers, retention and deletion practices must be confirmed before this policy is published as effective or submitted for developer approval.</p>}
-    <p>{approved ? `Effective date: ${effectiveDate}` : 'Prepared December 26, 2026; not yet effective.'}</p>
-    <section className="space-y-3"><h2 className="text-xl text-white">Who we are and how to contact us</h2>
-      <p>{businessName || 'Waddell Sound & Lights'} operates this website and its booking and operations tools. For privacy questions or a request to access, correct or delete your information, {contact ? <a className="underline" href={`mailto:${contact}`}>contact {contact}</a> : <a className="underline" href="/contact">use our contact form</a>}.</p></section>
-    <section className="space-y-3"><h2 className="text-xl text-white">Information we process</h2>
-      <p>We receive names, email addresses, contact messages, event details, quotes, booking information, payments recorded by staff, contracts and signatures, and event media. Accounts use password hashes and session cookies. Website activity and technical request data help us understand traffic and maintain the service.</p>
-      <p>When an authorized administrator connects a social account, we store authorization tokens and expiration information on the server. Instagram integration stores the connected account and publication history; Instagram inbox content is retrieved from Meta for display. The planned LinkedIn connection would use company Page authorization and published content. LinkedIn authorization, publishing and messaging are not enabled in this onboarding release. We will update this policy to describe actual LinkedIn processing before enabling those features.</p>
-      <p>LinkedIn Page messaging is not enabled. We do not retrieve or store LinkedIn conversations through this integration. Connecting Community Management access does not enable messaging.</p></section>
-    <section className="space-y-3"><h2 className="text-xl text-white">How we use and share information</h2>
-      <p>We use information to respond to inquiries, prepare quotes, provide event services, administer bookings and contracts, maintain our records, and publish staff-approved marketing content. Social platforms receive the content staff choose to publish and process it under their own policies. Service providers operate email delivery, hosting and related infrastructure. Access is limited to the accounts and services needed for these purposes.</p>
-      <p>AI-assisted quoting and marketing tools send relevant task information to the configured language-model service. Where enabled, automatic reply drafting sends limited recent email or Instagram conversation text to that service and stores editable drafts, missing-information notes, review actions and send outcomes. These drafts require staff approval before sending.</p>
-      {providers ? <p>{providers}</p> : <p>The operator must confirm hosting, email delivery, model-service deployment and other service providers before this policy becomes effective.</p>}</section>
-    <section className="space-y-3"><h2 className="text-xl text-white">Retention, deletion and disconnecting</h2>
-      <p>Booking, contract, communication and publication records are retained in the application until removed through the applicable operations or an administrator handles a deletion request. Disconnecting a social account removes its saved local token. It does not remove already published posts or publication history. You may also revoke the app through your social platform account settings. Removing published content requires a separate confirmed deletion action.</p>
-      <p>Contact us about deletion, access or corrections.</p>
-      {retention ? <p>{retention}</p> : <p>Before publication, the business must confirm record retention periods, backup removal, legal retention obligations and the process and timing for handling requests.</p>}</section>
-    <section className="space-y-3"><h2 className="text-xl text-white">Updates</h2><p>When practices change, we will revise this page and its effective date.</p></section>
-  </article>;
+  return (
+    <div className="min-h-screen bg-neutral-950 text-neutral-100">
+      <SEO
+        path="/privacy"
+        title="Privacy policy | Waddell Sound & Lights"
+        description="I keep the information needed to plan and run your show. I don't sell your personal information."
+      />
+      <article className="mx-auto max-w-2xl px-5 py-12 sm:px-6 sm:py-16">
+        <header className="mb-10 space-y-4">
+          <p className="text-sm font-medium text-amber-300">{businessName}</p>
+          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Privacy policy</h1>
+          <p className="text-lg leading-8 text-neutral-200">
+            I keep the information I need to plan and run your show. I don’t sell your personal information.
+          </p>
+          <p className="text-sm text-neutral-400">Effective date: {effectiveDate}</p>
+        </header>
+
+        <div className="space-y-8 text-base leading-7 text-neutral-200">
+          <section className="space-y-2">
+            <h2 className="text-xl font-semibold text-white">What I keep and why</h2>
+            <p>
+              This includes your contact details, our messages, show dates and requirements, quotes,
+              contracts, and payment records. I use these details to answer your questions, prepare
+              for your show, provide the services you book, and keep the related business records.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="text-xl font-semibold text-white">Who handles your information</h2>
+            <p>
+              I don’t sell or rent your personal information. Services I use to run the website,
+              deliver email, and manage show paperwork may process the information needed for that
+              work. Tools that help me prepare quotes or messages may also process relevant details.
+            </p>
+            <p>
+              If you contact me through a social platform, that platform also handles your messages
+              under its own privacy policy. This website uses sign-in cookies and basic activity
+              data to keep it working and understand how it’s used.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="text-xl font-semibold text-white">Keeping and removing records</h2>
+            <p>
+              I keep information while I need it to manage your show, handle follow-up questions,
+              and maintain required business records. You can ask me to correct or delete your
+              information. Some records may need to be kept for accounting or other legal requirements.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="text-xl font-semibold text-white">Questions or requests</h2>
+            <p>
+              {contact ? (
+                <a className="text-amber-300 underline underline-offset-4 hover:text-amber-200" href={`mailto:${contact}`}>
+                  Email me at {contact}
+                </a>
+              ) : (
+                <Link className="text-amber-300 underline underline-offset-4 hover:text-amber-200" to="/contact">
+                  Contact me
+                </Link>
+              )}{' '}
+              if you have a privacy question or want to access, correct, or delete your information.
+            </p>
+          </section>
+        </div>
+      </article>
+    </div>
+  );
 }
