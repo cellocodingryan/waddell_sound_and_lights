@@ -19,7 +19,8 @@ The asset contains no LinkedIn or Microsoft branding.
 ## Privacy policy link
 
 The proposed stable public URL is **https://waddellsoundandlights.com/privacy**.
-This branch adds the unauthenticated `/privacy` route and a sitewide footer link.
+This branch adds the unauthenticated `/privacy` route. Links to this page are
+currently omitted from website navigation and the footer at the owner's request.
 It is not live until this branch is merged and deployed. No production files
 or deployment scripts were changed.
 
@@ -33,8 +34,8 @@ Optional `VITE_PRIVACY_BUSINESS_NAME`, `VITE_PRIVACY_CONTACT_EMAIL` and
 contact and effective date. No approval flag or setup notes appear on the public
 page. LinkedIn API integration and messaging remain deferred.
 
-After deployment, open the HTTPS URL in a signed-out/private browser, verify the
-footer link and final business details, and put that URL in the developer app.
+After deployment, open the HTTPS URL directly in a signed-out/private browser,
+verify the page and business details, and put that URL in the developer app.
 
 ## Developer onboarding follow-up
 
