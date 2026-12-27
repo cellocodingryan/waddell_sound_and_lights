@@ -111,8 +111,8 @@ LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm -
 ## Automatic reply drafts
 
 Email and Instagram can automatically prepare unsent replies for business administrator
-review. Setup, model/data handling, approval controls, delivery limitations and tests are
-documented in [docs/reply-drafts.md](docs/reply-drafts.md). Apply the schema before deployment.
+review. Apply `apps/server/schema.sql` before deployment. Drafts require explicit
+approval before sending; manual replies remain available when drafting is unavailable.
 
 ## Instagram messaging
 

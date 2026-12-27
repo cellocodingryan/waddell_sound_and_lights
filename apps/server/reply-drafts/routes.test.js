@@ -92,7 +92,7 @@ test('HTTP: administrators control drafting through the persisted setting for ev
     assert.equal(response.code, 200);
     assert.equal(response.body.available, false);
     assert.equal(response.body.draft, null);
-    assert.match(response.body.error, /schema:reply-drafts/);
+    assert.match(response.body.error, /apps\/server\/schema\.sql/);
   }
   assert.equal(snapshots, 0);
 });

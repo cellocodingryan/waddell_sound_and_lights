@@ -1462,5 +1462,3 @@ create table if not exists inbound_email_events (
   message_id uuid not null references messages(id) on delete cascade,
   primary key(owner_id,provider_id)
 );
-
--- End automatic reply draft schema.
