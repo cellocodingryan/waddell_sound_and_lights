@@ -38,7 +38,7 @@ test('email webhook sync, UI history, draft invalidation, reply headers, origina
     // Follow-up is delivered first. Missing ancestor is explicit until the older sync arrives.
     const latestId=await ingest({ message_id:'<latest@example.test>', in_reply_to:'<sent@example.test>', references:['<root@example.test>','<sent@example.test>'],
       sent_at:'2026-12-03T12:00:00Z', body:'Correction: the event is now Friday. Do you have microphones?\n\nOn Tuesday, Staff wrote:\n> Could you share the date?',
-      reply_to:'Coordinator <coordinator@example.test>', to_header:'office@example.test, venue@example.test', cc_header:'stage@example.test', raw_email:'From: client@example.test\r\nContent-Type: multipart/mixed\r\n\r\nOriginal MIME attachment bytes' });
+      reply_to:'Coordinator <coordinator@example.test>', to_header:'office@example.test, venue@example.test', cc_header:'stage@example.test', raw_email:'From: client@example.test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nCorrection: the event is now Friday. Do you have microphones?\r\n\r\nOn Tuesday, Staff wrote:\r\n> Could you share the date?\r\nOriginal MIME attachment bytes' });
     assert.equal((await emailSnapshot(latestId,db)).historyIncomplete,true);
     const [rootId,retryId]=await Promise.all([ingest({ message_id:'<root@example.test>', sent_at:'2026-12-01T12:00:00Z' }),ingest({ message_id:'<root@example.test>', sent_at:'2026-12-01T12:00:00Z' })]);
     assert.equal(rootId,retryId);

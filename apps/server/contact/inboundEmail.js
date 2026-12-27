@@ -1,3 +1,4 @@
+import { decodeEmailMime } from './emailMime.js';
 import { pool } from '../db/pool.js';
 import { createMessageFromEmail, createMessageToEmail } from './createMessage.js';
 import { invalidateEmailDrafts, messageIds, singleAddress, withMailboxLock } from './emailConversations.js';
@@ -26,9 +27,18 @@ export async function inboundEmail(req, res) {
       inReplyTo: messageIds(payload.in_reply_to)[0] || null, references: messageIds(payload.references),
       provider: cleanHeader(payload.provider), threadId: cleanHeader(payload.thread_id),
       sentAt: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null,
-      replyTo: cleanHeader(payload.reply_to), toHeader: cleanHeader(payload.to_header) || to, ccHeader: cleanHeader(payload.cc_header),
+      replyTo: cleanHeader(payload.reply_to), toHeader: cleanHeader(payload.to_header), ccHeader: cleanHeader(payload.cc_header),
       isFiltered: spam.blocked, filterReasons: spam.reasons,
     };
+    const decoded = await decodeEmailMime(metadata.rawEmail || payload.body);
+    const body = decoded.body || payload.body;
+    metadata.emailMessageId ||= messageIds(decoded.messageId)[0] || null;
+    metadata.inReplyTo ||= messageIds(decoded.inReplyTo)[0] || null;
+    if (!metadata.references.length) metadata.references = messageIds(decoded.references);
+    metadata.sentAt ||= decoded.sentAt || null;
+    metadata.replyTo ||= decoded.replyTo || null;
+    metadata.toHeader ||= decoded.toHeader || to;
+    metadata.ccHeader ||= decoded.ccHeader || null;
     const message = await withMailboxLock(pool, ownerId, async client => {
       await client.query('begin');
       try {
@@ -45,8 +55,8 @@ export async function inboundEmail(req, res) {
         }
         const options = { ...metadata, db: client };
         const saved = sent
-          ? await createMessageToEmail(ownerId, to, null, payload.subject || null, payload.body, options)
-          : await createMessageFromEmail(from, payload.from_name || null, ownerId, payload.subject || null, payload.body, options);
+          ? await createMessageToEmail(ownerId, to, null, payload.subject || decoded.subject || null, body, options)
+          : await createMessageFromEmail(from, payload.from_name || null, ownerId, payload.subject || decoded.subject || null, body, options);
         if (metadata.emailMessageId) await client.query('insert into inbound_email_events(owner_id,provider_id,message_id) values($1,$2,$3)', [ownerId, metadata.emailMessageId, saved.id]);
         await invalidateEmailDrafts(client, ownerId);
         await client.query('commit'); return saved;

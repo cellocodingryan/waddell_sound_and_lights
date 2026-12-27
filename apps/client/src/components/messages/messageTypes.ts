@@ -13,6 +13,8 @@ export type Message = {
   filter_reasons?: string[];
   sent_at?: string;
   new_text?: string;
+  display_body?: string;
+  quoted_messages?: QuotedEmail[];
   has_quoted_history?: boolean;
   has_raw_email?: boolean;
   email_to_header?: string | null;
@@ -28,4 +30,17 @@ export type EmailThread = {
   needs_reply: boolean;
   history_incomplete: boolean;
   updated_at?: string;
+};
+
+export type QuotedEmail = {
+  id: string;
+  from_email?: string | null;
+  from_label?: string | null;
+  to_email?: string | null;
+  subject?: string | null;
+  sent_at?: string | null;
+  date_label?: string | null;
+  body: string;
+  text: string;
+  source: 'embedded_quote';
 };

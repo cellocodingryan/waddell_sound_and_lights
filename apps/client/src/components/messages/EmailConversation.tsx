@@ -11,7 +11,20 @@ function Entry({ message, latest }: { message: Message; latest: boolean }) {
       {message.email_cc_header && <p>Cc: {message.email_cc_header}</p>}
       <time dateTime={message.sent_at || message.created_at}>{new Date(message.sent_at || message.created_at).toLocaleString()}</time>
     </div>
-    <EmailBody message={message.has_quoted_history ? { ...message, body: message.new_text || '(Quoted history only; open the original below.)' } : message} />
+    <EmailBody message={message.has_quoted_history ? { ...message, body: message.display_body ?? message.new_text ?? '(Quoted history only; open the original below.)' } : message} />
+    {Boolean(message.quoted_messages?.length) && <section aria-label="Earlier messages quoted in this email" className="mt-4 space-y-2 border-t border-white/15 pt-3">
+      <h4 className="text-sm font-semibold">Earlier messages in this email</h4>
+      <p className="text-xs text-white/60">Recovered from quoted history. These are not separate delivery records.</p>
+      {message.quoted_messages?.map(quote => <details key={quote.id} className="rounded-xl border border-white/15 p-3">
+        <summary className="cursor-pointer text-xs">Quoted email · {quote.from_email || 'Sender not included'}{quote.date_label ? ` · ${quote.date_label}` : ''}</summary>
+        <section aria-label="Quoted email message" className="mt-3 space-y-2">
+          <p className="text-xs">From: {quote.from_email || quote.from_label || 'Not included'}</p>
+          {quote.to_email && <p className="text-xs">To: {quote.to_email}</p>}
+          {quote.subject && <p className="text-xs">Subject: {quote.subject}</p>}
+          <EmailBody message={{ ...message, body: quote.body }} />
+        </section>
+      </details>)}
+    </section>}
     {message.has_quoted_history && <details className="mt-3 rounded-lg border border-white/15 p-3">
       <summary className="cursor-pointer">Show full original and quoted history</summary><div className="mt-3"><EmailBody message={message} /></div>
     </details>}

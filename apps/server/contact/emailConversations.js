@@ -1,3 +1,5 @@
+import { normalizeStoredEmail } from './emailMime.js';
+import { splitEmailReplies, contentIdentity } from './emailReplies.js';
 import { createHash } from 'node:crypto';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
 import { pool } from '../db/pool.js';
@@ -24,80 +26,8 @@ export async function withMailboxLock(db, ownerId, run) {
     client.release(broken);
   }
 }
-function plainHtml(value) {
-  return value.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(?:br|\/p|\/div|\/tr|\/li)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, '')
-    .replace(/&(?:amp|lt|gt|quot|apos|nbsp);|&#(x[0-9a-f]+|\d+);/gi, (token, numeric) => {
-      if (numeric) { const point = numeric[0].toLowerCase() === 'x' ? parseInt(numeric.slice(1), 16) : Number(numeric); return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : token; }
-      return ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&nbsp;': ' ' })[token.toLowerCase()] || token;
-    });
-}
-function decodeStoredBody(value) {
-  const quotedPrintable = text => {
-    const bytes = [];
-    for (const match of text.replace(/=\r?\n/g, '').matchAll(/=([\da-f]{2})|([\s\S])/giu)) {
-      if (match[1]) bytes.push(parseInt(match[1],16)); else bytes.push(...Buffer.from(match[2],'utf8'));
-    }
-    return new Uint8Array(bytes);
-  };
-  const readable = text => text && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/.test(text) && /\p{L}/u.test(text);
-  const decode = (text,encoding,charset='utf-8') => new TextDecoder(charset,{fatal:true}).decode(encoding==='base64' ? Buffer.from(text.replace(/\s/g,''),'base64') : quotedPrintable(text));
-  const part = /^(Content-[\s\S]*?)\r?\n\r?\n([\s\S]*)$/i.exec(value);
-  if (part) {
-    const headers = part[1].replace(/\r?\n[ \t]+/g,' ');
-    const encoding = /^content-transfer-encoding:\s*(base64|quoted-printable)\s*$/im.exec(headers)?.[1].toLowerCase();
-    const charset = /charset\s*=\s*"?([^\s;"\r\n]+)/i.exec(headers)?.[1] || 'utf-8';
-    if (encoding) { try { const text=decode(part[2],encoding,charset); if(readable(text)) return text; } catch { /* Keep undecodable originals. */ } return value; }
-  }
-  const encoded=value.replace(/\s/g,'');
-  if(encoded.length>=32 && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
-    try { const text=decode(encoded,'base64'); if(readable(text) && /[\s<>]/.test(text)) return text; } catch { /* Keep ordinary text. */ }
-  }
-  if(/(?:=[\da-f]{2}){2,}|=\r?\n|=20(?:\r?\n|$)/i.test(value)) {
-    try { const text=decode(value,'quoted-printable'); if(readable(text)) return text; } catch { /* Preserve malformed encodings. */ }
-  }
-  return value;
-}
-// Conservative removal: retain inline answers, signatures and forwarded content.
-// The complete stored body is always returned separately for expansion.
-export function messageContent(body, { forwarded = false, precedingText = [] } = {}) {
-  const original = decodeStoredBody(String(body || ''));
-  const keepForwarded = forwarded || /(?:begin forwarded message|[- ]+forwarded message[- :]+)/i.test(original);
-  const html = /<(?:html|body|div|p|br|blockquote)\b/i.test(original);
-  let withoutQuotes = original;
-  if (html && !keepForwarded) {
-    // Remove balanced blockquotes, preserving content after them and nested quotes.
-    let depth = 0; let cursor = 0; let result = '';
-    for (const match of original.matchAll(/<\/?blockquote\b[^>]*>/gi)) {
-      if (depth === 0) result += original.slice(cursor, match.index);
-      if (/^<\//.test(match[0])) depth = Math.max(0, depth - 1); else depth += 1;
-      cursor = match.index + match[0].length;
-    }
-    if (cursor && depth === 0) withoutQuotes = result + original.slice(cursor);
-  }
-  const text = (html ? plainHtml(withoutQuotes) : withoutQuotes).replace(/\r\n/g, '\n');
-  const lines = text.split('\n');
-  const kept = [];
-  let originalHistory = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (!keepForwarded && /^\s*-{2,}\s*Original Message\s*-{2,}\s*$/i.test(line)) {
-      const tail = lines.slice(i + 1).join('\n').trim();
-      // Remove Outlook's unprefixed history only when its trailing body exactly
-      // matches a real earlier message. Ambiguous/inline/forwarded content stays.
-      const known = precedingText.some(previous => {
-        const content = previous.trim();
-        if (!content || !tail.endsWith(content)) return false;
-        const headers = tail.slice(0, -content.length).trim();
-        return headers.split('\n').every(header => !header.trim() || /^(from|sent|date|to|cc|subject):/i.test(header.trim()));
-      });
-      if (known) { originalHistory = true; break; }
-    }
-    if (!keepForwarded && /^\s*>/.test(line)) { originalHistory = true; continue; }
-    if (!keepForwarded && /^\s*On .+wrote:\s*$/i.test(line) && lines.slice(i + 1).find(item => item.trim())?.trim().startsWith('>')) { originalHistory = true; continue; }
-    kept.push(line);
-  }
-  return { new_text: kept.join('\n').trim(), has_quoted_history: originalHistory || withoutQuotes !== original };
+export function messageContent(body, options = {}) {
+  return splitEmailReplies(body, options);
 }
 const time = row => new Date(row.email_sent_at || row.created_at).getTime() || 0;
 export function buildEmailConversations(rows, ownerId) {
@@ -136,6 +66,22 @@ export function buildEmailConversations(rows, ownerId) {
       precedingText.push(content.new_text);
       return { ...row, ...content, direction: row.from_user_id === ownerId ? 'sent' : 'received', sent_at: row.email_sent_at || row.created_at };
     });
+    // Embedded headers are quoted evidence, not separately received messages.
+    // Hide quote copies only when an actual synced message has the same content.
+    const actualCopies = messages.map(message => ({ text: contentIdentity(message.new_text), sender: message.from_email,
+      providerId: messageIds(message.email_message_id)[0], timestamp: time(message) }));
+    const shownQuotes = new Set();
+    for (const message of [...messages].reverse()) {
+      const references = new Set([...messageIds(message.email_in_reply_to), ...messageIds(message.email_references)]);
+      message.quoted_messages = message.quoted_messages.filter(quote => {
+        const text = contentIdentity(quote.text);
+        const matchesActual = actualCopies.some(actual => actual.text === text &&
+          (references.has(actual.providerId) && (!quote.from_email || quote.from_email === actual.sender)
+            || quote.from_email === actual.sender && quote.sent_at && Math.abs(new Date(quote.sent_at).getTime() - actual.timestamp) < 60000));
+        if (matchesActual || shownQuotes.has(quote.id)) return false;
+        shownQuotes.add(quote.id); return true;
+      });
+    }
     const first = messages[0];
     const providerThread = messages.find(row => row.email_thread_id && row.email_provider);
     const identity = providerThread ? `${providerThread.email_provider}:${providerThread.email_thread_id}`
@@ -146,17 +92,27 @@ export function buildEmailConversations(rows, ownerId) {
     const missing = [...new Set(messages.flatMap(row => [...messageIds(row.email_in_reply_to), ...messageIds(row.email_references)]).filter(id => !known.has(id)))];
     return { key, messages, message_ids: group.map(row => row.id), latest_incoming_id: incoming?.id || null,
       needs_reply: Boolean(incoming && messages.at(-1)?.direction === 'received'),
-      history_incomplete: missing.length > 0 || messages.some(row => !row.email_message_id || row.has_quoted_history && !row.email_in_reply_to && !row.email_references?.length),
+      history_incomplete: missing.length > 0 || messages.some(row => row.quoted_messages.length > 0 || !row.email_message_id || row.has_quoted_history && !row.email_in_reply_to && !row.email_references?.length),
       missing_message_ids: missing, updated_at: messages.at(-1)?.sent_at };
   }).sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime() || a.key.localeCompare(b.key));
 }
 export async function mailboxMessages(ownerId, db = pool, includeFiltered = false) {
-  return (await db.query(`select m.id,m.from_user_id,m.to_user_id,m.body,m.subject,m.is_filtered,m.filter_reasons,m.created_at,
+  const rows = (await db.query(`select m.id,m.from_user_id,m.to_user_id,m.body,m.subject,m.is_filtered,m.filter_reasons,m.created_at,
     m.email_message_id,m.email_in_reply_to,m.email_references,m.email_provider,m.email_thread_id,m.email_sent_at,
     m.email_reply_to,m.email_to_header,m.email_cc_header,m.email_raw is not null as has_raw_email, f.email as from_email, f.first_name, f.last_name, t.email as to_email
     from messages m join users f on f.id=m.from_user_id join users t on t.id=m.to_user_id
     where (m.from_user_id=$1 or m.to_user_id=$1) ${includeFiltered ? '' : 'and (m.from_user_id=$1 or m.is_filtered=false)'}
     order by coalesce(m.email_sent_at,m.created_at),m.id`, [ownerId])).rows;
+  // Bound MIME parsing concurrency for large legacy inboxes.
+  const normalized = new Array(rows.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, rows.length) }, async () => {
+    while (next < rows.length) {
+      const index = next++;
+      normalized[index] = await normalizeStoredEmail(rows[index]);
+    }
+  }));
+  return normalized;
 }
 export async function loadEmailConversation(sourceId, ownerId, db = pool, { includeFiltered = false } = {}) {
   const rows = await mailboxMessages(ownerId, db, includeFiltered);

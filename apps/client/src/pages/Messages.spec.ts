@@ -266,3 +266,61 @@ test('repeated refreshes show an external sent reply once and preserve a manual 
   await page.getByRole('button', { name: 'Refresh email' }).click();
   await expect(thread.getByText('Sent from the business mailbox.', { exact: true })).toHaveCount(1);
 });
+
+async function formattedInbox(page: Page, input: string) {
+  const { normalizeStoredEmail } = await import('../../../server/contact/emailMime.js');
+  const { buildEmailConversations } = await import('../../../server/contact/emailConversations.js');
+  const message = await normalizeStoredEmail({ id: firstId, from_user_id: 'client', to_user_id: 'office',
+    from_email: 'client@example.test', to_email: 'office@example.test', first_name: 'Client', last_name: null,
+    subject: 'Event services contract', body: input, email_message_id: '<latest@example.test>', created_at: '2026-12-26T12:00:00Z' });
+  const conversations = buildEmailConversations([message], 'office');
+  await mockInbox(page);
+  await page.route('**/api/email/messages',route=>route.fulfill({json:{messages:conversations.flatMap(item=>item.messages),conversations}}));
+  await page.goto(`/messages?message=${firstId}`);
+  return page.getByRole('region',{name:'Email conversation history'});
+}
+for(const width of [320,1280]) {
+  test(`mixed prose and an HTML inventory table render as cells at ${width}px`,async({page})=>{
+    const { mixedTable } = await import('../../../server/contact/fixtures/emailFormats.js');
+    await page.setViewportSize({width,height:900});
+    const thread=await formattedInbox(page,mixedTable);
+    const email=thread.frameLocator('iframe[title="Email content"]').first();
+    await expect(email.getByText('The following Items were checked IN for you:')).toBeVisible();
+    await expect(email.getByRole('columnheader',{name:'Part Number'})).toBeVisible();
+    await expect(email.getByRole('cell',{name:'RADIO UHF'})).toBeVisible();
+    await expect(email.getByRole('row')).toHaveCount(2);
+    expect(await thread.locator('iframe[title="Email content"]').first().evaluate(frame=>frame.getBoundingClientRect().height)).toBeLessThan(320);
+    await expectNoOverflow(page);
+  });
+}
+test('legacy Outlook multipart displays decoded text and separate, attributed historical replies',async({page})=>{
+  const { brokenOutlookMultipart } = await import('../../../server/contact/fixtures/emailFormats.js');
+  const thread=await formattedInbox(page,brokenOutlookMultipart());
+  const latest=thread.frameLocator('iframe[title="Email content"]').first();
+  await expect(latest.getByText('Printer working!!!',{exact:true})).toBeVisible();
+  await expect(latest.getByText('No worries.',{exact:false})).toHaveCount(0);
+  await expect(latest.getByRole('link',{name:'Portfolio'})).toHaveAttribute('href','https://example.test/portfolio');
+  const quotes=thread.getByRole('region',{name:'Earlier messages quoted in this email'});
+  await expect(quotes.locator('summary')).toHaveCount(2);
+  await expect(quotes.locator('summary').nth(0)).toContainText('office@example.test');
+  await expect(quotes.locator('summary').nth(1)).toContainText('client@example.test');
+  await quotes.locator('summary').nth(1).click();
+  const prior=quotes.locator('details').nth(1).frameLocator('iframe[title="Email content"]');
+  await expect(prior.getByText('No worries. My printer is not working yet.',{exact:true})).toBeVisible();
+  await expect(prior.getByText('I attached the event services contract.',{exact:false})).toHaveCount(0);
+  await quotes.locator('summary').nth(0).click();
+  await expect(quotes.locator('details').nth(0).frameLocator('iframe[title="Email content"]').getByText('I attached the event services contract.',{exact:false})).toBeVisible();
+  await expect(thread.getByText('Content-Transfer-Encoding: base64',{exact:false})).toHaveCount(0);
+  expect(await thread.locator('iframe[title="Email content"]').first().evaluate(frame=>frame.getBoundingClientRect().height)).toBeLessThan(300);
+});
+test('Gmail replies show the newest question and retain two individually readable older messages',async({page})=>{
+  const { gmailHtml }=await import('../../../server/contact/fixtures/emailFormats.js');
+  const thread=await formattedInbox(page,gmailHtml);
+  const latest=thread.frameLocator('iframe[title="Email content"]').first();
+  await expect(latest.getByText('Friday works. Can you add two microphones?',{exact:true})).toBeVisible();
+  await expect(latest.getByText('Could you confirm the event date?',{exact:true})).toHaveCount(0);
+  const quotes=thread.getByRole('region',{name:'Earlier messages quoted in this email'});
+  await expect(quotes.locator('summary')).toHaveCount(2);
+  await quotes.locator('summary').nth(1).click();
+  await expect(quotes.locator('details').nth(1).frameLocator('iframe[title="Email content"]').getByText('Could you confirm the event date?',{exact:true})).toBeVisible();
+});

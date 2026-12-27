@@ -19,9 +19,12 @@ export async function emailSnapshot(sourceId, db = pool) {
     incomingId: thread.needs_reply ? thread.latest_incoming_id : null, emailMessageId: headers.inReplyTo,
     references: headers.references, provider: parent.email_provider, threadId: parent.email_thread_id,
     historyIncomplete: thread.history_incomplete, missingMessageIds: thread.missing_message_ids,
-    messages: thread.messages.map(message => ({ id: message.id, direction: message.direction, sender: message.from_email,
+    messages: thread.messages.flatMap(message => [...(message.quoted_messages || []).map(quote => ({
+      id: `quote:${message.id}:${quote.id}`, direction: 'quoted', sender: quote.from_email || quote.from_label,
+      recipients: quote.to_email, timestamp: quote.sent_at || quote.date_label, text: quote.text, source: 'embedded_quote',
+    })), { id: message.id, direction: message.direction, sender: message.from_email,
       recipients: message.email_to_header || message.to_email, cc: message.email_cc_header || null, timestamp: message.sent_at,
-      text: message.new_text, quotedHistoryOmitted: message.has_quoted_history })) };
+      text: message.new_text, quotedHistoryOmitted: message.has_quoted_history }]) };
 }
 export async function instagramSnapshot(sourceId) {
   const data = await loadInstagramDraftThread(sourceId);
