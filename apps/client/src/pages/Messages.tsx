@@ -8,6 +8,8 @@ import EmailBody from "../components/messages/EmailBody";
 import ClientEmailInput from "../components/messages/ClientEmailInput";
 import { decodeEmailHeader } from "../components/messages/emailDisplay";
 import type { Message } from "../components/messages/messageTypes";
+import ReplyDraftControls from "../components/messages/ReplyDraftControls";
+import ReplyDraftReview from "../components/messages/ReplyDraftReview";
 import InstagramInbox from "../components/messages/InstagramInbox";
 
 const API_BASE = "/api/email/messages";
@@ -232,6 +234,7 @@ export default function MessagesPage() {
             {value === "email" ? "Email" : "Instagram"}
           </button>)}
         </nav>
+        {user && !authLoading && <ReplyDraftControls />}
         {user && !authLoading && <InstagramInbox active={channel === "instagram"} />}
         {channel === "email" && <section className="rounded-3xl border border-white/15 bg-white/10 p-3 backdrop-blur-xl sm:p-4 md:p-6">
           <div className="mb-4 flex items-center justify-between gap-2">
@@ -392,6 +395,7 @@ export default function MessagesPage() {
                       )}
                     </div>
                     <EmailBody key={selected.id} message={selected} />
+                    {!selected.is_filtered && <ReplyDraftReview key={String(selected.id)} channel="email" sourceId={String(selected.id)} onSent={() => { void loadMessages(); }} />}
                     <form onSubmit={handleReply} className="mt-4 grid gap-3 border-t border-white/10 pt-4">
                       <textarea
                         value={replyDraft}

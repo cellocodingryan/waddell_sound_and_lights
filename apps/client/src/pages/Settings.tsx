@@ -33,6 +33,7 @@ import InventoryVerificationModal from "../components/InventoryVerificationModal
 import BallparkQuoteSettings from "../components/BallparkQuoteSettings";
 import AiPromptSettings from "../components/AiPromptSettings";
 import CompressionSettings from "../components/CompressionSettings";
+import ReplyDraftControls from "../components/messages/ReplyDraftControls";
 import InstagramIntegration from "../components/InstagramIntegration";
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
 import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../utils/inventory";
@@ -3059,6 +3060,7 @@ export default function SettingsPage() {
           </div>
 
           <InstagramIntegration />
+          <ReplyDraftControls />
 
           <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_16rem]">
             <div className="p-4 md:p-6">

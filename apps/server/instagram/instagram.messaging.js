@@ -121,6 +121,7 @@ export function createInstagramMessagingHandlers({ getConnection = getInstagramC
             participant: item.participants.data.filter((person) => ![connection.accountId, connection.pageId].includes(person.id))
               .map((person) => ({ id: person.id, username: person.username || person.id }))[0] || null,
           }));
+        for (const item of conversations) observeInstagramConversation(item.id);
         return res.json({ conversations, next_cursor: nextCursor(result), username: connection.username || null });
       } catch (error) { return errorResponse(res, error); }
     },
@@ -130,6 +131,7 @@ export function createInstagramMessagingHandlers({ getConnection = getInstagramC
         const id = conversationId(req.params.conversationId);
         const { connection, api } = await context();
         const { conversation, messages } = await thread(api, id, connection);
+        observeInstagramConversation(conversation.id);
         return res.json({ conversation, messages: messages.map((message) => messageView(message, connection))
           .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)) });
       } catch (error) { return errorResponse(res, error); }
@@ -162,3 +164,17 @@ export function createInstagramMessagingHandlers({ getConnection = getInstagramC
 }
 
 export const instagramMessaging = createInstagramMessagingHandlers();
+
+// Read-only conversation adapter. The model never receives the Page token or API capability.
+export async function loadInstagramDraftThread(id) {
+  const connection = await getInstagramMessagingConnection(await getInstagramConnection());
+  const api = createInstagramApi(connection);
+  const result = await thread(api, conversationId(id), connection);
+  return { accountId: connection.accountId, pageId: connection.pageId, recipientId: result.conversation.participant.id,
+    messages: result.messages.map(message => messageView(message, connection)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)) };
+}
+
+function observeInstagramConversation(id) {
+  if (!process.env.MASTER_USER_ID || process.env.REPLY_DRAFTS_ENABLED === 'false') return;
+  void import('../reply-drafts/runtime.js').then(({ scheduleDraft }) => scheduleDraft('instagram', id)).catch(() => {});
+}

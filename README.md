@@ -99,6 +99,12 @@ Run the database regressions against an isolated test database:
 LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor
 ```
 
+## Automatic reply drafts
+
+Email and Instagram can automatically prepare unsent replies for business administrator
+review. Setup, model/data handling, approval controls, delivery limitations and tests are
+documented in [docs/reply-drafts.md](docs/reply-drafts.md). Apply the schema before deployment.
+
 ## Instagram messaging
 
 Open **Messages → Instagram** to read recent conversations and send text replies.

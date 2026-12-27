@@ -11,6 +11,8 @@ async function mockInstagram(page: Page, options: { outboundOnly?: boolean; pagi
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/me") return route.fulfill({ json: { user: { id: "office", email: "office@example.com" } } });
+    if (url.pathname === "/api/reply-drafts") return route.fulfill({ json: { pending_count: 0, enabled: false, drafts: [] } });
+    if (url.pathname === "/api/reply-drafts/conversation") return route.fulfill({ json: { draft: null } });
     if (url.pathname === "/api/email/messages") return route.fulfill({ json: { messages: [] } });
     if (url.pathname === "/api/instagram/conversations") return route.fulfill({ json: {
       conversations: options.paginated ? (url.searchParams.has("after") ? [second] : [first]) : [first, second],
