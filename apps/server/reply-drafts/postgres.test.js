@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
+import { applyReplyDraftSchema } from './schema.js';
 import { createDraftStore } from './store.js';
 import { createDraftService } from './service.js';
 import { createApprovalGateway } from './approval.js';
@@ -24,6 +25,12 @@ test('PostgreSQL: inbound retry receipts, conversation history, process locks an
     const schemaSql = await readFile(new URL('../schema.sql', import.meta.url), 'utf8');
     await db.query(schemaSql);
     await db.query(schemaSql); // The shared schema also upgrades existing databases.
+    await db.query('drop table reply_draft_events, reply_drafts, inbound_email_events');
+    await db.query("insert into users(email) values('schema-sentinel@example.test')");
+    await applyReplyDraftSchema(db);
+    await applyReplyDraftSchema(db);
+    assert.equal((await db.query("select count(*) from users where email='schema-sentinel@example.test'")).rows[0].count, '1');
+    assert.ok((await db.query("select to_regclass('reply_drafts') as drafts, to_regclass('reply_draft_events') as events, to_regclass('inbound_email_events') as receipts")).rows[0].receipts);
     const setDraftingEnabled = enabled => db.query(`insert into app_settings(key,value) values('reply_drafting',$1::jsonb)
       on conflict(key) do update set value=excluded.value`, [JSON.stringify({ enabled })]);
     await setDraftingEnabled(false);

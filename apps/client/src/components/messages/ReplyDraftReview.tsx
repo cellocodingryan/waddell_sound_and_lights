@@ -16,6 +16,8 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
   const [loading, setLoading] = useState(true);
   const edited = useRef(false);
   const key = useRef('');
+  const failures = useRef(0);
+  const [available, setAvailable] = useState(true);
   const requestVersion = useRef(0);
   const load = useCallback(async () => {
     const version = requestVersion.current;
@@ -23,19 +25,27 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
       const query = new URLSearchParams({ channel, ...(key.current ? { conversation_key: key.current } : { source_id: sourceId }) });
       const data = await request(`/conversation?${query}`);
       if (version !== requestVersion.current) return;
+      setAvailable(data.available !== false);
+      failures.current = data.available === false ? 4 : 0;
       key.current = data.conversation_key || key.current;
       const next = data.draft as Draft | null;
       setDraft(next);
       if (!edited.current) setText(next?.body || '');
-      setError('');
-    } catch (err) { if (version === requestVersion.current) setError(err instanceof Error ? err.message : 'Drafting is unavailable. Use manual reply.'); }
+      setError(data.available === false ? data.error : '');
+    } catch (err) { failures.current += 1; if (version === requestVersion.current) setError(err instanceof Error ? err.message : 'Drafting is unavailable. Use manual reply.'); }
     finally { if (version === requestVersion.current) setLoading(false); }
   }, [channel, sourceId]);
   useEffect(() => {
     requestVersion.current += 1; key.current = ''; edited.current = false; setDraft(null); setText(''); setLoading(true);
-    void load();
-    const timer = window.setInterval(() => { void load(); }, 5000);
-    return () => { requestVersion.current += 1; window.clearInterval(timer); };
+    failures.current = 0; setAvailable(true);
+    let cancelled = false;
+    let timer: number;
+    const poll = async () => {
+      await load();
+      if (!cancelled) timer = window.setTimeout(() => void poll(), Math.min(60000, 5000 * 2 ** failures.current));
+    };
+    void poll();
+    return () => { cancelled = true; requestVersion.current += 1; window.clearTimeout(timer); };
   }, [load]);
   async function action(suffix: string, payload: object, method = 'POST') {
     if (busy) return;
@@ -55,7 +65,7 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
     <h4 className="font-semibold">Automatic reply draft · {draft?.status === 'sent' ? 'sent after approval' : ['unknown','sending'].includes(draft?.status || '') ? 'delivery unconfirmed' : 'unsent'}</h4>
     {loading && <p role="status">Checking reply drafts…</p>}
     {!loading && !draft && !error && <p className="text-sm text-white/70">No draft exists for this conversation yet.</p>}
-    {!loading && !draft && <button type="button" className={button} disabled={busy} onClick={() => void action('/draft', { channel, source_id: sourceId })}>Draft reply with AI</button>}
+    {!loading && !draft && <button type="button" className={button} disabled={busy || !available} onClick={() => void action('/draft', { channel, source_id: sourceId })}>Draft reply with AI</button>}
     {draft && <>
       <p className="break-all text-xs text-white/70">{draft.channel} → {draft.recipient}<br />Conversation: {draft.conversation_key}<br />Answers incoming message: {draft.incoming_id}</p>
       <a className="block text-xs underline" href={channel === 'email' ? `/messages?message=${encodeURIComponent(draft.incoming_id)}` : `#instagram-message-${encodeURIComponent(draft.incoming_id)}`}>View incoming message</a>

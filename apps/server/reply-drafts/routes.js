@@ -15,6 +15,12 @@ const approve = createApprovalGateway({ service: draftService, senders: draftSen
 const route = fn => async (req, res) => {
   try {
     if (req.params.id && !uuid.test(req.params.id)) throw fail(400, 'Invalid draft ID.');
+    if (req.method === 'GET' && (req.route?.path === '/' || req.route?.path === '/conversation')) {
+      const { rows } = await pool.query(`select to_regclass('reply_drafts') is not null
+        and to_regclass('reply_draft_events') is not null and to_regclass('inbound_email_events') is not null as ready`);
+      if (!rows[0]?.ready) return res.json({ available: false, enabled: false, drafts: [], pending_count: 0, draft: null,
+        error: 'Reply drafting needs database setup. Run npm --prefix apps/server run schema:reply-drafts. Manual replies remain available.' });
+    }
     await fn(req, res);
   } catch (error) { res.status(error.status || 503).json({ error: error.status ? error.message : 'Reply drafting is unavailable. Manual replies are still available. Apply the database schema and check the model service.' }); }
 };

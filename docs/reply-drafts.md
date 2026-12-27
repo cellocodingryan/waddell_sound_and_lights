@@ -146,3 +146,18 @@ provider failure, UTF-8 limits, platform rejection and unknown delivery. Browser
 regressions exercise automatic display, editable review, explicit confirmation,
 regeneration, dismissal and preserved manual replies. No model, provider or live
 social account was contacted by these tests.
+
+## Missing draft tables (issue #12)
+
+If the rest of the application is already up to date, install just the three
+additive draft tables with `npm --prefix apps/server run schema:reply-drafts`.
+The command loads `apps/server/.env` and runs inside a transaction. It does not
+run unrelated schema migrations, contact the model or Instagram, or send messages.
+It is safe to run again. Production can run the same command with its existing
+database environment. Full upgrades may continue using `apps/server/schema.sql`.
+
+Draft-list and conversation polling report `available: false` with setup guidance
+when these tables are absent, before any Instagram API calls. Manual sending is
+independent. The client backs off polling during setup or outages, up to once a
+minute, and resumes automatically after the tables become available. Unexpected
+database/provider failures still return errors rather than an empty healthy inbox.

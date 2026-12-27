@@ -4,11 +4,11 @@ import express from 'express';
 import { replyDraftRouter } from './routes.js';
 import { pool } from '../db/pool.js';
 import { draftingEnabled, draftService, recoverEmailDrafts } from './runtime.js';
-async function invoke(method, path, { user, body } = {}) {
+async function invoke(method, path, { user, body, query = {} } = {}) {
   const route = replyDraftRouter.stack.find(layer => layer.route?.path === path && layer.route.methods[method.toLowerCase()]);
   assert.ok(route, `${method} ${path} route exists`);
   const handler = route.route.stack.at(-1).handle;
-  const req = { params: {}, query: {}, body, session: user ? { user: { id: user } } : undefined };
+  const req = { method: method.toUpperCase(), route: { path }, params: {}, query, body, session: user ? { user: { id: user } } : undefined };
   const res = { code: 200, headers: {}, set(name, value) { this.headers[name] = value; return this; }, status(code) { this.code = code; return this; }, json(value) { this.body = value; return this; } };
   await handler(req, res);
   return res;
@@ -53,6 +53,7 @@ test('HTTP: administrators control drafting through the persisted setting for ev
   let saved;
   let writes = 0;
   t.mock.method(pool, 'query', async (sql, values) => {
+    if (sql.includes('to_regclass')) return { rows: [{ ready: true }] };
     if (sql.includes('insert into app_settings')) { saved = JSON.parse(values[0]); writes += 1; return { rows: [] }; }
     if (sql.includes("key='reply_drafting'")) return { rows: saved ? [{ value: saved }] : [] };
     if (sql.includes('select * from reply_drafts')) return { rows: [] };
@@ -80,4 +81,24 @@ test('HTTP: administrators control drafting through the persisted setting for ev
   assert.equal(await draftService.observe('email', 'incoming'), null);
   assert.equal(await draftService.observe('instagram', 'thread'), null);
   await recoverEmailDrafts();
+});
+
+ test('HTTP: missing schema returns a setup status before loading Instagram', async t => {
+  let snapshots = 0;
+  t.mock.method(pool, 'query', async sql => { assert.match(sql, /to_regclass/); return { rows: [{ ready: false }] }; });
+  t.mock.method(draftService, 'snapshot', async () => { snapshots += 1; throw new Error('Must not contact Instagram'); });
+  for (const path of ['/', '/conversation']) {
+    const response = await invoke('get', path, { query: { channel: 'instagram', source_id: 'thread' } });
+    assert.equal(response.code, 200);
+    assert.equal(response.body.available, false);
+    assert.equal(response.body.draft, null);
+    assert.match(response.body.error, /schema:reply-drafts/);
+  }
+  assert.equal(snapshots, 0);
+});
+
+test('HTTP: unexpected database errors are not reported as an empty healthy inbox', async t => {
+  t.mock.method(pool, 'query', async () => { throw new Error('connection lost'); });
+  const response = await invoke('get', '/');
+  assert.equal(response.code, 503);
 });
