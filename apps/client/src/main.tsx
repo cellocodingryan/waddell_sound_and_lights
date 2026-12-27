@@ -7,6 +7,7 @@ import Home from './pages/Home';
 import { AuthProvider } from './AuthContext.tsx';
 import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 
+const Privacy = lazy(() => import('./pages/Privacy'));
 const PastWork = lazy(() => import('./pages/Pastwork'));
 const EventPages = lazy(() => import('./pages/EventPages.tsx'));
 const EventPage = lazy(() => import('./pages/EventPage.tsx'));
@@ -67,6 +68,7 @@ const router = createBrowserRouter([
       { path: 'services/:slug', element: withSuspense(<ServicePage />) },
       { path: 'learn', element: withSuspense(<LearnMore />) },
       { path: 'learn/:slug', element: withSuspense(<LearnMore />) },
+      { path: 'privacy', element: withSuspense(<Privacy />) },
       { path: 'contact', element: withSuspense(<Contact />) },
       { path: 'login', element: withSuspense(<LoginPage />) },
       { path: 'register', element: withSuspense(<RegisterPage />) },

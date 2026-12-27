@@ -99,6 +99,11 @@ Run the database regressions against an isolated test database:
 LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor
 ```
 
+## LinkedIn
+
+The onboarding logo and public privacy-policy draft are documented in
+[docs/linkedin.md](docs/linkedin.md).
+
 ## Instagram messaging
 
 Open **Messages → Instagram** to read recent conversations and send text replies.
