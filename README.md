@@ -13,6 +13,11 @@ Live demo: https://waddellsoundandlights.com
 - `apps/cloudflare-email-worker`: Cloudflare worker for inbound email handling.
 - `apps/klassic-clickup-autofill`: Local helper for Klassic labor summaries and ClickUp form autofill.
 
+## LinkedIn
+
+The onboarding logo and public privacy-policy draft are documented in
+[docs/linkedin.md](docs/linkedin.md).
+
 ## Development
 
 ```bash
