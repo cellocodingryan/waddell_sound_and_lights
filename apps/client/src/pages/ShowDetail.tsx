@@ -92,6 +92,7 @@ type ScheduleItemForm = {
   auto_end_at: string;
   labor_rate_id: string;
   labor_bonuses: AppliedLaborBonus[];
+  unresolved_labor_bonus_ids?: string[];
   notes: string;
 };
 
@@ -102,6 +103,7 @@ type ScheduleItemResponse = {
   ends_at: string | null;
   labor_rate_id: string | null;
   labor_bonuses: AppliedLaborBonus[];
+  unresolved_labor_bonus_ids?: string[];
   notes: string | null;
 };
 
@@ -111,6 +113,7 @@ type LaborEntryForm = {
   person_user_id: string;
   rate_id: string;
   labor_bonuses: AppliedLaborBonus[];
+  unresolved_labor_bonus_ids?: string[];
   clock_in_at: string;
   clock_out_at: string;
 };
@@ -121,6 +124,7 @@ type LaborEntryResponse = {
   person_user_id: string | null;
   rate_id: string | null;
   labor_bonuses: AppliedLaborBonus[];
+  unresolved_labor_bonus_ids?: string[];
   clock_in_at: string | null;
   clock_out_at: string | null;
 };
@@ -1309,6 +1313,7 @@ function laborCostByChainedItems<T extends {
   ends_at: string;
   labor_rate_id: string;
   labor_bonuses: AppliedLaborBonus[];
+  unresolved_labor_bonus_ids?: string[];
   schedule_item_id?: string;
   scheduled_hours?: number;
 }>(
@@ -1426,6 +1431,7 @@ function formFromShow(show: ShowResponse): ShowForm {
       auto_end_at: "",
       labor_rate_id: item.labor_rate_id ?? "",
       labor_bonuses: item.labor_bonuses ?? [],
+      unresolved_labor_bonus_ids: item.unresolved_labor_bonus_ids,
       notes: item.notes ?? "",
     })),
     labor_entries: (show.labor_entries ?? []).map((entry) => {
@@ -1435,6 +1441,7 @@ function formFromShow(show: ShowResponse): ShowForm {
         person_user_id: entry.person_user_id ?? "",
         rate_id: entry.rate_id ?? "",
         labor_bonuses: entry.labor_bonuses ?? [],
+        unresolved_labor_bonus_ids: entry.unresolved_labor_bonus_ids,
         clock_in_at: toDatetimeLocal(entry.clock_in_at),
         clock_out_at: toDatetimeLocal(entry.clock_out_at),
       };
@@ -4909,6 +4916,10 @@ export default function ShowDetailPage() {
                       </label>
                     </div>
 
+                    {Boolean(item.unresolved_labor_bonus_ids?.length) && <p role="alert" className="mt-3 text-amber-200">
+                      Historical bonus details are missing for {item.unresolved_labor_bonus_ids?.length} selection(s). Totals exclude these amounts. Restore their definitions from a backup and reapply the schema, or verify and reselect the correct bonuses before billing.
+                    </p>}
+
                     {availableBonuses.length > 0 && (
                       <div className="mt-4 rounded-xl border border-white/15 bg-black/25 px-3 py-3">
                         <div className="text-sm font-medium text-white/80">Estimate bonuses</div>
@@ -5066,7 +5077,11 @@ export default function ShowDetailPage() {
                         </div>
                       </div>
 
-                      {availableBonuses.length > 0 && (
+                      {Boolean(entry.unresolved_labor_bonus_ids?.length) && <p role="alert" className="mt-3 text-amber-200">
+                      Historical bonus details are missing for {entry.unresolved_labor_bonus_ids?.length} selection(s). Totals exclude these amounts. Restore their definitions from a backup and reapply the schema, or verify and reselect the correct bonuses before billing.
+                    </p>}
+
+                    {availableBonuses.length > 0 && (
                         <div className="mt-4">
                           <div className="text-sm font-medium text-white/80">Actual bonuses</div>
                           <div className="mt-2 grid gap-2 md:grid-cols-2">

@@ -1299,9 +1299,7 @@ create index if not exists show_schedule_items_labor_rate_idx
 
 /* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
 
--- Labor billing history. Existing bonus selections are not migrated.
-alter table show_schedule_items drop column if exists selected_labor_bonus_ids;
-alter table show_labor_entries drop column if exists selected_labor_bonus_ids;
+-- Labor billing history. Preserve legacy selections before removing old columns.
 alter table labor_rates add column if not exists deleted_at timestamptz;
 
 create table if not exists applied_labor_bonuses (
@@ -1321,6 +1319,30 @@ create unique index if not exists applied_labor_bonuses_schedule_bonus_idx
   on applied_labor_bonuses(schedule_item_id, bonus_id) where schedule_item_id is not null;
 create unique index if not exists applied_labor_bonuses_actual_bonus_idx
   on applied_labor_bonuses(labor_entry_id, bonus_id) where labor_entry_id is not null;
+
+-- Retain source IDs even when a rate edit has already deleted their definitions.
+alter table show_schedule_items add column if not exists legacy_labor_bonus_ids uuid[] not null default '{}';
+alter table show_labor_entries add column if not exists legacy_labor_bonus_ids uuid[] not null default '{}';
+do $$
+declare owner_table text;
+begin
+  foreach owner_table in array array['show_schedule_items', 'show_labor_entries'] loop
+    if exists (select 1 from information_schema.columns
+      where table_schema = current_schema() and table_name = owner_table and column_name = 'selected_labor_bonus_ids') then
+      execute format('update %I set legacy_labor_bonus_ids = array(select distinct unnest(legacy_labor_bonus_ids || coalesce(selected_labor_bonus_ids, ''{}''::uuid[])))', owner_table);
+      execute format('alter table %I drop column selected_labor_bonus_ids', owner_table);
+    end if;
+  end loop;
+end;
+$$;
+insert into applied_labor_bonuses (schedule_item_id, bonus_id, name, amount_cents)
+select si.id, b.id, b.name, b.amount_cents from show_schedule_items si
+join labor_rate_bonuses b on b.id = any(si.legacy_labor_bonus_ids) and b.labor_rate_id = si.labor_rate_id
+on conflict (schedule_item_id, bonus_id) where schedule_item_id is not null do nothing;
+insert into applied_labor_bonuses (labor_entry_id, bonus_id, name, amount_cents)
+select le.id, b.id, b.name, b.amount_cents from show_labor_entries le
+join labor_rate_bonuses b on b.id = any(le.legacy_labor_bonus_ids) and b.labor_rate_id = le.rate_id
+on conflict (labor_entry_id, bonus_id) where labor_entry_id is not null do nothing;
 
 create table if not exists show_labor_rates (
   show_id uuid not null references shows(id) on delete cascade,

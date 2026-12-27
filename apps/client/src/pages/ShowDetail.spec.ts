@@ -304,3 +304,16 @@ test("show save displays a stock conflict if inventory changed on the server", a
   await page.getByRole("button", { name: "Apply Changes", exact: true }).click();
   await expect(page.getByText("Speaker: 2 required, but only 1 owned.", { exact: true })).toBeVisible();
 });
+
+ test("unrecoverable legacy bonus details show a warning without a zero-priced placeholder", async ({ page }) => {
+  await expectPageToRender(page, { path: "/shows/show_test", expectedText: "Test Show" });
+  await page.route("**/api/shows/show_test", route => route.fulfill({ json: { show: {
+    id: "show_test", title: "Test Show", status: "QUOTE", parameters: [], labor_rates: [],
+    schedule_items: [{ id: "old", item_type: "show", starts_at: "2026-11-18T13:00:00Z", ends_at: "2026-11-18T14:00:00Z",
+      labor_bonuses: [], unresolved_labor_bonus_ids: ["missing"] }], labor_entries: [],
+  } } }));
+  await page.reload();
+  await page.getByRole("button", { name: /Scheduled Events/ }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Historical bonus details" })).toContainText("Totals exclude these amounts");
+  await expect(page.getByText("Unavailable bonus", { exact: true })).toHaveCount(0);
+});
