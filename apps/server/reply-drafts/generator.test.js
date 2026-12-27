@@ -22,3 +22,11 @@ test('invalid JSON and provider failures do not become sendable drafts', async (
   await assert.rejects(generateReply({ channel: 'email', messages: [] }, async () => new Response('{}', { status: 503 }), async () => 'test'));
   await assert.rejects(generateReply({ channel: 'email', messages: [] }, async () => new Response(JSON.stringify({ choices: [{ message: { content: 'not json' } }] })), async () => 'test'));
 });
+test('manual revision instructions reach the model as bounded request data', async () => {
+  let request;
+  await generateReply({ channel: 'email', messages: [{ direction: 'received', text: 'What date is available?' }] }, async (_url, options) => {
+    request = JSON.parse(options.body);
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ body: 'Could you share your event date?', missing_information: [] }) } }] }));
+  }, async () => 'local-test-model', 'Make the reply warmer.');
+  assert.equal(JSON.parse(request.messages[1].content).instruction, 'Make the reply warmer.');
+});

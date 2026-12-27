@@ -23,8 +23,8 @@ export function createDraftService({ store, adapters, generate, enabled = async 
   }
   return {
     store, snapshot,
-    async observe(channel, sourceId, { regenerate = false, actorId = null, expectedRevision } = {}) {
-      if (!await enabled()) return null;
+    async observe(channel, sourceId, { regenerate = false, instruction = '', manual = false, actorId = null, expectedRevision } = {}) {
+      if (!manual && !await enabled()) return null;
       const initial = await snapshot(channel, sourceId);
       return store.lock(channel, initial.key, async tx => {
         const current = await snapshot(channel, sourceId, tx.db);
@@ -45,7 +45,7 @@ export function createDraftService({ store, adapters, generate, enabled = async 
           return row || null;
         }
         if (regenerate && row && expectedRevision !== row.revision) throw fail(409, 'Draft changed. Refresh before regenerating.');
-        if (row?.fingerprint === fingerprint && !regenerate && row.status !== 'generating') return row;
+        if (row?.fingerprint === fingerprint && !regenerate && !instruction && row.status !== 'generating') return row;
         const revision = (row?.revision || 0) + 1;
         // Retain old content until generation succeeds so a model outage never loses an edit.
         row = await tx.save({ ...row, channel, conversation_key: current.key, source_id: sourceId,
@@ -53,7 +53,7 @@ export function createDraftService({ store, adapters, generate, enabled = async 
           status: 'generating', body: row?.body || '', missing_information: [], error: null, provider_message_id: null });
         await tx.event(row, regenerate ? 'regeneration_started' : 'generation_started', actorId);
         try {
-          const result = await generate(current, { db: tx.db });
+          const result = await generate(current, { db: tx.db, instruction });
           validateDraftText(result.body, channel);
           const fresh = await snapshot(channel, sourceId, tx.db);
           if (conversationFingerprint(fresh) !== fingerprint) {

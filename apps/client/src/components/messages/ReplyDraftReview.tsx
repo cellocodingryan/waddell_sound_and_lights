@@ -10,6 +10,7 @@ async function request(path: string, options: RequestInit = {}) {
 export default function ReplyDraftReview({ channel, sourceId, onSent }: { channel: 'email' | 'instagram'; sourceId: string; onSent: () => void }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [text, setText] = useState('');
+  const [instruction, setInstruction] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -37,10 +38,10 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
     return () => { requestVersion.current += 1; window.clearInterval(timer); };
   }, [load]);
   async function action(suffix: string, payload: object, method = 'POST') {
-    if (!draft || busy) return;
+    if (busy) return;
     setBusy(true); setError('');
     try {
-      const data = await request(`/${draft.id}${suffix}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const data = await request(`${draft ? `/${draft.id}` : ''}${suffix}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const next = data.draft as Draft;
       setDraft(next); setText(next.body); edited.current = false;
       if (next.status === 'sent') onSent();
@@ -53,7 +54,8 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
   return <section aria-label="Automatic reply draft" className="mt-4 space-y-3 rounded-xl border border-violet-300/30 bg-violet-500/10 p-4">
     <h4 className="font-semibold">Automatic reply draft · {draft?.status === 'sent' ? 'sent after approval' : ['unknown','sending'].includes(draft?.status || '') ? 'delivery unconfirmed' : 'unsent'}</h4>
     {loading && <p role="status">Checking reply drafts…</p>}
-    {!loading && !draft && !error && <p className="text-sm text-white/70">A draft will appear automatically when a reply is needed and drafting is enabled.</p>}
+    {!loading && !draft && !error && <p className="text-sm text-white/70">No draft exists for this conversation yet.</p>}
+    {!loading && !draft && <button type="button" className={button} disabled={busy} onClick={() => void action('/draft', { channel, source_id: sourceId })}>Draft reply with AI</button>}
     {draft && <>
       <p className="break-all text-xs text-white/70">{draft.channel} → {draft.recipient}<br />Conversation: {draft.conversation_key}<br />Answers incoming message: {draft.incoming_id}</p>
       <a className="block text-xs underline" href={channel === 'email' ? `/messages?message=${encodeURIComponent(draft.incoming_id)}` : `#instagram-message-${encodeURIComponent(draft.incoming_id)}`}>View incoming message</a>
@@ -62,6 +64,9 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
         className="w-full rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-base disabled:opacity-60" />
       {draft.missing_information.length > 0 && <div className="text-sm text-amber-100"><p>Review before sending:</p><ul className="list-disc pl-5">{draft.missing_information.map((item, i) => <li key={i}>{item}</li>)}</ul></div>}
       {draft.error && <p role="alert" className="text-sm text-amber-100">{draft.error}</p>}
+      {editable && <div className="space-y-2"><label className="block text-sm" htmlFor="draft-revision-instruction">Ask the model to revise this draft</label>
+        <div className="flex flex-wrap gap-2"><input id="draft-revision-instruction" value={instruction} onChange={event => setInstruction(event.target.value)} maxLength={2000} placeholder="Make it warmer, shorter, or ask about the event date" className="min-w-64 flex-1 rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-base" />
+          <button type="button" className={button} disabled={busy || !instruction.trim()} onClick={() => { if (!dirty || window.confirm('Discard your unsaved edits and ask the model to revise the saved draft?')) void action('/revise', { revision: draft.revision, instruction: instruction.trim() }); }}>Revise draft</button></div></div>}
       {tooLong && <p role="alert">Shorten the reply to this channel’s size limit.</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy || !editable || !dirty || !text.trim() || tooLong} onClick={() => void action('', { revision: draft.revision, body: text }, 'PATCH')}>Save draft edits</button>

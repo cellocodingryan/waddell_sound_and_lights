@@ -9,7 +9,7 @@ export async function draftingEnabled() {
   const { rows } = await pool.query("select value from app_settings where key='reply_drafting'");
   return rows[0]?.value?.enabled !== false;
 }
-export const draftService = createDraftService({ store: createDraftStore(), adapters: draftAdapters, generate: (snapshot, { db }) => generateReply(snapshot, fetch, workflow => getLlmModelForWorkflow(workflow, db)), enabled: draftingEnabled });
+export const draftService = createDraftService({ store: createDraftStore(), adapters: draftAdapters, generate: (snapshot, { db, instruction }) => generateReply(snapshot, fetch, workflow => getLlmModelForWorkflow(workflow, db), instruction), enabled: draftingEnabled });
 const scheduled = new Set();
 let active = 0;
 const backlog = [];

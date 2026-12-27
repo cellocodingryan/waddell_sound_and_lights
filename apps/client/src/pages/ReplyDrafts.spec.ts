@@ -13,6 +13,7 @@ async function setup(page: Page, channel: 'email' | 'instagram') {
     if (path === '/api/instagram/conversations/t_thread/messages') return route.fulfill({ json: { conversation: { id: 't_thread', participant: { id: '456', username: 'client' } }, messages: [{ id: incomingId, direction: 'received', text: 'Can you help with my event?', created_at: '2026-12-26T12:00:00Z', attachments: [] }] } });
     if (path === '/api/reply-drafts') return route.fulfill({ json: { pending_count: 1, enabled: true, drafts: [draft] } });
     if (path === '/api/reply-drafts/conversation') return route.fulfill({ json: { draft, conversation_key: draft.conversation_key } });
+    if (path === '/api/reply-drafts/draft') { actions.push({ path, body: route.request().postDataJSON() }); draft = { ...draft, status: 'pending', body: 'What date is your event?', revision: draft.revision + 1 }; return route.fulfill({ json: { draft } }); }
     if (path.startsWith(`/api/reply-drafts/${id}`)) {
       const body = route.request().postDataJSON(); actions.push({ path, body });
       if (route.request().method() === 'PATCH') draft = { ...draft, body: body.body, revision: draft.revision + 1 };
@@ -23,6 +24,7 @@ async function setup(page: Page, channel: 'email' | 'instagram') {
       }
       if (path.endsWith('/dismiss')) draft = { ...draft, status: 'dismissed', revision: draft.revision + 1 };
       if (path.endsWith('/regenerate')) draft = { ...draft, status: 'pending', body: 'What is your event date?', revision: draft.revision + 1 };
+      if (path.endsWith('/revise')) { expect(body.instruction).toBe('Make it warmer and shorter.'); draft = { ...draft, status: 'pending', body: 'We would be glad to help. What date is your event?', revision: draft.revision + 1 }; }
       return route.fulfill({ json: { draft } });
     }
     return route.fulfill({ json: {} });
@@ -37,7 +39,7 @@ for (const channel of ['email','instagram'] as const) {
     await expect(panel.getByRole('textbox', { name: 'Automatic draft reply' })).toHaveValue('What date and venue do you have in mind?');
     await expect(page.getByText('1 pending reply drafts · Enabled')).toBeVisible();
     expect(actions.length).toBe(0);
-    await panel.getByRole('textbox').fill('What venue is your event at?');
+    await panel.getByRole('textbox', { name: 'Automatic draft reply' }).fill('What venue is your event at?');
     await expect(panel.getByRole('button', { name: 'Approve and send draft' })).toBeDisabled();
     await panel.getByRole('button', { name: 'Save draft edits' }).click();
     await expect(panel.getByRole('button', { name: 'Approve and send draft' })).toBeEnabled();
@@ -54,7 +56,7 @@ test('regeneration, dismissal and unknown outcomes do not send automatically', a
   const f = await setup(page, 'email');
   const panel = page.getByRole('region', { name: 'Automatic reply draft', exact: true });
   await panel.getByRole('button', { name: 'Regenerate draft' }).click();
-  await expect(panel.getByRole('textbox')).toHaveValue('What is your event date?');
+  await expect(panel.getByRole('textbox', { name: 'Automatic draft reply' })).toHaveValue('What is your event date?');
   await panel.getByRole('button', { name: 'Dismiss draft' }).click();
   await expect(panel.getByText('Draft status: dismissed')).toBeVisible();
   f.setUnknown();
@@ -62,6 +64,19 @@ test('regeneration, dismissal and unknown outcomes do not send automatically', a
   await expect(panel.getByRole('button', { name: 'Approve and send draft' })).toBeDisabled();
   expect(f.actions.filter(item => item.path.endsWith('/approve-and-send')).length).toBe(0);
   await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toBeEnabled();
+});
+test('manual drafting works while automatic drafting is disabled and model revisions stay unsent', async ({ page }) => {
+  const setupResult = await setup(page, 'email');
+  await page.route('**/api/reply-drafts/conversation?*', route => route.fulfill({ json: { draft: null, conversation_key: 'business:thread' } }));
+  await page.reload();
+  const panel = page.getByRole('region', { name: 'Automatic reply draft', exact: true });
+  await panel.getByRole('button', { name: 'Draft reply with AI' }).click();
+  await expect(panel.getByRole('textbox', { name: 'Automatic draft reply' })).toHaveValue('What date is your event?');
+  await panel.getByLabel('Ask the model to revise this draft').fill('Make it warmer and shorter.');
+  await panel.getByRole('button', { name: 'Revise draft' }).click();
+  await expect(panel.getByRole('textbox', { name: 'Automatic draft reply' })).toHaveValue('We would be glad to help. What date is your event?');
+  expect(setupResult.actions.some(item => item.path.endsWith('/approve-and-send'))).toBe(false);
+  expect(setupResult.actions.map(item => item.path)).toContain('/api/reply-drafts/draft');
 });
 test('drafting failure leaves the manual reply form usable', async ({ page }) => {
   await setup(page, 'email');

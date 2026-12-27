@@ -43,6 +43,12 @@ replyDraftRouter.put('/settings', route(async (req, res) => {
     on conflict(key) do update set value=excluded.value,updated_at=now()`, [JSON.stringify({ enabled: req.body.enabled })]);
   res.json({ enabled: await draftingEnabled() });
 }));
+replyDraftRouter.post('/draft', route(async (req, res) => {
+  const { channel, source_id: sourceId } = req.body || {};
+  if (!['email','instagram'].includes(channel) || typeof sourceId !== 'string' || !sourceId || sourceId.length > 1024) throw fail(400, 'Choose a conversation.');
+  const draft = await draftService.observe(channel, sourceId, { manual: true, regenerate: true, actorId: req.session.user.id });
+  res.json({ draft: draftView(draft) });
+}));
 replyDraftRouter.patch('/:id', route(async (req, res) => { res.json({ draft: draftView(await draftService.edit(req.params.id, req.body?.revision, req.body?.body, req.session.user.id)) }); }));
 replyDraftRouter.post('/:id/dismiss', route(async (req, res) => { res.json({ draft: draftView(await draftService.dismiss(req.params.id, req.body?.revision, req.session.user.id)) }); }));
 replyDraftRouter.post('/:id/regenerate', route(async (req, res) => {
@@ -50,6 +56,13 @@ replyDraftRouter.post('/:id/regenerate', route(async (req, res) => {
   if (!row) throw fail(404, 'Draft not found.');
   const draft = await draftService.observe(row.channel, row.source_id, { regenerate: true, actorId: req.session.user.id, expectedRevision: req.body?.revision });
   if (!draft) throw fail(409, 'Enable reply drafting before regenerating.');
+  res.json({ draft: draftView(draft) });
+}));
+replyDraftRouter.post('/:id/revise', route(async (req, res) => {
+  const row = await draftService.store.byId(req.params.id);
+  if (!row) throw fail(404, 'Draft not found.');
+  if (typeof req.body?.instruction !== 'string' || !req.body.instruction.trim() || req.body.instruction.length > 2000) throw fail(400, 'Describe how to revise the draft.');
+  const draft = await draftService.observe(row.channel, row.source_id, { manual: true, regenerate: true, instruction: req.body.instruction.trim(), actorId: req.session.user.id, expectedRevision: req.body.revision });
   res.json({ draft: draftView(draft) });
 }));
 replyDraftRouter.post('/:id/approve-and-send', route(async (req, res) => { res.json({ draft: draftView(await approve(req.session.user, { ...req.body, id: req.params.id })) }); }));
