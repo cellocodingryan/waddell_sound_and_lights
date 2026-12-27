@@ -92,7 +92,6 @@ type ScheduleItemForm = {
   auto_end_at: string;
   labor_rate_id: string;
   labor_bonuses: AppliedLaborBonus[];
-  unresolved_labor_bonus_ids?: string[];
   notes: string;
 };
 
@@ -103,7 +102,6 @@ type ScheduleItemResponse = {
   ends_at: string | null;
   labor_rate_id: string | null;
   labor_bonuses: AppliedLaborBonus[];
-  unresolved_labor_bonus_ids?: string[];
   notes: string | null;
 };
 
@@ -113,7 +111,6 @@ type LaborEntryForm = {
   person_user_id: string;
   rate_id: string;
   labor_bonuses: AppliedLaborBonus[];
-  unresolved_labor_bonus_ids?: string[];
   clock_in_at: string;
   clock_out_at: string;
 };
@@ -124,7 +121,6 @@ type LaborEntryResponse = {
   person_user_id: string | null;
   rate_id: string | null;
   labor_bonuses: AppliedLaborBonus[];
-  unresolved_labor_bonus_ids?: string[];
   clock_in_at: string | null;
   clock_out_at: string | null;
 };
@@ -202,7 +198,7 @@ type LaborRateBonus = {
   amount_cents: number;
 };
 
-type AppliedLaborBonus = LaborRateBonus & { is_applied: boolean };
+type AppliedLaborBonus = { id: string; name: string | null; amount_cents: number | null; is_applied: boolean };
 
 function availableLaborBonuses(rate: LaborRate | undefined, applied: AppliedLaborBonus[] = []) {
   return Array.from(new Map([...(rate?.bonuses ?? []).map((bonus) => ({ ...bonus, is_applied: false })), ...applied].map((bonus) => [bonus.id, bonus])).values());
@@ -1281,7 +1277,7 @@ function laborCostForTimeRange(
   const overtimeDatePremium = isOvertimeDay(chainStartValue, rate) ? hours * 0.5 : 0;
   const selectedBonusTotalCents = appliedBonuses
     .filter((bonus) => bonus.is_applied)
-    .reduce((total, bonus) => total + bonus.amount_cents, 0);
+    .reduce((total, bonus) => total + (bonus.amount_cents ?? 0), 0);
 
   return Math.round(
     (hours + workedTimePremium + timeOfDayPremium + overtimeDatePremium) * rate.rate_cents
@@ -1313,7 +1309,6 @@ function laborCostByChainedItems<T extends {
   ends_at: string;
   labor_rate_id: string;
   labor_bonuses: AppliedLaborBonus[];
-  unresolved_labor_bonus_ids?: string[];
   schedule_item_id?: string;
   scheduled_hours?: number;
 }>(
@@ -1431,7 +1426,6 @@ function formFromShow(show: ShowResponse): ShowForm {
       auto_end_at: "",
       labor_rate_id: item.labor_rate_id ?? "",
       labor_bonuses: item.labor_bonuses ?? [],
-      unresolved_labor_bonus_ids: item.unresolved_labor_bonus_ids,
       notes: item.notes ?? "",
     })),
     labor_entries: (show.labor_entries ?? []).map((entry) => {
@@ -1441,7 +1435,6 @@ function formFromShow(show: ShowResponse): ShowForm {
         person_user_id: entry.person_user_id ?? "",
         rate_id: entry.rate_id ?? "",
         labor_bonuses: entry.labor_bonuses ?? [],
-        unresolved_labor_bonus_ids: entry.unresolved_labor_bonus_ids,
         clock_in_at: toDatetimeLocal(entry.clock_in_at),
         clock_out_at: toDatetimeLocal(entry.clock_out_at),
       };
@@ -4916,8 +4909,8 @@ export default function ShowDetailPage() {
                       </label>
                     </div>
 
-                    {Boolean(item.unresolved_labor_bonus_ids?.length) && <p role="alert" className="mt-3 text-amber-200">
-                      Historical bonus details are missing for {item.unresolved_labor_bonus_ids?.length} selection(s). Totals exclude these amounts. Restore their definitions from a backup and reapply the schema, or verify and reselect the correct bonuses before billing.
+                    {item.labor_bonuses.some(bonus => bonus.is_applied && bonus.amount_cents == null) && <p role="alert" className="mt-3 text-amber-200">
+                      Historical bonus details are missing for {item.labor_bonuses.filter(bonus => bonus.is_applied && bonus.amount_cents == null).length} selection(s). Totals exclude these amounts. Restore their definitions from a backup and reapply the schema, or verify and reselect the correct bonuses before billing.
                     </p>}
 
                     {availableBonuses.length > 0 && (
@@ -4926,8 +4919,8 @@ export default function ShowDetailPage() {
                         <div className="mt-3 grid gap-2 sm:grid-cols-2">
                           {availableBonuses.map((bonus) => (
                             <label key={bonus.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white/75">
-                              <span>{bonus.name}</span>
-                              <span className="ml-auto text-white/55">{formatCurrencyFromCents(bonus.amount_cents)}</span>
+                              <span>{bonus.name ?? "Historical bonus details missing"}</span>
+                              <span className="ml-auto text-white/55">{bonus.amount_cents == null ? "Amount unknown" : formatCurrencyFromCents(bonus.amount_cents)}</span>
                               <input
                                 type="checkbox"
                                 checked={bonus.is_applied}
@@ -5077,8 +5070,8 @@ export default function ShowDetailPage() {
                         </div>
                       </div>
 
-                      {Boolean(entry.unresolved_labor_bonus_ids?.length) && <p role="alert" className="mt-3 text-amber-200">
-                      Historical bonus details are missing for {entry.unresolved_labor_bonus_ids?.length} selection(s). Totals exclude these amounts. Restore their definitions from a backup and reapply the schema, or verify and reselect the correct bonuses before billing.
+                      {entry.labor_bonuses.some(bonus => bonus.is_applied && bonus.amount_cents == null) && <p role="alert" className="mt-3 text-amber-200">
+                      Historical bonus details are missing for {entry.labor_bonuses.filter(bonus => bonus.is_applied && bonus.amount_cents == null).length} selection(s). Totals exclude these amounts. Restore their definitions from a backup and reapply the schema, or verify and reselect the correct bonuses before billing.
                     </p>}
 
                     {availableBonuses.length > 0 && (
@@ -5087,8 +5080,8 @@ export default function ShowDetailPage() {
                           <div className="mt-2 grid gap-2 md:grid-cols-2">
                             {availableBonuses.map((bonus) => (
                               <label key={bonus.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white/75">
-                                <span>{bonus.name}</span>
-                                <span className="ml-auto text-white/55">{formatCurrencyFromCents(bonus.amount_cents)}</span>
+                                <span>{bonus.name ?? "Historical bonus details missing"}</span>
+                                <span className="ml-auto text-white/55">{bonus.amount_cents == null ? "Amount unknown" : formatCurrencyFromCents(bonus.amount_cents)}</span>
                                 <input
                                   type="checkbox"
                                   checked={bonus.is_applied}

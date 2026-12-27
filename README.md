@@ -96,9 +96,10 @@ npm --prefix apps/client run build
 ```
 
 The schema update copies legacy selected bonuses with surviving definitions into saved
-name/amount snapshots before removing the old selection columns. Original IDs are
-retained in `legacy_labor_bonus_ids`; missing definitions appear as a warning on
-the show and are excluded from totals rather than assigned a fictitious zero price.
+name/amount snapshots before removing all old selection-array columns. Every
+selection becomes a row in `applied_labor_bonuses`, including deleted definitions
+whose names and amounts remain explicitly unknown. These rows appear as a warning
+on the show and are excluded from totals rather than assigned a fictitious zero price.
 Restore missing definitions (with their original IDs) from a verified backup and
 reapply the schema to recover them. Existing snapshots, including disabled bonuses,
 are never overwritten. If an earlier upgrade already dropped the selection columns,

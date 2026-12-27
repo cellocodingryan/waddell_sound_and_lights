@@ -4,15 +4,12 @@ export function appliedBonusSelect(ownerColumn, ownerId) {
     coalesce((select json_agg(json_build_object(
       'id', ab.bonus_id, 'name', ab.name, 'amount_cents', ab.amount_cents,
       'is_applied', ab.is_applied) order by lower(ab.name), ab.id)
-      from applied_labor_bonuses ab where ab.${ownerColumn} = ${ownerId}), '[]'::json) as labor_bonuses,
-    array(select legacy_id from unnest(${ownerId.replace(/\.id$/, '')}.legacy_labor_bonus_ids) legacy_id
-      where not exists (select 1 from applied_labor_bonuses saved
-        where saved.${ownerColumn} = ${ownerId} and saved.bonus_id = legacy_id)) as unresolved_labor_bonus_ids
+      from applied_labor_bonuses ab where ab.${ownerColumn} = ${ownerId}), '[]'::json) as labor_bonuses
   `;
 }
 
 export function rateWithAppliedBonuses(rate, item) {
-  return rate ? { ...rate, bonuses: (item.labor_bonuses ?? []).filter((bonus) => bonus.is_applied) } : rate;
+  return rate ? { ...rate, bonuses: (item.labor_bonuses ?? []).filter((bonus) => bonus.is_applied && bonus.name != null && bonus.amount_cents != null) } : rate;
 }
 
 export class InvalidLaborBonusError extends Error {
