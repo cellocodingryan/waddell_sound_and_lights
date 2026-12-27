@@ -29,10 +29,10 @@ show, and personal information is not sold or rented. It briefly explains servic
 providers, website activity data, record retention, and how to request access,
 correction or deletion. It links to the existing contact page by default.
 
-Optional `VITE_PRIVACY_BUSINESS_NAME`, `VITE_PRIVACY_CONTACT_EMAIL` and
-`VITE_PRIVACY_EFFECTIVE_DATE` build variables override the displayed business name,
-contact and effective date. No approval flag or setup notes appear on the public
-page. LinkedIn API integration and messaging remain deferred.
+The business name and effective date are maintained directly in the privacy
+page, and privacy questions use the existing contact page. No additional
+environment variables are needed. LinkedIn API integration and messaging
+remain deferred.
 
 After deployment, open the HTTPS URL directly in a signed-out/private browser,
 verify the page and business details, and put that URL in the developer app.

@@ -1,9 +1,8 @@
 import { Link } from 'react-router-dom';
 import SEO from '../components/SEO';
 
-const businessName = import.meta.env.VITE_PRIVACY_BUSINESS_NAME || 'Waddell Sound & Lights';
-const contact = import.meta.env.VITE_PRIVACY_CONTACT_EMAIL || '';
-const effectiveDate = import.meta.env.VITE_PRIVACY_EFFECTIVE_DATE || 'December 26, 2026';
+const businessName = 'Waddell Sound & Lights';
+const effectiveDate = 'December 26, 2026';
 const linkClassName = 'text-neutral-600 no-underline transition-colors hover:text-neutral-200 hover:underline focus-visible:text-neutral-100 focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300';
 
 export default function Privacy() {
@@ -60,15 +59,9 @@ export default function Privacy() {
           <section className="space-y-2">
             <h2 className="text-xl font-semibold text-white">Questions or requests</h2>
             <p>
-              {contact ? (
-                <a className={linkClassName} href={`mailto:${contact}`}>
-                  Email me at {contact}
-                </a>
-              ) : (
-                <Link className={linkClassName} to="/contact">
-                  Contact me
-                </Link>
-              )}{' '}
+              <Link className={linkClassName} to="/contact">
+                Contact me
+              </Link>{' '}
               if you have a privacy question or want to access, correct, or delete your information.
             </p>
           </section>
