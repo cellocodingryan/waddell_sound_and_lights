@@ -13,6 +13,11 @@ Live demo: https://waddellsoundandlights.com
 - `apps/cloudflare-email-worker`: Cloudflare worker for inbound email handling.
 - `apps/klassic-clickup-autofill`: Local helper for Klassic labor summaries and ClickUp form autofill.
 
+## LinkedIn
+
+The onboarding logo and public privacy-policy draft are documented in
+[docs/linkedin.md](docs/linkedin.md).
+
 ## Development
 
 ```bash
@@ -98,11 +103,6 @@ Run the database regressions against an isolated test database:
 ```sh
 LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor
 ```
-
-## LinkedIn
-
-The onboarding logo and public privacy-policy draft are documented in
-[docs/linkedin.md](docs/linkedin.md).
 
 ## Instagram messaging
 
