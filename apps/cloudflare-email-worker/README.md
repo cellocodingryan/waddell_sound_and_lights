@@ -40,8 +40,7 @@ In Cloudflare Email Routing, create a route that sends the desired recipient add
 
 Both supported entry points forward Message-ID, In-Reply-To, References, Date,
 Reply-To, To/Cc headers, and the original MIME bytes (Base64) to the server.
-Redeploy the worker after upgrading the server email schema with
-`npm --prefix apps/server run schema:email`. The server accepts inbound JSON up
+Redeploy the worker after applying `apps/server/schema.sql` to the server database. The server accepts inbound JSON up
 to 20 MB, including Base64 overhead; larger originals are rejected. An API failure
 must be retried from the provider/mailbox rather than assuming it was saved.
 

@@ -1,6 +1,3 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -35,9 +32,8 @@ test('email webhook sync, UI history, draft invalidation, reply headers, origina
       await inboundEmail({ body: { secret:'test-secret', from_email:'client@example.test', to_email:'office@example.test', subject:'Event', body:'Can you provide sound and lighting for our event?', ...extra } },res);
       assert.equal(res.code,201,JSON.stringify(res.body)); return res.body.message.id;
     };
-    // The additive installer is idempotent and preserves existing user records.
-    const installerUrl = new URL(url); installerUrl.searchParams.set('options', `-c search_path=${schema}`);
-    for (let run=0;run<2;run+=1) await promisify(execFile)(process.execPath,[fileURLToPath(new URL('../scripts/apply-email-thread-schema.mjs',import.meta.url))], { env: { ...process.env, DATABASE_URL: installerUrl.toString() } });
+    // The one shared schema upgrades existing databases and preserves messages/users.
+    await db.query(await readFile(new URL('../schema.sql',import.meta.url),'utf8'));
     assert.equal((await db.query('select email from users where id=$1',[ownerId])).rows[0].email,'office@example.test');
     // Follow-up is delivered first. Missing ancestor is explicit until the older sync arrives.
     const latestId=await ingest({ message_id:'<latest@example.test>', in_reply_to:'<sent@example.test>', references:['<root@example.test>','<sent@example.test>'],

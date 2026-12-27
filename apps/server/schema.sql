@@ -61,7 +61,6 @@ alter table messages add column if not exists email_reply_to text;
 alter table messages add column if not exists email_to_header text;
 alter table messages add column if not exists email_cc_header text;
 create index if not exists messages_email_thread_idx on messages(email_provider,email_thread_id) where email_thread_id is not null;
--- End email provider metadata.
 
 create table if not exists analytics_visitors (
   visitor_id text primary key,

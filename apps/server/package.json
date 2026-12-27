@@ -6,7 +6,6 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node server.js",
-    "schema:email": "node scripts/apply-email-thread-schema.mjs",
     "schema:diagram": "node scripts/db-schema-visualizer.mjs",
     "reclassify-messages": "node contact/reclassifyMessages.js",
     "send-test-email": "node email/sendTestEmail.js",
