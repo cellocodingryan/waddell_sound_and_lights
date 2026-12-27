@@ -21,7 +21,7 @@ const route = fn => async (req, res) => {
 replyDraftRouter.get('/', route(async (req, res) => {
   const rows = await draftService.store.list();
   res.json({ drafts: rows.map(draftView), pending_count: await draftService.store.pendingCount(),
-    enabled: await draftingEnabled(), disabled_by_environment: process.env.REPLY_DRAFTS_ENABLED === 'false' });
+    enabled: await draftingEnabled() });
 }));
 // Resolving an existing thread also schedules detection, just like the inbox's refresh.
 replyDraftRouter.get('/conversation', route(async (req, res) => {

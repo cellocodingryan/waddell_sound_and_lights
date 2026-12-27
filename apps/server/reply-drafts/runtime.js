@@ -5,7 +5,7 @@ import { draftAdapters } from './adapters.js';
 import { getLlmModelForWorkflow } from '../settings/llmSettings.js';
 import { generateReply } from './generator.js';
 export async function draftingEnabled() {
-  if (!process.env.MASTER_USER_ID || process.env.REPLY_DRAFTS_ENABLED === 'false') return false;
+  if (!process.env.MASTER_USER_ID) return false;
   const { rows } = await pool.query("select value from app_settings where key='reply_drafting'");
   return rows[0]?.value?.enabled !== false;
 }
@@ -25,7 +25,7 @@ function drain() {
   }
 }
 export function scheduleDraft(channel, sourceId) {
-  if (!process.env.MASTER_USER_ID || process.env.REPLY_DRAFTS_ENABLED === 'false') return;
+  if (!process.env.MASTER_USER_ID) return;
   const key = `${channel}:${sourceId}`;
   if (scheduled.has(key) || backlog.length >= 200) return;
   scheduled.add(key); backlog.push({ channel, sourceId, key }); setImmediate(drain);
@@ -33,7 +33,7 @@ export function scheduleDraft(channel, sourceId) {
 
 // Recover queued email work after a restart. Instagram detection uses its supported inbox refresh.
 export async function recoverEmailDrafts() {
-  if (!process.env.MASTER_USER_ID || process.env.REPLY_DRAFTS_ENABLED === 'false') return;
+  if (!process.env.MASTER_USER_ID) return;
   try {
     if (!await draftingEnabled()) return;
     const { rows } = await pool.query(`select id from messages where to_user_id=$1 and is_filtered=false order by created_at desc limit 200`, [process.env.MASTER_USER_ID]);

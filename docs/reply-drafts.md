@@ -13,11 +13,12 @@ reads and manual replies now require that same administrator because they expose
 the business's messages. Email access still uses the existing mailbox ownership
 checks; automatic drafting is limited to the business administrator's inbox.
 
-`REPLY_DRAFTS_ENABLED=false` is a server-wide kill switch for new generation.
-Otherwise drafting defaults to enabled when MASTER_USER_ID is configured. The
-Messages and Settings panels provide a persisted on/off toggle and show pending
-counts with conversation links. Disabling generation leaves existing drafts and
-manual replies available; existing reviewed drafts can still be explicitly sent.
+The Messages and Settings panels provide a persisted on/off toggle and show
+pending counts with conversation links. Drafting defaults to enabled when
+`MASTER_USER_ID` is configured; the saved setting controls new generation across
+all channels and survives restarts. No separate environment toggle is needed.
+Disabling generation leaves existing drafts and manual replies available;
+existing reviewed drafts can still be explicitly sent.
 
 Unfiltered incoming email queues detection after persistence. Provider Message-ID
 receipts deduplicate webhook retries transactionally; messages lacking a stable

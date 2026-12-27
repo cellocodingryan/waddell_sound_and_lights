@@ -175,6 +175,6 @@ export async function loadInstagramDraftThread(id) {
 }
 
 function observeInstagramConversation(id) {
-  if (!process.env.MASTER_USER_ID || process.env.REPLY_DRAFTS_ENABLED === 'false') return;
+  if (!process.env.MASTER_USER_ID) return;
   void import('../reply-drafts/runtime.js').then(({ scheduleDraft }) => scheduleDraft('instagram', id)).catch(() => {});
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 type Summary = { id: string; channel: string; incoming_id: string; source_id: string; recipient: string; status: string };
 export default function ReplyDraftControls() {
-  const [state, setState] = useState<{ pending_count: number; enabled: boolean; disabled_by_environment?: boolean; drafts?: Summary[] } | null>(null);
+  const [state, setState] = useState<{ pending_count: number; enabled: boolean; drafts?: Summary[] } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -31,7 +31,7 @@ export default function ReplyDraftControls() {
   return <section aria-label="Reply drafting controls" className="my-4 rounded-xl border border-white/15 p-4 text-sm">
     <h3 className="font-semibold">Automatic reply drafting</h3>
     {state && <div className="mt-2 flex flex-wrap items-center gap-3"><p role="status">{state.pending_count} pending reply drafts · {state.enabled ? 'Enabled' : 'Disabled'}</p>
-      <button type="button" className="rounded-xl border border-white/20 px-3 py-2 disabled:opacity-50" disabled={busy || state.disabled_by_environment} onClick={() => void toggle()}>{state.enabled ? 'Disable automatic drafting' : 'Enable automatic drafting'}</button></div>}
+      <button type="button" className="rounded-xl border border-white/20 px-3 py-2 disabled:opacity-50" disabled={busy} onClick={() => void toggle()}>{state.enabled ? 'Disable automatic drafting' : 'Enable automatic drafting'}</button></div>}
     {state?.drafts?.some(draft => ['pending','failed','generating','unknown','sending'].includes(draft.status)) && <ul className="mt-3 space-y-1">
       {state.drafts.filter(draft => ['pending','failed','generating','unknown','sending'].includes(draft.status)).slice(0, 5).map(draft => <li key={draft.id}>
         <a className="break-all underline" href={draft.channel === 'email' ? `/messages?message=${encodeURIComponent(draft.incoming_id)}` : `/messages?channel=instagram&conversation=${encodeURIComponent(draft.source_id)}`}>

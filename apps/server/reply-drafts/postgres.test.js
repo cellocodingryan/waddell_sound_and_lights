@@ -16,8 +16,7 @@ test('PostgreSQL: inbound retry receipts, conversation history, process locks an
   const ownerId = randomUUID();
   const oldMaster = process.env.MASTER_USER_ID;
   const oldSecret = process.env.INBOUND_EMAIL_SECRET;
-  const oldEnabled = process.env.REPLY_DRAFTS_ENABLED;
-  process.env.MASTER_USER_ID = ownerId; process.env.INBOUND_EMAIL_SECRET = 'test-webhook-secret'; process.env.REPLY_DRAFTS_ENABLED = 'false';
+  process.env.MASTER_USER_ID = ownerId; process.env.INBOUND_EMAIL_SECRET = 'test-webhook-secret';
   const { pool } = await import('../db/pool.js');
   const originalQuery = pool.query; const originalConnect = pool.connect;
   pool.query = db.query.bind(db); pool.connect = db.connect.bind(db);
@@ -25,6 +24,9 @@ test('PostgreSQL: inbound retry receipts, conversation history, process locks an
     const schemaSql = await readFile(new URL('../schema.sql', import.meta.url), 'utf8');
     await db.query(schemaSql);
     await db.query(schemaSql); // The shared schema also upgrades existing databases.
+    const setDraftingEnabled = enabled => db.query(`insert into app_settings(key,value) values('reply_drafting',$1::jsonb)
+      on conflict(key) do update set value=excluded.value`, [JSON.stringify({ enabled })]);
+    await setDraftingEnabled(false);
     await db.query('insert into users(id,email) values($1,$2)', [ownerId, 'office@example.com']);
     const { inboundEmail } = await import('../contact/inboundEmail.js');
     const { emailSnapshot } = await import('./adapters.js');
@@ -39,12 +41,12 @@ test('PostgreSQL: inbound retry receipts, conversation history, process locks an
     const observed = [];
     runtime.draftService.observe = async (...args) => { observed.push(args); return null; };
     try {
-      process.env.REPLY_DRAFTS_ENABLED = 'true';
+      await setDraftingEnabled(true);
       const auto = response();
       await inboundEmail({ body: { ...request.body, subject: 'Another event', message_id: '<auto@example.com>' } }, auto);
-      for (let attempt = 0; !observed.length && attempt < 50; attempt += 1) await new Promise(resolve => setImmediate(resolve));
+      for (let attempt = 0; !observed.some(([, source]) => source === auto.body.message.id) && attempt < 50; attempt += 1) await new Promise(resolve => setImmediate(resolve));
       assert.ok(observed.some(([channel, source]) => channel === 'email' && source === auto.body.message.id), 'incoming email schedules drafting without a user request');
-    } finally { runtime.draftService.observe = originalObserve; process.env.REPLY_DRAFTS_ENABLED = 'false'; }
+    } finally { await setDraftingEnabled(false); runtime.draftService.observe = originalObserve; }
     const sourceId = first.body.message.id;
     const history = await emailSnapshot(sourceId, db);
     assert.equal(history.messages.length, 1); assert.equal(history.recipient, 'client@example.com');
@@ -72,7 +74,7 @@ test('PostgreSQL: inbound retry receipts, conversation history, process locks an
     assert.deepEqual(events, ['generation_started','generated','approved','sent']);
   } finally {
     pool.query = originalQuery; pool.connect = originalConnect;
-    for (const [key, value] of [['MASTER_USER_ID',oldMaster],['INBOUND_EMAIL_SECRET',oldSecret],['REPLY_DRAFTS_ENABLED',oldEnabled]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    for (const [key, value] of [['MASTER_USER_ID',oldMaster],['INBOUND_EMAIL_SECRET',oldSecret]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     await db.end(); await admin.query(`drop schema ${schema} cascade`); await admin.end();
   }
 });

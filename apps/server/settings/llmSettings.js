@@ -41,6 +41,8 @@ async function loadStoredModels(db = pool) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
+// Draft generation can reuse its lock-holding client instead of waiting for
+// another pool connection while concurrent requests hold the remaining clients.
 export async function getLlmModelForWorkflow(workflow, db = pool) {
   if (!workflowLabels[workflow]) return defaultModel;
   try {

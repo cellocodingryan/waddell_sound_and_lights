@@ -36,7 +36,7 @@ export async function inboundEmail(req, res) {
     });
 
     const msg = await storeInboundEmail({ from_email, from_name, subject, body, message_id, spamAssessment });
-    if (!spamAssessment.blocked && MASTER_USER_ID && process.env.REPLY_DRAFTS_ENABLED !== "false") {
+    if (!spamAssessment.blocked && MASTER_USER_ID) {
       void import("../reply-drafts/runtime.js").then(({ scheduleDraft }) => scheduleDraft("email", msg.id)).catch(() => {});
     }
 

@@ -38,7 +38,7 @@ export async function messagesInbox(req, res) {
 
     const { rows } = await pool.query(sql, [user.id]);
 
-    if (user.id === process.env.MASTER_USER_ID && process.env.REPLY_DRAFTS_ENABLED !== "false") {
+    if (user.id === process.env.MASTER_USER_ID) {
       void import("../reply-drafts/runtime.js").then(({ scheduleDraft }) => {
         for (const message of rows.filter(item => item.direction === "received" && !item.is_filtered)) scheduleDraft("email", message.id);
       }).catch(() => {});
