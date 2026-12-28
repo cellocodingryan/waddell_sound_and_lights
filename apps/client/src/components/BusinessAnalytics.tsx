@@ -7,7 +7,7 @@ type Client = {
   outstanding_cents: number; expense_cents: number; remaining_cents: number; upcoming_cents: number; quote_cents: number;
 };
 type Expense = { name: string; amount_cents: number; is_reimbursable: boolean };
-type Overhead = { id: string; name: string; category: string; amount_cents: number; incurred_on: string };
+type Overhead = { category_name?: string; id: string; name: string; category: string; amount_cents: number; incurred_on: string };
 type Show = {
   id: string; title: string; date: string; stage: "performed" | "upcoming" | "quote"; client_id: string; client_name: string;
   revenue_cents: number; reimbursement_cents: number; billed_cents: number; collected_cents: number;
@@ -29,9 +29,10 @@ const panel = "rounded-xl border border-white/10 bg-white/[0.035] p-5";
 const input = "w-full rounded-lg border border-white/20 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-300 focus:outline-none";
 const th = "whitespace-nowrap py-3 pr-5 text-xs font-medium uppercase tracking-wide text-white/45";
 const td = "py-4 pr-5 align-top";
-const categories = ["insurance", "storage", "software", "vehicle", "marketing", "utilities", "other"];
+const defaultCategories = ["insurance", "storage", "software", "vehicle", "marketing", "utilities", "other"];
 
 export default function BusinessAnalytics() {
+  const [categories, setCategories] = useState(defaultCategories.map(id => ({ id, name: id })));
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -60,6 +61,18 @@ export default function BusinessAnalytics() {
     return () => controller.abort();
   }, [year, revision]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/expenses/categories', { credentials: 'include', signal: controller.signal }).then(res => res.ok ? res.json() : null).then(data => {
+      if (!controller.signal.aborted && Array.isArray(data?.categories)) {
+        const groups = data.categories as { id: string; name: string }[];
+        setCategories(groups);
+        setForm(current => ({ ...current, category: groups.some(row => row.id === current.category) ? current.category : groups[0]?.id || '' }));
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, []);
+
   async function addOverhead(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true); setMutationError(""); setNotice("");
@@ -70,7 +83,7 @@ export default function BusinessAnalytics() {
       });
       if (!res.ok) throw new Error("Unable to save overhead. Check the amount and date, then try again.");
       setNotice("Overhead expense saved.");
-      setForm({ name: "", category: "other", amount: "", incurred_on: "" });
+      setForm({ name: "", category: form.category, amount: "", incurred_on: "" });
       setRevision((value) => value + 1);
     } catch (err) { setMutationError(err instanceof Error ? err.message : "Unable to save overhead."); }
     finally { setSaving(false); }
@@ -203,7 +216,7 @@ export default function BusinessAnalytics() {
             <p className="mt-1 text-sm text-white/50">Record actual costs such as insurance, storage, software, and marketing. Enter each charge once on the date incurred. Overhead is deducted at the business level.</p>
             <form onSubmit={addOverhead} className="mt-5 grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]">
               <label className="text-xs text-white/60">Expense name<input className={`${input} mt-1`} required maxLength={200} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Monthly storage" /></label>
-              <label className="text-xs text-white/60">Category<select className={`${input} mt-1 capitalize`} value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>{categories.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
+              <label className="text-xs text-white/60">Category<select className={`${input} mt-1 capitalize`} value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
               <label className="text-xs text-white/60">Amount ($)<input className={`${input} mt-1`} type="number" required min="0.01" max="21474836.47" step="0.01" value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} placeholder="0.00" /></label>
               <label className="text-xs text-white/60">Date incurred<input className={`${input} mt-1 [color-scheme:dark]`} type="date" required max={summary.today} value={form.incurred_on || summary.today} onChange={(event) => setForm({ ...form, incurred_on: event.target.value })} /></label>
               <button type="submit" disabled={saving} className="inline-flex items-center justify-center gap-1 rounded-lg bg-cyan-300 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-50"><Plus className="h-4 w-4" aria-hidden />{saving ? "Saving..." : "Add expense"}</button>
@@ -212,7 +225,7 @@ export default function BusinessAnalytics() {
             {notice && <p role="status" className="mt-3 text-sm text-emerald-200">{notice}</p>}
             <div className="mt-5 divide-y divide-white/10">
               {summary.overhead.map((expense) => <div key={expense.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
-                <div><p>{expense.name}</p><p className="mt-1 text-xs capitalize text-white/45">{expense.category} · {displayDate(expense.incurred_on)}</p></div>
+                <div><p>{expense.name}</p><p className="mt-1 text-xs capitalize text-white/45">{expense.category_name || expense.category} · {displayDate(expense.incurred_on)}</p></div>
                 <div className="flex items-center gap-4"><span className="tabular-nums">{money(expense.amount_cents)}</span>{removeId === expense.id ? <><button type="button" disabled={saving} className="text-rose-200 disabled:opacity-50" onClick={() => removeOverhead(expense.id)}>Confirm removal</button><button type="button" disabled={saving} className="text-white/55" onClick={() => setRemoveId(null)}>Cancel</button></> : <button type="button" aria-label={`Remove ${expense.name}`} disabled={saving} className="rounded p-2 text-white/45 hover:text-rose-300 disabled:opacity-50" onClick={() => setRemoveId(expense.id)}><Trash2 aria-hidden className="h-4 w-4" /></button>}</div>
               </div>)}
               {!summary.overhead.length && <p className="py-4 text-sm text-white/45">No overhead expenses recorded for this period.</p>}

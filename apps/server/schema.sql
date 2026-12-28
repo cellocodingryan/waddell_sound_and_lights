@@ -803,6 +803,37 @@ create table if not exists overhead_expenses (
   created_at timestamptz not null default now()
 );
 
+-- Seed categories once; deleted unused categories stay deleted on schema reapplication.
+do $$
+begin
+  if to_regclass('overhead_expense_categories') is null then
+    create table overhead_expense_categories (
+      id text primary key,
+      name text not null check (length(trim(name)) between 1 and 100)
+    );
+    insert into overhead_expense_categories(id,name) values
+      ('insurance','Insurance'), ('storage','Storage'), ('software','Software'),
+      ('vehicle','Vehicle'), ('marketing','Marketing'), ('utilities','Utilities'), ('other','Other'),
+      ('equipment','Equipment'), ('supplies','Supplies');
+  end if;
+end $$;
+create unique index if not exists overhead_expense_categories_name_idx on overhead_expense_categories(lower(name));
+alter table overhead_expenses drop constraint if exists overhead_expenses_category_check;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conrelid='overhead_expenses'::regclass and conname='overhead_expenses_category_fkey') then
+    alter table overhead_expenses add constraint overhead_expenses_category_fkey
+      foreign key(category) references overhead_expense_categories(id);
+  end if;
+end $$;
+-- Receipts live with their expense and are included in normal PostgreSQL backups.
+create table if not exists overhead_expense_receipts (
+  expense_id uuid primary key references overhead_expenses(id) on delete cascade,
+  filename text not null,
+  content bytea not null check (octet_length(content) between 5 and 15728640),
+  updated_at timestamptz not null default now()
+);
+
 create index if not exists overhead_expenses_date_idx on overhead_expenses(incurred_on);
 
 create table if not exists event_pages (
@@ -1485,3 +1516,20 @@ create table if not exists inbound_email_events (
   message_id uuid not null references messages(id) on delete cascade,
   primary key(owner_id,provider_id)
 );
+
+-- Durable, unsent email AI work survives browser navigation and server restarts.
+create table if not exists email_ai_jobs (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references users(id) on delete cascade,
+  kind text not null check(kind in ('compose','reply')),
+  dedupe_key text not null,
+  input jsonb not null,
+  status text not null default 'queued' check(status in ('queued','running','completed','failed')),
+  result jsonb,
+  error text,
+  archived_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists email_ai_jobs_active_idx on email_ai_jobs(owner_id,dedupe_key) where status in ('queued','running');
+create index if not exists email_ai_jobs_owner_idx on email_ai_jobs(owner_id,created_at desc);
