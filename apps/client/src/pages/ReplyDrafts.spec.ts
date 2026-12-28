@@ -86,3 +86,20 @@ test('drafting failure leaves the manual reply form usable', async ({ page }) =>
   await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Manual reply');
   await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('Manual reply');
 });
+
+ test('missing draft schema shows setup guidance, backs off, and keeps manual reply usable', async ({ page }) => {
+  await setup(page, 'instagram');
+  let polls = 0;
+  const unavailable = { available: false, enabled: false, drafts: [], pending_count: 0, draft: null,
+    error: 'Reply drafting needs database setup. Manual replies remain available.' };
+  await page.route('**/api/reply-drafts**', route => { polls += 1; return route.fulfill({ json: unavailable }); });
+  await page.reload();
+  const panel = page.getByRole('region', { name: 'Automatic reply draft', exact: true });
+  await expect(panel.getByRole('alert')).toContainText('needs database setup');
+  await expect(panel.getByRole('button', { name: 'Draft reply with AI' })).toBeDisabled();
+  await expect(page.getByRole('textbox', { name: 'Instagram reply', exact: true })).toBeEnabled();
+  const initial = polls;
+  await page.clock.install();
+  await page.clock.fastForward(15000);
+  expect(polls).toBe(initial);
+});
