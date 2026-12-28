@@ -259,7 +259,9 @@ Description:
       item_type: null,
       starts_at: null,
       ends_at: null,
+      duration_minutes: null,
       notes: null,
+      show_notes: null,
     },
     system: `Extract updates to an existing AV production show.
 Return this JSON object only; no markdown, explanation, or extra keys:
@@ -270,10 +272,13 @@ Rules:
 - status: QUOTE, CONFIRMED, CANCELLED, or null; set only when explicit.
 - schedule_action: "update" for an existing event, "add" for a new/another event, "none" for overview changes only.
 - target_schedule_index: the referenced event's 1-based index for updates; null for additions. "First event/show" means index 1 unless context clearly says otherwise.
+- With exactly one existing event, use index 1 for changes to its date, time, or notes. With several events, identify the target by its index, type, or date; never guess an ambiguous target.
 - item_type: "load in", "load out", "show", "travel day", "prep", or null.
-- Use ISO 8601 timestamps with the America/New_York offset for that date. Date without start time means 08:00.
+- Resolve natural-language dates such as "tomorrow", "next Friday", "in two weeks", and "move it to March 12" using current_date and the existing event. For a named month/day without a year, use the next occurrence relative to current_date unless the user requests a past date. Preserve explicitly requested years, including historical dates.
+- Use ISO 8601 timestamps with the America/New_York offset for that date, including daylight saving time. For a date-only update preserve the target's local start time; for a new date without a start time use 08:00. Keep timestamps null for location-only or notes-only changes.
 - Time without date: use the target event's date for updates or the first existing event's date for additions. With no date context, use null.
-- Without an explicit end time, ends_at stays null. Do not infer duration. Put labor roles in notes.
+- Understand noon, midnight, 24-hour times, time ranges, and stated durations. duration_minutes is the requested elapsed duration in minutes, otherwise null. Without a requested end time, ends_at stays null; the app preserves the existing duration when moving an event and otherwise defaults to ten hours.
+- notes changes the target scheduled event's notes. show_notes changes general show notes without adding an event. Preserve existing notes when asked to append a note. Put labor roles in event notes. Unrequested notes stay null.
 - location_text: venue name only, without leading "at", "in", or "the". Date-only requests have no location.
 - Match listed venues only when clearly the same place; copy exact venue_id and venue_name.
 - A clearly identified unlisted DC/Maryland/Virginia venue may use suggested_new_venue with name, address_line1, address_line2, city, state, postal_code, contact_name, contact_email, contact_phone. Unknown parts stay null; never invent addresses.`,

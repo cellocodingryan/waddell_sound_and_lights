@@ -56,6 +56,7 @@ type ParsedSchedule = {
 };
 
 type ParsedQuote = ParsedSchedule & {
+  show_notes: string;
   title: string;
   location_text: string;
   status: ShowStatus | "";
@@ -1560,6 +1561,7 @@ function ShowDetailEditor() {
     parameters: false,
   });
   const [loading, setLoading] = useState(true);
+  const [showLoaded, setShowLoaded] = useState(false);
   const [llmDescription, setLlmDescription] = useState("");
   const [pendingParsedQuote, setPendingParsedQuote] = useState<ParsedQuote | null>(null);
   const [llmParsing, setLlmParsing] = useState(false);
@@ -1776,6 +1778,7 @@ function ShowDetailEditor() {
 
     async function loadShow() {
       setLoading(true);
+      setShowLoaded(false);
       setError(null);
       setSavedMessage(null);
 
@@ -1809,6 +1812,7 @@ function ShowDetailEditor() {
         setVenues(show.venues ?? []);
         setMediaUploads(show.media_uploads ?? []);
         setCreatedAt(show.created_at ?? "");
+        setShowLoaded(true);
 
         const eventPageRes = await fetch(`/api/shows/${id}/event-page`, {
           credentials: "include",
@@ -1900,6 +1904,8 @@ function ShowDetailEditor() {
           title: form.title,
           status: form.status,
           location_text: form.location_text,
+          venue_id: form.venue_id || null,
+          show_notes: form.parameters.notes ?? "",
           schedule_items: form.schedule_items.map((item) => ({
             item_type: item.item_type,
             starts_at: fromDatetimeLocal(item.starts_at),
@@ -1937,12 +1943,13 @@ function ShowDetailEditor() {
         starts_at?: string | null;
         ends_at?: string | null;
         notes?: string | null;
+        show_notes?: string | null;
       };
 
       setPendingParsedQuote({
         title: quote.title ?? "",
         location_text: quote.location_text ?? "",
-        status: quote.status ?? "QUOTE",
+        status: quote.status ?? "",
         schedule_action: quote.schedule_action ?? "none",
         target_schedule_index: quote.target_schedule_index ?? null,
         item_type: quote.item_type ?? "",
@@ -1952,6 +1959,7 @@ function ShowDetailEditor() {
         starts_at: quote.starts_at ?? null,
         ends_at: quote.ends_at ?? null,
         notes: quote.notes ?? "",
+        show_notes: quote.show_notes ?? "",
       });
     } catch {
       setError("Unable to reach the server.");
@@ -2052,9 +2060,12 @@ function ShowDetailEditor() {
         ...current,
         title: pendingParsedQuote.title || current.title,
         status: pendingParsedQuote.status || current.status,
-        venue_id: matchedVenue?.id || current.venue_id,
+        venue_id: matchedVenue?.id || (pendingParsedQuote.location_text ? "" : current.venue_id),
         location_text: matchedVenue ? current.location_text : pendingParsedQuote.location_text || current.location_text,
         schedule_items: nextScheduleItems,
+        parameters: pendingParsedQuote.show_notes
+          ? { ...current.parameters, notes: pendingParsedQuote.show_notes }
+          : current.parameters,
       };
     });
 
@@ -2068,6 +2079,7 @@ function ShowDetailEditor() {
       ...current,
       overview: true,
       scheduled: true,
+      parameters: Boolean(pendingParsedQuote.show_notes) || current.parameters,
     }));
   }
 
@@ -3625,7 +3637,7 @@ function ShowDetailEditor() {
           </div>
         )}
 
-        {!loading && !error && (
+        {!loading && showLoaded && (
           <form onSubmit={handleSubmit} className="space-y-3">
             <CollapsibleSection
               title="Overview"
@@ -3926,9 +3938,20 @@ function ShowDetailEditor() {
                       <div className="mt-1 text-white">{formatParsedDateTime(pendingParsedQuote.ends_at)}</div>
                     </div>
 
+                    <div className="sm:col-span-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs uppercase text-white/45">Show notes</div>
+                        <button type="button" onClick={() => removePendingParsedField("show_notes")}
+                          aria-label="Remove parsed show notes" className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white">
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-1 whitespace-pre-wrap text-white">{parsedValue(pendingParsedQuote.show_notes)}</div>
+                    </div>
+
 	                    <div className="sm:col-span-2">
 	                      <div className="flex items-center justify-between gap-2">
-	                        <div className="text-xs uppercase text-white/45">Notes</div>
+	                        <div className="text-xs uppercase text-white/45">Event notes</div>
                         <button
                           type="button"
                           onClick={() => removePendingParsedField("notes")}

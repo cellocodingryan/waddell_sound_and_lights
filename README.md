@@ -141,6 +141,18 @@ Run the database regressions against an isolated test database:
 LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm --prefix apps/server run test:labor
 ```
 
+The show's **LLM** section accepts date and time changes such as “move the first
+event to next Friday” or “start at noon,” venue changes, and event or general show
+notes. Dates are interpreted in America/New_York. Moving an event preserves its
+elapsed duration unless you request a new end time or duration; a new event with
+no end defaults to ten hours. Review the proposed fields, remove any unwanted
+changes, then approve and save. AI failures keep the editor and description open
+so you can retry or edit manually. With several events, identify which event to
+change. This editor applies one scheduled-event change per request.
+
+Parsing regressions: `node --test apps/server/quote/*.test.js` and
+`npm --prefix apps/client test -- ShowAi.spec.ts`.
+
 ## Automatic reply drafts
 
 Email and Instagram can automatically prepare unsent replies for business administrator

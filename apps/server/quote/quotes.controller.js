@@ -20,7 +20,7 @@ import { getEmailSignature, withEmailSignature } from '../settings/emailSettings
 import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCalendar.sync.js";
 import { findInventoryStockConflicts, resolveShowInventory } from "../inventory/inventoryMath.js";
 import { getDocumentDisplayLines } from "../shows/documentLines.js";
-import { normalizeQuoteSchedule } from "./quoteSchedule.js";
+import { normalizeQuoteSchedule, normalizeShowUpdateSchedule } from "./quoteSchedule.js";
 import { showLaborRateMaps } from "../labor-rates/showLaborRates.js";
 import { contractSigning, signatureDrawingDataUrl } from "../shows/contractSigning.js";
 import {
@@ -172,25 +172,6 @@ function textHasExplicitLocalTime(sourceText, timestamp) {
   }
 
   return candidates.some((pattern) => new RegExp(pattern, "i").test(source));
-}
-
-function localDatePartFromTimestamp(value) {
-  const timestamp = normalizeTimestamp(value);
-  if (!timestamp) return "";
-
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return "";
-
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(date);
-  const year = parts.find((part) => part.type === "year")?.value;
-  const month = parts.find((part) => part.type === "month")?.value;
-  const day = parts.find((part) => part.type === "day")?.value;
-  return year && month && day ? `${year}-${month}-${day}` : "";
 }
 
 function currentLocalYear() {
@@ -631,45 +612,20 @@ function resolveParsedVenue(value, possibleVenues = []) {
     : { venue_id: null, venue_name: "" };
 }
 
-function normalizeParsedShowUpdatePayload(value, sourceText = "", scheduleItems = [], possibleVenues = []) {
-  const parsed = normalizeParsedQuotePayload(value, sourceText, possibleVenues);
+function normalizeParsedShowUpdatePayload(value, scheduleItems = [], possibleVenues = []) {
+  const parsed = normalizeParsedQuotePayload(value && { ...value, starts_at: null, ends_at: null }, "", possibleVenues);
   if (!parsed || !value || typeof value !== "object" || Array.isArray(value)) return null;
-
-  const scheduleAction = cleanText(value.schedule_action).toLowerCase();
-  const itemType = cleanText(value.item_type).toLowerCase();
+  const schedule = normalizeShowUpdateSchedule(value, scheduleItems);
+  if (!schedule) return null;
   const status = cleanText(value.status).toUpperCase();
-  const venue = resolveParsedVenue(value, possibleVenues);
-  const rawTargetIndex = Number(value.target_schedule_index);
-  const targetScheduleIndex = Number.isInteger(rawTargetIndex)
-    && rawTargetIndex >= 1
-    && rawTargetIndex <= scheduleItems.length
-    ? rawTargetIndex
-    : null;
-  const explicitTime = extractExplicitTimeParts(sourceText);
-  const explicitDate = extractExplicitDatePart(sourceText);
-  const dateSource = targetScheduleIndex
-    ? scheduleItems[targetScheduleIndex - 1]
-    : scheduleAction === "add"
-      ? scheduleItems[0]
-      : null;
-  const inferredStartsAt = !parsed.starts_at && explicitTime && dateSource
-    ? timestampFromLocalDateAndTime(
-        localDatePartFromTimestamp(dateSource.starts_at || dateSource.ends_at),
-        explicitTime
-      )
-    : !parsed.starts_at && explicitDate
-      ? timestampFromLocalDateAndTime(explicitDate, "08:00")
-    : null;
 
   return {
     ...parsed,
-    starts_at: inferredStartsAt || parsed.starts_at,
+    ...schedule,
     status: allowedShowStatus.has(status) ? status : "",
-    schedule_action: ["add", "update", "none"].includes(scheduleAction) ? scheduleAction : "none",
-    target_schedule_index: targetScheduleIndex,
-    item_type: allowedScheduleItemTypes.has(itemType) ? itemType : "",
-    venue_id: venue.venue_id,
-    venue_name: venue.venue_name,
+    show_notes: value.show_notes == null
+      ? (schedule.schedule_action === "none" ? parsed.notes : "")
+      : cleanText(value.show_notes),
   };
 }
 
@@ -4130,6 +4086,8 @@ export async function parseShowUpdateDescription(req, res) {
     title: cleanText(req.body?.title) || null,
     status: cleanText(req.body?.status) || null,
     location_text: cleanText(req.body?.location_text) || null,
+    venue_id: cleanText(req.body?.venue_id) || null,
+    show_notes: cleanText(req.body?.show_notes) || null,
     schedule_items: scheduleItems,
     possible_venues: possibleVenues,
   };
@@ -4143,7 +4101,7 @@ export async function parseShowUpdateDescription(req, res) {
       workflow: "showUpdate",
       model,
       temperature: 0,
-      max_tokens: 700,
+      max_tokens: 1400,
       messages: await buildConfiguredPromptMessages("showUpdate", {
         current_date: now.toISOString(),
         show_context: showContext,
@@ -4209,7 +4167,7 @@ export async function parseShowUpdateDescription(req, res) {
       return res.status(502).json({ error: "llm_parse_failed", detail: "invalid_json" });
     }
 
-    const normalized = normalizeParsedShowUpdatePayload(extracted, description, scheduleItems, possibleVenues);
+    const normalized = normalizeParsedShowUpdatePayload(extracted, scheduleItems, possibleVenues);
     if (!normalized) {
       logLlmParseIssue(req, "Show update LLM JSON did not match expected payload shape", {
         durationMs: llmDurationMs,

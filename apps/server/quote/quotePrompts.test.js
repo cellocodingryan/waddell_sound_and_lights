@@ -105,3 +105,47 @@ test("quote jobs use database labor minimums and a ten-hour fallback for unstate
   assert.deepEqual(job.result.quote.schedule_items.map(({ duration_minutes }) => duration_minutes), [480, 600]);
   assert.equal(job.result.quote.schedule_items[0].labor_rate_id, "a1");
 });
+
+for (const [description, startsAt] of [
+  ["Move the first event to next Friday", "2027-01-01T08:00:00-05:00"],
+  ["Move it to tomorrow at noon", "2026-12-28T12:00:00-05:00"],
+  ["Move it to March 12", "2027-03-12T08:00:00-05:00"],
+  ["Start at 14:30 instead", "2026-12-28T14:30:00-05:00"],
+]) test(`show update retains model-resolved natural-language dates: ${description}`, async (t) => {
+  t.mock.method(console, "info", () => {});
+  t.mock.method(pool, "query", async () => ({ rows: [] }));
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const { messages } = JSON.parse(init.body);
+    assert.match(messages[0].content, /next Friday/);
+    assert.match(messages[0].content, /daylight saving/);
+    assert.match(messages[1].content, /Existing note/);
+    assert.match(messages[1].content, /venue_existing/);
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+      schedule_action: "update", target_schedule_index: 1, starts_at: startsAt,
+    }) } }] }));
+  });
+  const res = response();
+  await parseShowUpdateDescription({ body: {
+    description, status: "CONFIRMED", venue_id: "venue_existing", show_notes: "Existing note",
+    schedule_items: [{ starts_at: "2026-12-28T13:00:00Z", ends_at: "2026-12-28T23:00:00Z" }],
+  } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.update.starts_at, new Date(startsAt).toISOString());
+  assert.equal(Date.parse(res.body.update.ends_at) - Date.parse(res.body.update.starts_at), 10 * 3600000);
+  assert.equal(res.body.update.status, "");
+});
+
+test("overview notes and locations survive show update normalization without adding an event", async (t) => {
+  t.mock.method(console, "info", () => {});
+  t.mock.method(pool, "query", async () => ({ rows: [] }));
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+    schedule_action: "none", location_text: "at the Community Hall", notes: "Bring extra cable",
+  }) } }] })));
+  const res = response();
+  await parseShowUpdateDescription({ body: { description: "Move the venue to Community Hall and note that we need extra cable" } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.update.location_text, "Community Hall");
+  assert.equal(res.body.update.show_notes, "Bring extra cable");
+  assert.equal(res.body.update.schedule_action, "none");
+  assert.equal(res.body.update.starts_at, null);
+});
