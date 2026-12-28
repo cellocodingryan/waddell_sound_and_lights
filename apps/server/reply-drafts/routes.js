@@ -35,12 +35,12 @@ replyDraftRouter.get('/conversation', route(async (req, res) => {
   const { channel, source_id: sourceId, conversation_key: conversationKey } = req.query;
   if (typeof channel !== 'string' || !['email','instagram'].includes(channel)) throw fail(400, 'Choose a conversation.');
   if (channel !== 'email' && typeof conversationKey === 'string' && conversationKey.length < 1024) {
-    const row = await draftService.store.lock(channel, conversationKey, tx => tx.get());
+    const row = (await pool.query('select * from reply_drafts where channel=$1 and conversation_key=$2', [channel, conversationKey])).rows[0];
     return res.json({ draft: draftView(row), conversation_key: conversationKey });
   }
   if (typeof sourceId !== 'string') throw fail(400, 'Choose a conversation.');
   const snapshot = await draftService.snapshot(channel, sourceId);
-  const row = await draftService.store.lock(channel, snapshot.key, tx => tx.get());
+  const row = (await pool.query('select * from reply_drafts where channel=$1 and conversation_key=$2', [channel, snapshot.key])).rows[0];
   scheduleDraft(channel, sourceId);
   res.json({ draft: draftView(row), conversation_key: snapshot.key });
 }));

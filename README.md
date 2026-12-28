@@ -296,3 +296,26 @@ its own schema.
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).
+
+### Background email AI
+
+New-email generation, manual reply drafting, regeneration and model revisions now
+save an AI task before returning. You can leave Messages or close the browser;
+the server completes the work independently and resumes queued/running tasks after
+restart. Apply the shared schema to create `email_ai_jobs` before deploying.
+
+Return to **Messages → Resume AI email draft** (or **New**) for a new email, or
+reopen the original conversation for a reply. Recipient, prompt and generated
+subject/body are restored. Completed new-email edits save automatically; a save
+error asks you to keep the page open and retry. Generation failures retain the
+previous text and show a retryable error. Starting another new-email task replaces
+the prior saved task in the resume list.
+
+All generated work remains unsent. Sending still requires review and approval;
+a successful send archives its saved new-email task in the message transaction.
+Dismissing also removes it from the resume list. AI tasks are visible only to the
+business administrator who created them, and status reads do not wait for the
+model's generation lock.
+
+Run the integration checks with a separate `email_jobs_test` database:
+`EMAIL_JOBS_TEST_DATABASE_URL=postgresql://user:password@localhost/email_jobs_test node --test apps/server/reply-drafts/jobs.integration.test.js`.

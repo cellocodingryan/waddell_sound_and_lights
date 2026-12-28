@@ -43,6 +43,8 @@ export function createSendMessageHandler({ db = pool, send = sendThreadedEmail, 
     const body = typeof req.body?.body === 'string' ? req.body.body : '';
     const subject = cleanString(req.body?.subject);
     if (!toEmail || !body.trim()) return res.status(400).json({ error: 'missing_required_fields' });
+    const aiJobId = req.body?.ai_job_id;
+    if (aiJobId !== undefined && (typeof aiJobId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(aiJobId))) return res.status(400).json({ error: 'invalid_ai_job' });
     let attempted = false;
     try {
       return await withMailboxLock(db, process.env.MASTER_USER_ID || user.id, async client => {
@@ -60,13 +62,21 @@ export function createSendMessageHandler({ db = pool, send = sendThreadedEmail, 
           || (req.body?.expected_from_address !== undefined && req.body.expected_from_address !== emailSender().address)) {
           return res.status(409).json({ error: 'sender_changed', message: 'Your sender or signature changed. Refresh Messages and review the email before sending.' });
         }
+        if (aiJobId) {
+          const job = (await client.query("select id from email_ai_jobs where id=$1 and owner_id=$2 and kind='compose' and status in ('completed','failed') and archived_at is null", [aiJobId, user.id])).rows[0];
+          if (!job) return res.status(409).json({ error: 'ai_draft_changed', message: 'This saved AI draft is unavailable or was already sent. Review Messages before sending.' });
+        }
         const text = withEmailSignature(body, signature);
         const emailMessageId = createEmailMessageId();
         const emailSubject = subject || '(No subject)';
         attempted = true;
         confirmed(await send({ to: toEmail, subject: emailSubject, text, from: emailSender(), messageId: emailMessageId }));
-        const message = await persist(client, [user.id], () => record(user.id, toEmail, cleanString(req.body?.to_name) || null,
-          emailSubject, text, { db: client, emailMessageId, fromHeader: emailSender().address }));
+        const message = await persist(client, [user.id], async () => {
+          const saved = await record(user.id, toEmail, cleanString(req.body?.to_name) || null,
+            emailSubject, text, { db: client, emailMessageId, fromHeader: emailSender().address });
+          if (aiJobId) await client.query('update email_ai_jobs set archived_at=now() where id=$1 and owner_id=$2', [aiJobId, user.id]);
+          return saved;
+        });
         return res.status(201).json({ ok: true, message, delivery_channel: 'email' });
       });
     } catch (error) { return sendFailure(req, res, error, attempted); }
