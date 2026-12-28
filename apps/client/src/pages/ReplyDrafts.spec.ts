@@ -13,6 +13,15 @@ async function setup(page: Page, channel: 'email' | 'instagram') {
     if (path === '/api/instagram/conversations/t_thread/messages') return route.fulfill({ json: { conversation: { id: 't_thread', participant: { id: '456', username: 'client' } }, messages: [{ id: incomingId, direction: 'received', text: 'Can you help with my event?', created_at: '2026-12-26T12:00:00Z', attachments: [] }] } });
     if (path === '/api/reply-drafts') return route.fulfill({ json: { pending_count: 1, enabled: true, drafts: [draft] } });
     if (path === '/api/reply-drafts/conversation') return route.fulfill({ json: { draft, conversation_key: draft.conversation_key } });
+    if (path === '/api/email-ai-jobs' && route.request().method() === 'POST') {
+      const input = route.request().postDataJSON().input;
+      const suffix = input.action;
+      const legacyPath = suffix === 'draft' ? '/api/reply-drafts/draft' : `/api/reply-drafts/${id}/${suffix}`;
+      actions.push({ path: legacyPath, body: input });
+      const text = suffix === 'draft' ? 'What date is your event?' : suffix === 'revise' ? 'We would be glad to help. What date is your event?' : 'What is your event date?';
+      draft = { ...draft, status: 'pending', body: text, revision: draft.revision + 1 };
+      return route.fulfill({ status: 202, json: { job: { id: 'job-test', kind: 'reply', status: 'completed', input, result: draft } } });
+    }
     if (path === '/api/reply-drafts/draft') { actions.push({ path, body: route.request().postDataJSON() }); draft = { ...draft, status: 'pending', body: 'What date is your event?', revision: draft.revision + 1 }; return route.fulfill({ json: { draft } }); }
     if (path.startsWith(`/api/reply-drafts/${id}`)) {
       const body = route.request().postDataJSON(); actions.push({ path, body });
@@ -30,7 +39,7 @@ async function setup(page: Page, channel: 'email' | 'instagram') {
     return route.fulfill({ json: {} });
   });
   await page.goto(`/messages${channel === 'instagram' ? '?channel=instagram' : ''}`);
-  return { actions, setUnknown: () => { draft = { ...draft, status: 'unknown', error: 'Delivery is uncertain. Check provider status; retry blocked.' }; } };
+  return { actions, completeReply: (body: string) => { draft = { ...draft, body, status: 'pending', revision: draft.revision + 1 }; return draft; }, setUnknown: () => { draft = { ...draft, status: 'unknown', error: 'Delivery is uncertain. Check provider status; retry blocked.' }; } };
 }
 for (const channel of ['email','instagram'] as const) {
   test(`${channel}: automatic editable unsent draft requires review, save and exact approval`, async ({ page }) => {
@@ -85,6 +94,28 @@ test('drafting failure leaves the manual reply form usable', async ({ page }) =>
   await expect(page.getByRole('alert').filter({ hasText: 'Model service is unavailable' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Manual reply');
   await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('Manual reply');
+});
+
+
+test('reply generation completes after leaving Messages and is ready for review on return', async ({ page }) => {
+  const fixture = await setup(page, 'email');
+  const jobId = '55555555-5555-4555-8555-555555555555';
+  let job: Record<string, unknown> | null = null;
+  await page.route('**/api/email-ai-jobs', route => {
+    job = { id: jobId, kind: 'reply', status: 'queued', input: route.request().postDataJSON().input, result: null };
+    return route.fulfill({ status: 202, json: { job } });
+  });
+  await page.route('**/api/email-ai-jobs/latest?*', route => route.fulfill({ json: { job } }));
+  await page.route(`**/api/email-ai-jobs/${jobId}`, route => route.fulfill({ json: { job } }));
+  const panel = page.getByRole('region', { name: 'Automatic reply draft', exact: true });
+  await panel.getByRole('button', { name: 'Regenerate draft', exact: true }).click();
+  await expect(panel.getByText(/running in the background/)).toBeVisible();
+  await page.goto('/about');
+  job = { ...job, status: 'completed', result: fixture.completeReply('A completed background reply.') };
+  await page.goto('/messages');
+  await expect(panel.getByRole('textbox', { name: 'Automatic draft reply' })).toHaveValue('A completed background reply.');
+  await expect(panel.getByRole('button', { name: 'Approve and send draft', exact: true })).toBeEnabled();
+  expect(fixture.actions.some(action => action.path.endsWith('/approve-and-send'))).toBe(false);
 });
 
  test('missing draft schema shows setup guidance, backs off, and keeps manual reply usable', async ({ page }) => {

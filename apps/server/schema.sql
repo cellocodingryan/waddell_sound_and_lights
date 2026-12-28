@@ -1485,3 +1485,20 @@ create table if not exists inbound_email_events (
   message_id uuid not null references messages(id) on delete cascade,
   primary key(owner_id,provider_id)
 );
+
+-- Durable, unsent email AI work survives browser navigation and server restarts.
+create table if not exists email_ai_jobs (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references users(id) on delete cascade,
+  kind text not null check(kind in ('compose','reply')),
+  dedupe_key text not null,
+  input jsonb not null,
+  status text not null default 'queued' check(status in ('queued','running','completed','failed')),
+  result jsonb,
+  error text,
+  archived_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists email_ai_jobs_active_idx on email_ai_jobs(owner_id,dedupe_key) where status in ('queued','running');
+create index if not exists email_ai_jobs_owner_idx on email_ai_jobs(owner_id,created_at desc);
