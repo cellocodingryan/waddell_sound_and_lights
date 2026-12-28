@@ -5,6 +5,7 @@ import { inboundEmail } from "./inboundEmail.js";
 import { messagesInbox } from "./getMessages.js";
 import { replyMessageHandler, sendMessageHandler } from "./sendMessage.js";
 import { requireAuth } from "../auth/requireAuth.js";
+import { requireBusinessAdmin } from '../auth/requireBusinessAdmin.js';
 import { reclassifyMessagesHandler } from "./reclassifyMessages.controller.js";
 export const messagesRouter = Router();
 
@@ -25,4 +26,4 @@ messagesRouter.get('/messages', requireAuth, messagesInbox);
 messagesRouter.post('/messages', requireAuth, sendMessageHandler);
 messagesRouter.get('/messages/:id/original', requireAuth, originalEmail);
 messagesRouter.post('/messages/:id/reply', requireAuth, replyMessageHandler);
-messagesRouter.post("/messages/reclassify", requireAuth, reclassifyMessagesHandler);
+messagesRouter.post("/messages/reclassify", requireBusinessAdmin, reclassifyMessagesHandler);

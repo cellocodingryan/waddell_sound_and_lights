@@ -6,12 +6,14 @@ function Entry({ message, latest }: { message: Message; latest: boolean }) {
     className={`min-w-0 rounded-xl border p-3 ${message.direction === 'sent' ? 'border-sky-300/30 bg-sky-500/10 md:ml-5' : 'border-white/20 bg-white/5 md:mr-5'}`}>
     <div className="mb-3 space-y-1 border-b border-white/10 pb-2 text-xs text-white/70">
       <p className="font-semibold text-white">{message.direction === 'sent' ? 'Sent reply' : 'Received'}{latest ? ' · Latest incoming message' : ''}</p>
+      {message.delivery_channel === 'platform' && <p>Delivered on the platform</p>}
       {message.is_filtered && <p className="text-amber-200">Filtered by inbox rules{message.filter_reasons?.length ? ` · ${message.filter_reasons.join(', ')}` : ''}</p>}
       <p>From: {message.from_email}</p><p>To: {message.email_to_header || message.to_email || 'Unknown recipient'}</p>
       {message.email_cc_header && <p>Cc: {message.email_cc_header}</p>}
       <time dateTime={message.sent_at || message.created_at}>{new Date(message.sent_at || message.created_at).toLocaleString()}</time>
     </div>
-    <EmailBody message={message.has_quoted_history ? { ...message, body: message.display_body ?? message.new_text ?? '(Quoted history only; open the original below.)' } : message} />
+    {message.delivery_channel === 'platform' ? <p className="whitespace-pre-wrap break-words">{message.body}</p>
+      : <EmailBody message={message.has_quoted_history ? { ...message, body: message.display_body ?? message.new_text ?? '(Quoted history only; open the original below.)' } : message} />}
     {Boolean(message.quoted_messages?.length) && <section aria-label="Earlier messages quoted in this email" className="mt-4 space-y-2 border-t border-white/15 pt-3">
       <h4 className="text-sm font-semibold">Earlier messages in this email</h4>
       <p className="text-xs text-white/60">Recovered from quoted history. These are not separate delivery records.</p>

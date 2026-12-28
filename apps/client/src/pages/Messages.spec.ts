@@ -250,21 +250,82 @@ test('repeated refreshes show an external sent reply once and preserve a manual 
   const outgoing = { ...incoming, id: 'outgoing', from_email: 'office@example.com', to_email: 'other@example.com', direction: 'sent',
     body: 'Sent from the business mailbox.', created_at: '2026-12-26T12:00:00Z' };
   let replied = false;
+  let followup = false;
   await page.route('**/api/email/messages', route => {
-    const history = replied ? [incoming,outgoing] : [incoming];
+    const newest = { ...incoming, id: 'new-incoming', body: 'A new incoming question.', created_at: '2026-12-27T12:00:00Z' };
+    const history = followup ? [incoming,outgoing,newest] : replied ? [incoming,outgoing] : [incoming];
     return route.fulfill({ json: { messages: [...history].reverse(), conversations: [{ key: 'stable-thread', messages: history,
-      latest_incoming_id: incoming.id, needs_reply: !replied, history_incomplete: false }] } });
+      latest_incoming_id: followup ? newest.id : incoming.id, needs_reply: followup || !replied, history_incomplete: false }] } });
   });
   await page.goto('/messages?message=incoming');
   const thread = page.getByRole('region', { name: 'Email conversation history' });
+  const ai = page.getByRole('region', { name: 'Automatic reply draft', exact: true });
+  await expect(ai).toBeVisible();
   await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('My unsent follow-up');
   replied = true;
   await page.getByRole('button', { name: 'Refresh email' }).click();
   await expect(thread.getByRole('status')).toHaveText('A sent reply follows the latest incoming message.');
   await expect(thread.getByText('Sent from the business mailbox.', { exact: true })).toHaveCount(1);
+  await expect(ai).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('My unsent follow-up');
   await page.getByRole('button', { name: 'Refresh email' }).click();
   await expect(thread.getByText('Sent from the business mailbox.', { exact: true })).toHaveCount(1);
+  followup = true;
+  await page.getByRole('button', { name: 'Refresh email' }).click();
+  await expect(ai).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('My unsent follow-up');
+});
+
+test('sent-only email keeps manual follow-ups available without offering AI drafting', async ({ page }) => {
+  await mockInbox(page, [{ ...messages[0], direction: 'sent', from_email: 'ryan@waddellsoundandlights.com' }]);
+  const lookups: string[] = [];
+  page.on('request', request => { if (request.url().includes('/api/reply-drafts/conversation')) lookups.push(request.url()); });
+  await page.goto(`/messages?message=${firstId}`);
+  await expect(page.getByText('This conversation contains sent messages only.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Automatic reply draft', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Draft reply with AI', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toBeEnabled();
+  expect(lookups).toHaveLength(0);
+});
+
+test('email does not offer AI drafting when the server marks the conversation ineligible', async ({ page }) => {
+  await mockInbox(page);
+  const incoming = messages[0];
+  await page.route('**/api/email/messages', route => route.fulfill({ json: { email_enabled: true, messages: [incoming],
+    conversations: [{ key: 'ineligible', messages: [incoming], latest_incoming_id: firstId, needs_reply: true, can_draft_reply: false, history_incomplete: false }] } }));
+  await page.goto(`/messages?message=${firstId}`);
+  await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Automatic reply draft', exact: true })).toHaveCount(0);
+});
+
+test('test1 stays in one conversation and uses the configured sender instead of the login email', async ({ page }) => {
+  const { buildEmailConversations } = await import('../../../server/contact/emailConversations.js');
+  const rows = [
+    { id: firstId, from_user_id: 'office', to_user_id: 'client', from_email: 'ryan@waddellsoundandlights.com', to_email: 'ryantechie53@gmail.com',
+      subject: 'test1', body: 'This is a message.', email_message_id: '<stored-send@example.test>', created_at: '2026-12-27T23:15:57Z' },
+    { id: 'incoming-test1', from_user_id: 'client', to_user_id: 'office', from_email: 'ryantechie53@gmail.com', to_email: 'ryan@waddellsoundandlights.com',
+      subject: 'Re: test1', body: 'This is a reply.', email_in_reply_to: '<provider-replaced@example.test>', created_at: '2026-12-27T23:16:57Z' },
+  ];
+  const conversations = buildEmailConversations(rows, 'office');
+  await mockInbox(page);
+  await page.route('**/api/email/messages', route => route.fulfill({ json: { conversations,
+    messages: conversations.flatMap(thread => thread.messages), sender: { address: 'ryan@waddellsoundandlights.com', name: 'Ryan Waddell' } } }));
+  await page.goto(`/messages?message=${firstId}`);
+  const list = page.getByRole('navigation', { name: 'Message list' });
+  await expect(list.getByRole('button')).toHaveCount(1);
+  await expect(list).toContainText('2 messages · Needs reply');
+  const thread = page.getByRole('region', { name: 'Email conversation history' });
+  await expect(thread).toContainText('This is a message.');
+  await expect(thread).toContainText('This is a reply.');
+  await expect(thread.getByText('From: ryan@waddellsoundandlights.com', { exact: true })).toBeVisible();
+  await expect(thread).not.toContainText('From: office@example.com');
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Replying in the same thread.');
+  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/incoming-test1/reply'));
+  await page.getByRole('button', { name: 'Reply', exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({ body: 'Replying in the same thread.' });
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await expect(page.locator('form').filter({ has: page.getByRole('combobox', { name: 'To', exact: true }) }))
+    .toContainText('From: ryan@waddellsoundandlights.com');
 });
 
 async function formattedInbox(page: Page, input: string) {
@@ -279,6 +340,43 @@ async function formattedInbox(page: Page, input: string) {
   await page.goto(`/messages?message=${firstId}`);
   return page.getByRole('region',{name:'Email conversation history'});
 }
+
+test('platform members send internal messages with their account identity and no email signature', async ({ page }) => {
+  await mockInbox(page);
+  const platformMessage = { ...messages[1], id: firstId, delivery_channel: 'platform', subject: 'Internal conversation', body: '<p>Literal platform text</p>' };
+  await page.route('**/api/email/messages', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 201, json: { ok: true, delivery_channel: 'platform' } })
+    : route.fulfill({ json: { messages: [platformMessage], email_enabled: false, sender: null, email_signature: '' } }));
+  await page.goto(`/messages?message=${firstId}`);
+  await expect(page.getByText('Messages are delivered here on the platform to registered users.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Instagram', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Automatic reply draft' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Email signature added when sent' })).toHaveCount(0);
+  const history = page.getByRole('region', { name: 'Email conversation history' });
+  await expect(history).toContainText('Delivered on the platform');
+  await expect(history).toContainText('<p>Literal platform text</p>');
+  await expect(history.locator('iframe')).toHaveCount(0);
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('textbox', { name: 'To', exact: true }).fill('member@example.test');
+  await page.getByRole('textbox', { name: 'Subject', exact: true }).fill('Internal subject');
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep this on the platform.');
+  const request = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/email/messages');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({ to_email: 'member@example.test', subject: 'Internal subject', body: 'Keep this on the platform.' });
+});
+
+test('email composers show the signature separately and submit the typed reply once', async ({ page }) => {
+  await mockInbox(page);
+  await page.route('**/api/email/messages', route => route.fulfill({ json: { messages, email_enabled: true,
+    sender: { address: 'ryan@waddellsoundandlights.com' }, email_signature: 'Ryan Waddell\nWaddell Sound & Lights' } }));
+  await page.goto(`/messages?message=${firstId}`);
+  const footer = page.getByRole('region', { name: 'Email signature added when sent' });
+  await expect(footer).toContainText('Ryan Waddell');
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('My reply.');
+  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith(`/${firstId}/reply`));
+  await page.getByRole('button', { name: 'Reply', exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({ body: 'My reply.' });
+});
 for(const width of [320,1280]) {
   test(`mixed prose and an HTML inventory table render as cells at ${width}px`,async({page})=>{
     const { mixedTable } = await import('../../../server/contact/fixtures/emailFormats.js');

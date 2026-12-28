@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildEmailConversations, messageContent, messageIds, replyHeaders, singleAddress } from './emailConversations.js';
+import { buildEmailConversations, messageContent, messageIds, replyHeaders, replySubject, singleAddress } from './emailConversations.js';
 import { replyContext } from '../reply-drafts/generator.js';
 const owner = 'office';
 function message(id, extra = {}) {
@@ -61,6 +61,15 @@ test('reply headers retain References and validate single recipients without hea
   assert.equal(singleAddress('Client <CLIENT@example.test>'), 'client@example.test');
   assert.equal(singleAddress('a@example.test,b@example.test'), null); assert.equal(singleAddress('a@example.test\r\nBcc: b@example.test'), null);
 });
+test('reply subjects retain the parent subject or recover the latest known conversation subject', () => {
+  assert.equal(replySubject({ subject: '  Show contract  ' }), 'Re: Show contract');
+  assert.equal(replySubject({ subject: '  RE: Show contract  ' }), 'RE: Show contract');
+  const messages = [{ subject: 'Show' }, { subject: 'Re: Updated show contract' }, { subject: null }];
+  assert.equal(replySubject({ subject: null }, messages), 'Re: Updated show contract');
+  assert.equal(replySubject({ subject: '  ' }, messages), 'Re: Updated show contract');
+  assert.equal(replySubject({ subject: 'New topic' }, messages), 'Re: New topic');
+  assert.equal(replySubject({ subject: null }), 'Re: (No subject)');
+});
 test('model context labels the latest incoming correction and retains recent exchanges with explicit limits', () => {
   const messages = Array.from({ length: 20 }, (_, i) => ({ id: String(i), direction: i % 2 ? 'received' : 'sent', sender: 'sender@example.test', recipients: 'recipient@example.test', timestamp: `2026-12-${i + 1}`, text: `message ${i}` }));
   messages.at(-1).text = 'New correction: use Friday. ' + 'x'.repeat(9000) + 'Final question: do you have microphones?';
@@ -97,4 +106,52 @@ test('database Date objects preserve milliseconds when ordering near-simultaneou
   const thread=buildEmailConversations([followup,between,root],owner)[0];
   assert.deepEqual(thread.messages.map(item=>item.id),['z-root','x-sent','a-followup']);
   assert.equal(thread.needs_reply,true);
+});
+
+function legacySent(id, extra = {}) {
+  return message(id, { from_user_id: owner, to_user_id: 'client', from_email: 'login@example.test',
+    to_email: 'client@example.test', subject: 'test1', created_at: '2026-12-27T23:15:57Z', ...extra });
+}
+test('the reported test1 exchange recovers one thread with missing or replaced reply IDs', () => {
+  const original = legacySent('original');
+  for (const metadata of [{ email_message_id: null }, { email_in_reply_to: '<provider-replaced-id@example.test>', email_references: ['<provider-replaced-id@example.test>'] }]) {
+    const reply = message('incoming', { subject: 'Re: test1', created_at: '2026-12-27T23:16:57Z', ...metadata });
+    for (const rows of [[reply, original], [original, reply]]) {
+      const threads = buildEmailConversations(rows, owner);
+      assert.equal(threads.length, 1);
+      assert.deepEqual(threads[0].messages.map(row => row.id), ['original', 'incoming']);
+      assert.equal(threads[0].latest_incoming_id, 'incoming');
+      assert.equal(threads[0].needs_reply, true);
+      assert.equal(threads[0].history_incomplete, true);
+    }
+  }
+});
+test('legacy recovery handles an outgoing reply to an incoming original', () => {
+  const original = message('original', { subject: 'test1' });
+  const reply = legacySent('reply', { subject: ' Re: RE: TEST1 ' });
+  const threads = buildEmailConversations([reply, original], owner);
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0].needs_reply, false);
+});
+test('ambiguous subjects, other correspondents, blank subjects and provider conflicts stay separate', () => {
+  const original = legacySent('original');
+  const reply = message('reply', { subject: 'Re: test1', created_at: '2026-12-27T23:16:57Z' });
+  assert.equal(buildEmailConversations([original, legacySent('another-original'), reply], owner).length, 3);
+  assert.equal(buildEmailConversations([original, { ...reply, from_email: 'other@example.test' }], owner).length, 2);
+  assert.equal(buildEmailConversations([original, { ...reply, subject: 'test1' }], owner).length, 2);
+  for (const subject of ['', '(No subject)']) {
+    assert.equal(buildEmailConversations([{ ...original, subject }, { ...reply, subject: `Re: ${subject}` }], owner).length, 2);
+  }
+  assert.equal(buildEmailConversations([
+    { ...original, email_provider: 'mailbox', email_thread_id: 'first' },
+    { ...reply, email_provider: 'mailbox', email_thread_id: 'second' },
+  ], owner).length, 2);
+  const firstProviderReply = { ...reply, id: 'first-provider-reply', email_message_id: '<provider-reply-1@example.test>',
+    email_provider: 'mailbox', email_thread_id: 'first' };
+  const secondProviderReply = { ...reply, id: 'second-provider-reply', email_message_id: '<provider-reply-2@example.test>',
+    email_provider: 'mailbox', email_thread_id: 'second', created_at: '2026-12-27T23:17:57Z' };
+  const forward = buildEmailConversations([original, firstProviderReply, secondProviderReply], owner);
+  const reverse = buildEmailConversations([secondProviderReply, firstProviderReply, original], owner);
+  assert.equal(forward.length, 2);
+  assert.deepEqual(forward, reverse);
 });

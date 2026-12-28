@@ -8,6 +8,7 @@ export type Message = {
   body: string;
   created_at: string;
   direction?: "sent" | "received";
+  delivery_channel?: 'email' | 'platform';
   handled?: boolean;
   is_filtered?: boolean;
   filter_reasons?: string[];
@@ -28,6 +29,7 @@ export type EmailThread = {
   message_ids?: (string | number)[];
   latest_incoming_id: string | number | null;
   needs_reply: boolean;
+  can_draft_reply?: boolean;
   history_incomplete: boolean;
   updated_at?: string;
 };

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 export function conversationFingerprint(snapshot) {
   return createHash('sha256').update(JSON.stringify([snapshot.channel, snapshot.key, snapshot.recipient,
-    snapshot.incomingId, snapshot.historyIncomplete, snapshot.messages.map(message => [message.id, message.direction, message.sender, message.recipients, message.timestamp, message.text])])).digest('hex');
+    snapshot.incomingId, snapshot.historyIncomplete, snapshot.emailSignature || '', snapshot.messages.map(message => [message.id, message.direction, message.sender, message.recipients, message.timestamp, message.text])])).digest('hex');
 }
 export function draftView(row) {
   if (!row) return null;

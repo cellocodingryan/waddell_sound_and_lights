@@ -1,7 +1,8 @@
-import { loadEmailConversation, replyHeaders, singleAddress } from '../contact/emailConversations.js';
+import { loadEmailConversation, replyHeaders, replySubject, singleAddress } from '../contact/emailConversations.js';
 import { pool } from '../db/pool.js';
 import { loadInstagramDraftThread } from '../instagram/instagram.messaging.js';
 import { fail } from './service.js';
+import { getEmailSignature } from '../settings/emailSettings.js';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export async function emailSnapshot(sourceId, db = pool) {
   if (!uuid.test(sourceId)) throw fail(400, 'Invalid email message ID.');
@@ -11,11 +12,12 @@ export async function emailSnapshot(sourceId, db = pool) {
   if (!thread) throw fail(404, 'Unfiltered business conversation not found.');
   const incoming = thread.messages.find(message => message.id === thread.latest_incoming_id);
   const parent = incoming || thread.messages.at(-1);
+  if (parent.delivery_channel === 'platform') throw fail(404, 'This conversation uses platform messaging.');
   const recipient = singleAddress(parent.email_reply_to || (parent.direction === 'received' ? parent.from_email : parent.to_email));
   if (!recipient) throw fail(400, 'A single valid reply recipient is required. Use manual email for multi-recipient replies.');
   const headers = replyHeaders(parent);
-  return { channel: 'email', key: thread.key, recipient, ownerId,
-    subject: /^re:/i.test(parent.subject || '') ? parent.subject : `Re: ${parent.subject || '(No subject)'}`,
+  return { channel: 'email', key: thread.key, recipient, ownerId, emailSignature: await getEmailSignature(ownerId, db),
+    subject: replySubject(parent, thread.messages),
     incomingId: thread.needs_reply ? thread.latest_incoming_id : null, emailMessageId: headers.inReplyTo,
     references: headers.references, provider: parent.email_provider, threadId: parent.email_thread_id,
     historyIncomplete: thread.history_incomplete, missingMessageIds: thread.missing_message_ids,

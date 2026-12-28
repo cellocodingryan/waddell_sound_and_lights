@@ -11,6 +11,8 @@ import type { EmailThread, Message } from "../components/messages/messageTypes";
 import ReplyDraftControls from "../components/messages/ReplyDraftControls";
 import ReplyDraftReview from "../components/messages/ReplyDraftReview";
 import InstagramInbox from "../components/messages/InstagramInbox";
+import EmailSignaturePreview from '../components/messages/EmailSignaturePreview';
+import NewEmailDraft from '../components/messages/NewEmailDraft';
 
 const API_BASE = "/api/email/messages";
 
@@ -22,6 +24,9 @@ export default function MessagesPage() {
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [threads, setThreads] = useState<EmailThread[]>([]);
+  const [sender, setSender] = useState<{ address: string; name: string } | null>(null);
+  const [emailEnabled, setEmailEnabled] = useState(true);
+  const [signature, setSignature] = useState('');
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const [messagesLoading, setMessagesLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +37,8 @@ export default function MessagesPage() {
   const [toEmail, setToEmail] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
+  const [composeGenerated, setComposeGenerated] = useState(false);
+  const [composeBusy, setComposeBusy] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [viewingMessage, setViewingMessage] = useState(Boolean(searchParams.get("message")));
   const detailsRef = useRef<HTMLElement>(null);
@@ -63,8 +70,11 @@ export default function MessagesPage() {
       const data = await res.json();
       if (cancelled?.()) return;
 
-      const list: Message[] = data.messages ?? data;
+      const list: Message[] = Array.isArray(data.messages) ? data.messages : Array.isArray(data) ? data : [];
       setMessages(list);
+      setSender(data.sender || null);
+      setEmailEnabled(data.email_enabled !== false);
+      setSignature(data.email_signature || '');
       setThreads(data.conversations || list.map(message => ({ key: String(message.id), messages: [message],
         latest_incoming_id: message.direction === 'sent' ? null : message.id,
         needs_reply: message.direction !== 'sent', history_incomplete: true })));
@@ -87,19 +97,28 @@ export default function MessagesPage() {
   }, [showFiltered, searchParams]);
 
   useEffect(() => {
-    if (!user || authLoading || channel !== "email") return;
+    if (!user || authLoading) return;
     let cancelled = false;
     loadMessages(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [user, authLoading, loadMessages, channel]);
+  }, [user, authLoading, loadMessages]);
+
+  useEffect(() => {
+    if (!emailEnabled && channel === 'instagram') setSearchParams(current => { current.set('channel', 'email'); return current; }, { replace: true });
+  }, [emailEnabled, channel, setSearchParams]);
 
   const selected = messages.find((m) => m.id === selectedId) ?? null;
   const thread = threads.find(item => item.messages.some(message => message.id === selectedId) || item.message_ids?.includes(selectedId!));
   const replyKey = thread?.key || String(selectedId);
   const replyParentId = thread?.latest_incoming_id || selectedId;
   const replyDraft = replyDrafts[replyKey] || "";
+  const replyParent = thread?.messages.find(message => message.id === replyParentId) || selected;
+  const replyByEmail = emailEnabled && replyParent?.delivery_channel !== 'platform';
+  const canDraftReply = replyByEmail && !selected?.is_filtered && !replyParent?.is_filtered
+    && Boolean(thread?.needs_reply && thread.latest_incoming_id && thread.messages.at(-1)?.direction !== 'sent')
+    && thread?.can_draft_reply !== false;
 
   function showMessage(id: string | number) {
     setSelectedId(id);
@@ -128,6 +147,10 @@ export default function MessagesPage() {
 
   async function handleSendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sending || composeBusy || !body.trim()) return;
+    const aiEmail = emailEnabled && composeGenerated;
+    const footer = signature.trim() && !body.trimEnd().endsWith(signature.trim()) ? `\n\n-- \n${signature.trim()}` : '';
+    if (aiEmail && !window.confirm(`Approve and send this email to ${toEmail}?\n\nSubject: ${subject}\n\n${body}${footer}`)) return;
     setSending(true);
     setError(null);
 
@@ -136,7 +159,7 @@ export default function MessagesPage() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to_email: toEmail, subject, body }),
+        body: JSON.stringify({ to_email: toEmail, subject, body, ...(aiEmail ? { expected_email_signature: signature, expected_from_address: sender?.address } : {}) }),
       });
 
       if (!res.ok) {
@@ -147,6 +170,7 @@ export default function MessagesPage() {
       setToEmail("");
       setSubject("");
       setBody("");
+      setComposeGenerated(false);
       setComposeOpen(false);
       await loadMessages();
     } catch {
@@ -227,14 +251,14 @@ export default function MessagesPage() {
 
       <main className="mx-auto max-w-7xl px-2 py-4 sm:px-4 md:px-6">
         <nav aria-label="Message channels" className="mb-4 flex gap-2">
-          {(["email", "instagram"] as const).map((value) => <button key={value} type="button" aria-pressed={channel === value}
+          {((emailEnabled ? ["email", "instagram"] : ["email"]) as ('email' | 'instagram')[]).map((value) => <button key={value} type="button" aria-pressed={channel === value}
             onClick={() => setSearchParams((current) => { current.set("channel", value); return current; })}
             className={`min-h-11 rounded-full border px-5 py-2 text-sm ${channel === value ? "border-white/60 bg-white text-black" : "border-white/20 bg-white/5 text-white/80 hover:bg-white/10"}`}>
-            {value === "email" ? "Email" : "Instagram"}
+            {value === "email" ? emailEnabled ? "Email" : "Messages" : "Instagram"}
           </button>)}
         </nav>
-        {user && !authLoading && <ReplyDraftControls />}
-        {user && !authLoading && <InstagramInbox active={channel === "instagram"} />}
+        {user && !authLoading && emailEnabled && <ReplyDraftControls />}
+        {user && !authLoading && emailEnabled && <InstagramInbox active={channel === "instagram"} />}
         {channel === "email" && <section className="rounded-3xl border border-white/15 bg-white/10 p-3 backdrop-blur-xl sm:p-4 md:p-6">
           <div className="mb-4 flex items-center justify-between gap-2">
             <div>
@@ -248,6 +272,7 @@ export default function MessagesPage() {
             </span>
           </div>
 
+          {!emailEnabled && <p className="mb-4 text-sm text-white/70">Messages are delivered here on the platform to registered users.</p>}
           <div className="mb-4 flex flex-wrap justify-end gap-2">
             <button
               type="button"
@@ -259,28 +284,32 @@ export default function MessagesPage() {
               {composeOpen ? "Close" : "New"}
             </button>
             <button type="button" disabled={messagesLoading} onClick={() => void loadMessages()}
-              className="min-h-11 rounded-full border border-white/20 px-3 text-xs disabled:opacity-50">Refresh email</button>
-            <button
+              className="min-h-11 rounded-full border border-white/20 px-3 text-xs disabled:opacity-50">{emailEnabled ? 'Refresh email' : 'Refresh messages'}</button>
+            {emailEnabled && <button
               type="button"
               onClick={handleReclassifyMessages}
               disabled={reclassifying || messagesLoading}
               className="min-h-11 rounded-full border border-white/20 bg-black/30 px-3 py-2 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {reclassifying ? "Re-filtering..." : "Re-filter"}
-            </button>
-            <button
+            </button>}
+            {emailEnabled && <button
               type="button"
               onClick={() => setShowFiltered((current) => !current)}
               className="min-h-11 rounded-full border border-white/20 bg-black/30 px-3 py-2 text-xs text-white/80 transition hover:border-white/50 hover:bg-black/50"
             >
               {showFiltered ? "Hide filtered" : "Show filtered"}
-            </button>
+            </button>}
           </div>
 
           {composeOpen && (
             <form onSubmit={handleSendMessage} className="mb-4 grid gap-3 rounded-2xl border border-white/15 bg-black/40 p-3">
-              <ClientEmailInput value={toEmail} onChange={setToEmail} disabled={sending} />
-              <input
+              <p className="break-all text-xs text-white/70">From: {sender?.address || user?.email}</p>
+              {emailEnabled ? <ClientEmailInput value={toEmail} onChange={setToEmail} disabled={sending || composeBusy} />
+                : <label className="text-sm">To (platform user’s email)<input type="email" aria-label="To" required value={toEmail} onChange={event => setToEmail(event.target.value)} disabled={sending}
+                    className="mt-2 w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-base" /></label>}
+              {emailEnabled ? <NewEmailDraft recipient={toEmail} subject={subject} body={body} signature={signature} generated={composeGenerated} sending={sending}
+                onSubjectChange={setSubject} onBodyChange={setBody} onGeneratedChange={setComposeGenerated} onBusyChange={setComposeBusy} /> : <><input
                 value={subject}
                 onChange={(event) => setSubject(event.target.value)}
                 aria-label="Subject"
@@ -296,15 +325,15 @@ export default function MessagesPage() {
                 disabled={sending}
                 rows={5}
                 className="min-w-0 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-base md:text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
-              />
+              /></>}
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  disabled={sending}
+                  disabled={sending || composeBusy || !body.trim() || emailEnabled && (new TextEncoder().encode(body).byteLength > 12000 || composeGenerated && !subject.trim())}
                   className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white px-4 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                  Send
+                  {emailEnabled && composeGenerated ? 'Approve and send email' : 'Send'}
                 </button>
               </div>
             </form>
@@ -376,8 +405,9 @@ export default function MessagesPage() {
                   <>
                     <h3 className="mb-3 text-base font-semibold">{decodeEmailHeader(selected.subject) || "(No subject)"}</h3>
                     {thread && <EmailConversation thread={thread} selectedId={selectedId} />}
-                    {!selected.is_filtered && <ReplyDraftReview key={thread?.key || String(selected.id)} channel="email" sourceId={String(replyParentId)} onSent={() => { void loadMessages(); }} />}
+                    {canDraftReply && <ReplyDraftReview key={thread?.key || String(selected.id)} channel="email" sourceId={String(replyParentId)} emailSignature={signature} onSent={() => { void loadMessages(); }} />}
                     <form onSubmit={handleReply} className="mt-4 grid gap-3 border-t border-white/10 pt-4">
+                      <p className="break-all text-xs text-white/70">{replyByEmail ? `From: ${sender?.address || user?.email}` : `Delivered on the platform as ${user?.email}`}</p>
                       <textarea
                         value={replyDraft}
                         onChange={(event) => setReplyDrafts((current) => ({ ...current, [replyKey]: event.target.value }))}
@@ -388,6 +418,7 @@ export default function MessagesPage() {
                         rows={4}
                         className="min-w-0 rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-base md:text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                       />
+                      {replyByEmail && <EmailSignaturePreview signature={signature} body={replyDraft} />}
                       <div className="flex justify-end">
                         <button
                           type="submit"

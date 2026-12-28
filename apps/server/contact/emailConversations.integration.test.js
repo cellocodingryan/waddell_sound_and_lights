@@ -18,8 +18,9 @@ test('email webhook sync, UI history, draft invalidation, reply headers, origina
   await admin.query(`create schema ${schema}`);
   const db = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
   const ownerId = randomUUID();
-  const previous = { MASTER_USER_ID: process.env.MASTER_USER_ID, INBOUND_EMAIL_SECRET: process.env.INBOUND_EMAIL_SECRET };
+  const previous = { MASTER_USER_ID: process.env.MASTER_USER_ID, INBOUND_EMAIL_SECRET: process.env.INBOUND_EMAIL_SECRET, MAIL_FROM_ADDRESS: process.env.MAIL_FROM_ADDRESS };
   process.env.MASTER_USER_ID=ownerId; process.env.INBOUND_EMAIL_SECRET='test-secret';
+  process.env.MAIL_FROM_ADDRESS='ryan@waddellsoundandlights.com';
   t.mock.method(pool,'query',(...args)=>db.query(...args)); t.mock.method(pool,'connect',(...args)=>db.connect(...args));
   try {
     await db.query(await readFile(new URL('../schema.sql',import.meta.url),'utf8'));
@@ -82,6 +83,26 @@ test('email webhook sync, UI history, draft invalidation, reply headers, origina
     assert.equal((await store.byId(fresh.id)).status,'stale');
     const afterManual=await emailSnapshot(rootId,db);
     assert.equal(afterManual.incomingId,null); assert.equal(afterManual.messages.at(-1).direction,'sent');
+    const mailbox = await mailboxMessages(ownerId,db);
+    const manualMessage = mailbox.find(message=>message.id===manual.body.message.id);
+    assert.equal(manualMessage.from_email,'ryan@waddellsoundandlights.com');
+    assert.equal(manualMessage.email_from_header,'ryan@waddellsoundandlights.com');
+    assert.equal(afterManual.messages.at(-1).sender,'ryan@waddellsoundandlights.com');
+    assert.equal(mailbox.find(message=>message.id===externalId).from_email,'office@example.test','imported sent messages retain their actual sender');
+    assert.equal(mailbox.find(message=>message.id===newestId).from_email,'client@example.test');
+    await db.query('update messages set email_from_header=null where id=$1',[manualMessage.id]);
+    assert.equal((await mailboxMessages(ownerId,db)).find(message=>message.id===manualMessage.id).from_email,'ryan@waddellsoundandlights.com','legacy sent messages use the configured sender, not the login email');
+    // A reply to an older Mailtrap send can reference a provider-replaced ID.
+    const legacySentId=(await db.query(`insert into messages(from_user_id,to_user_id,subject,body,email_message_id,email_sent_at)
+      select $1,from_user_id,'test1','This is a test message.','<legacy-local@example.test>','2026-12-20T23:15:57Z'
+      from messages where id=$2 returning id`,[ownerId,rootId])).rows[0].id;
+    const legacyReplyId=await ingest({subject:'Re: test1',message_id:'<legacy-reply@example.test>',
+      in_reply_to:'<provider-replaced@example.test>',references:['<provider-replaced@example.test>'],sent_at:'2026-12-20T23:16:57Z'});
+    const recovered=buildEmailConversations(await mailboxMessages(ownerId,db),ownerId).find(thread=>thread.message_ids.includes(legacySentId));
+    assert.deepEqual(recovered.messages.map(message=>message.id),[legacySentId,legacyReplyId]);
+    assert.equal(recovered.messages[0].from_email,'ryan@waddellsoundandlights.com');
+    assert.equal(recovered.needs_reply,true);
+    assert.equal(recovered.history_incomplete,true);
     // Download includes untouched MIME content and enforces the same mailbox ownership.
     const original=response(); await originalEmail({params:{id:latestId},session:{user:{id:ownerId}}},original);
     assert.equal(original.code,200); assert.match(original.body.toString('utf8'),/Original MIME attachment bytes/); assert.equal(original.headers['Content-Type'],'message/rfc822');

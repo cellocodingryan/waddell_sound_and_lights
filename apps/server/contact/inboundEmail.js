@@ -4,6 +4,7 @@ import { createMessageFromEmail, createMessageToEmail } from './createMessage.js
 import { invalidateEmailDrafts, messageIds, singleAddress, withMailboxLock } from './emailConversations.js';
 import { logRequestError } from '../utils/logging.js';
 import { assessGarbageSpam } from './spamFilter.js';
+import { emailSender } from '../email/sender.js';
 
 function cleanHeader(value) { return typeof value === 'string' ? value.replace(/\r?\n[ \t]*/g, ' ').trim().slice(0, 4000) : null; }
 export async function inboundEmail(req, res) {
@@ -15,13 +16,14 @@ export async function inboundEmail(req, res) {
     const to = singleAddress(cleanHeader(payload.to_email));
     if (!ownerId || !from || !to || typeof payload.body !== 'string' || !payload.body.trim()) return res.status(400).json({ error: 'missing_required_fields' });
     const owner = (await pool.query('select email from users where id=$1', [ownerId])).rows[0];
-    const businessAddresses = [owner?.email, process.env.MAIL_FROM_ADDRESS, process.env.MailTrapSendEmail].filter(Boolean).map(singleAddress).filter(Boolean);
+    const businessAddresses = [owner?.email, emailSender().address, process.env.MailTrapSendEmail].filter(Boolean).map(singleAddress).filter(Boolean);
     const sent = payload.direction === 'sent';
     if (sent && !businessAddresses.includes(from)) return res.status(400).json({ error: 'sent_message_sender_must_be_business_mailbox' });
     const spam = sent ? { blocked: false, reasons: [] } : assessGarbageSpam({ fromEmail: from, fromName: payload.from_name, subject: payload.subject, body: payload.body });
     const timestamp = payload.sent_at ? Date.parse(payload.sent_at) : NaN;
     if (payload.raw_email_base64 != null && (typeof payload.raw_email_base64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(payload.raw_email_base64))) return res.status(400).json({ error: 'invalid_original_email' });
     const metadata = {
+      fromHeader: from,
       rawEmail: payload.raw_email_base64 ? Buffer.from(payload.raw_email_base64,'base64') : typeof payload.raw_email === 'string' ? Buffer.from(payload.raw_email,'utf8') : null,
       emailMessageId: messageIds(payload.message_id)[0] || null,
       inReplyTo: messageIds(payload.in_reply_to)[0] || null, references: messageIds(payload.references),

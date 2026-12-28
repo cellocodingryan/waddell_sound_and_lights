@@ -39,17 +39,20 @@ test("contract email → public signing → signed PDF in private show media", {
     await db.query(schemaSql);
     await db.query(schemaSql);
     const user = (await db.query("insert into users (email, first_name, last_name) values ('jane@example.test', 'Jane', 'Doe') returning id")).rows[0];
+    const sender = (await db.query("insert into users(email,email_signature) values('sender@example.test','Ryan Waddell\nWaddell Sound & Lights') returning id")).rows[0];
     const show = (await db.query("insert into shows (title, client_user_id) values ('Original event', $1) returning id", [user.id])).rows[0];
     await db.query("insert into show_clients (show_id, client_user_id) values ($1, $2)", [show.id, user.id]);
 
     async function emailContract() {
       const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
-      await sendShowDocument({ params: { id: show.id }, body: { type: "contract", recipient_id: user.id, show_line_costs: false }, query: {} }, res);
+      await sendShowDocument({ session: { user: sender }, params: { id: show.id }, body: { type: "contract", recipient_id: user.id, show_line_costs: false }, query: {} }, res);
       return res;
     }
     const sent = await emailContract();
     assert.equal(sent.statusCode, 200, JSON.stringify(sent.body));
     assert.equal(emails.length, 1);
+    assert.ok(emails[0].text.endsWith('Ryan Waddell\nWaddell Sound & Lights'));
+    assert.match(emails[0].html,/Waddell Sound &amp; Lights/);
     assert.equal(emails[0].attachments[0].contentType, "application/pdf");
     const token = emails[0].text.match(/https:\/\/example.test\/sign-contract\/([a-f0-9]{64})/)[1];
     assert.match(emails[0].html, new RegExp(`/sign-contract/${token}`));

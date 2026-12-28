@@ -24,6 +24,8 @@ alter table users
 alter table users
   add column if not exists company_name text;
 
+alter table users add column if not exists email_signature text not null default '';
+
 create table if not exists messages (
   id uuid primary key default gen_random_uuid(),
 
@@ -58,6 +60,10 @@ alter table messages add column if not exists email_provider text;
 alter table messages add column if not exists email_thread_id text;
 alter table messages add column if not exists email_sent_at timestamptz;
 alter table messages add column if not exists email_reply_to text;
+alter table messages add column if not exists email_from_header text;
+alter table messages add column if not exists delivery_channel text not null default 'email' check (delivery_channel in ('email','platform'));
+alter table messages add column if not exists reply_to_message_id uuid references messages(id) on delete set null;
+create index if not exists messages_reply_to_message_idx on messages(reply_to_message_id) where reply_to_message_id is not null;
 alter table messages add column if not exists email_to_header text;
 alter table messages add column if not exists email_cc_header text;
 create index if not exists messages_email_thread_idx on messages(email_provider,email_thread_id) where email_thread_id is not null;
