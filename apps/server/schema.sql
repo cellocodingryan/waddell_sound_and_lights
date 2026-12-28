@@ -1356,6 +1356,8 @@ create table if not exists applied_labor_bonuses (
   schedule_item_id uuid references show_schedule_items(id) on delete cascade,
   labor_entry_id uuid references show_labor_entries(id) on delete cascade,
   bonus_id uuid not null,
+  -- Migrated selections can reference a deleted definition. Preserve their ID;
+  -- NULL means unknown historical details, never a confirmed zero-value bonus.
   name text,
   amount_cents int check (amount_cents >= 0),
   is_applied boolean not null default true,
