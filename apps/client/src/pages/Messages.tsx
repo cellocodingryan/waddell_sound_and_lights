@@ -13,6 +13,7 @@ import ReplyDraftReview from "../components/messages/ReplyDraftReview";
 import InstagramInbox from "../components/messages/InstagramInbox";
 import EmailSignaturePreview from '../components/messages/EmailSignaturePreview';
 import NewEmailDraft from '../components/messages/NewEmailDraft';
+import { aiJobRequest } from '../components/messages/aiJobs';
 
 const API_BASE = "/api/email/messages";
 
@@ -37,6 +38,8 @@ export default function MessagesPage() {
   const [toEmail, setToEmail] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
+  const [savedComposeStatus, setSavedComposeStatus] = useState<string | null>(null);
+  const [composeJobId, setComposeJobId] = useState<string | null>(null);
   const [composeGenerated, setComposeGenerated] = useState(false);
   const [composeBusy, setComposeBusy] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -51,6 +54,16 @@ export default function MessagesPage() {
       navigate("/login", { replace: true });
     }
   }, [user, authLoading, navigate]);
+
+  useEffect(() => {
+    if (!user || !emailEnabled || composeOpen) return;
+    let cancelled = false;
+    const check = () => { void aiJobRequest('/latest?kind=compose').then(data => {
+      if (!cancelled) setSavedComposeStatus(data.job && !data.job.archived_at ? data.job.status : null);
+    }).catch(() => {}); };
+    check(); const timer = window.setInterval(check, 5000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [user, emailEnabled, composeOpen]);
 
   const loadMessages = useCallback(async (cancelled?: () => boolean) => {
     setMessagesLoading(true);
@@ -159,7 +172,7 @@ export default function MessagesPage() {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to_email: toEmail, subject, body, ...(aiEmail ? { expected_email_signature: signature, expected_from_address: sender?.address } : {}) }),
+        body: JSON.stringify({ to_email: toEmail, subject, body, ...(composeJobId ? { ai_job_id: composeJobId } : {}), ...(aiEmail ? { expected_email_signature: signature, expected_from_address: sender?.address } : {}) }),
       });
 
       if (!res.ok) {
@@ -171,6 +184,7 @@ export default function MessagesPage() {
       setSubject("");
       setBody("");
       setComposeGenerated(false);
+      setComposeJobId(null);
       setComposeOpen(false);
       await loadMessages();
     } catch {
@@ -302,6 +316,9 @@ export default function MessagesPage() {
             </button>}
           </div>
 
+          {!composeOpen && savedComposeStatus && emailEnabled && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-violet-300/30 p-3 text-sm">
+            <p role="status">Saved AI email draft · {savedComposeStatus}</p><button type="button" className="rounded-xl border border-white/20 px-3 py-2" onClick={() => setComposeOpen(true)}>Resume AI email draft</button>
+          </div>}
           {composeOpen && (
             <form onSubmit={handleSendMessage} className="mb-4 grid gap-3 rounded-2xl border border-white/15 bg-black/40 p-3">
               <p className="break-all text-xs text-white/70">From: {sender?.address || user?.email}</p>
@@ -309,7 +326,7 @@ export default function MessagesPage() {
                 : <label className="text-sm">To (platform user’s email)<input type="email" aria-label="To" required value={toEmail} onChange={event => setToEmail(event.target.value)} disabled={sending}
                     className="mt-2 w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-base" /></label>}
               {emailEnabled ? <NewEmailDraft recipient={toEmail} subject={subject} body={body} signature={signature} generated={composeGenerated} sending={sending}
-                onSubjectChange={setSubject} onBodyChange={setBody} onGeneratedChange={setComposeGenerated} onBusyChange={setComposeBusy} /> : <><input
+                onRecipientChange={setToEmail} onJobChange={setComposeJobId} onSubjectChange={setSubject} onBodyChange={setBody} onGeneratedChange={setComposeGenerated} onBusyChange={setComposeBusy} /> : <><input
                 value={subject}
                 onChange={(event) => setSubject(event.target.value)}
                 aria-label="Subject"

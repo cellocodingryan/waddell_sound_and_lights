@@ -106,6 +106,7 @@ export default function Nav() {
               >
                 Settings
               </Link>
+              <Link to="/expenses" className="whitespace-nowrap text-gray-200 hover:text-white" onClick={() => setOpen(false)}>Expenses</Link>
               <Link
                 to="/analytics"
                 className="whitespace-nowrap text-gray-200 hover:text-white"
@@ -184,6 +185,7 @@ export default function Nav() {
                 >
                   Settings
                 </Link>
+                <Link to="/expenses" className="rounded-xl px-3 py-2 text-gray-200 hover:text-white" onClick={() => setOpen(false)}>Expenses</Link>
                 <Link
                   to="/analytics"
                   className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
