@@ -31,3 +31,11 @@ test('public HTML canonicalizes aliases, scheme and hostname without altering AP
   assert.equal((await get('/packages', 'www.example.com', 'http')).headers.get('location'), 'https://example.com/packages');
   for (const route of ['/api/Private', '/sign-contract/Secret', '/unknown']) assert.equal((await get(route)).status, 404);
 });
+
+
+test('canonical middleware initializes in a dist-only production image', async t => {
+  const dist = await mkdtemp(path.join(os.tmpdir(), 'waddell-canonical-runtime-'));
+  t.after(() => rm(dist, { recursive: true, force: true }));
+  await writeFile(path.join(dist, 'sitemap.xml'), '<loc>https://example.com/</loc>');
+  assert.equal(typeof await createCanonicalMiddleware({ dist }), 'function');
+});

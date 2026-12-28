@@ -13,7 +13,11 @@ export function canonicalPath(pathname) {
 // Only known public pages participate; API URLs and private tokens are untouched.
 export async function createCanonicalMiddleware({ dist, siteUrl = 'https://waddellsoundandlights.com', production = false }) {
   const origin = new URL(siteUrl).origin;
-  const sitemap = await readFile(path.join(dist, '../public/sitemap.xml'), 'utf8');
+  // Runtime Docker images contain dist only; source checkouts can start before a build.
+  const sitemap = await readFile(path.join(dist, 'sitemap.xml'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return readFile(path.join(dist, '../public/sitemap.xml'), 'utf8');
+  });
   const publicPaths = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname));
   let template;
   return async (req, res, next) => {
