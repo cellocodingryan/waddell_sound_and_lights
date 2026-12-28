@@ -16,6 +16,12 @@ const approve = createApprovalGateway({ service: draftService, senders: draftSen
 const route = fn => async (req, res) => {
   try {
     if (req.params.id && !uuid.test(req.params.id)) throw fail(400, 'Invalid draft ID.');
+    if (req.method === 'GET' && (req.route?.path === '/' || req.route?.path === '/conversation')) {
+      const { rows } = await pool.query(`select to_regclass('reply_drafts') is not null
+        and to_regclass('reply_draft_events') is not null and to_regclass('inbound_email_events') is not null as ready`);
+      if (!rows[0]?.ready) return res.json({ available: false, enabled: false, drafts: [], pending_count: 0, draft: null,
+        error: 'Reply drafting needs database setup. Apply apps/server/schema.sql. Manual replies remain available.' });
+    }
     await fn(req, res);
   } catch (error) { res.status(error.status || 503).json({ error: error.status ? error.message : 'Reply drafting is unavailable. Manual replies are still available. Apply the database schema and check the model service.' }); }
 };
@@ -29,12 +35,12 @@ replyDraftRouter.get('/conversation', route(async (req, res) => {
   const { channel, source_id: sourceId, conversation_key: conversationKey } = req.query;
   if (typeof channel !== 'string' || !['email','instagram'].includes(channel)) throw fail(400, 'Choose a conversation.');
   if (channel !== 'email' && typeof conversationKey === 'string' && conversationKey.length < 1024) {
-    const row = await draftService.store.lock(channel, conversationKey, tx => tx.get());
+    const row = (await pool.query('select * from reply_drafts where channel=$1 and conversation_key=$2', [channel, conversationKey])).rows[0];
     return res.json({ draft: draftView(row), conversation_key: conversationKey });
   }
   if (typeof sourceId !== 'string') throw fail(400, 'Choose a conversation.');
   const snapshot = await draftService.snapshot(channel, sourceId);
-  const row = await draftService.store.lock(channel, snapshot.key, tx => tx.get());
+  const row = (await pool.query('select * from reply_drafts where channel=$1 and conversation_key=$2', [channel, snapshot.key])).rows[0];
   scheduleDraft(channel, sourceId);
   res.json({ draft: draftView(row), conversation_key: snapshot.key });
 }));
