@@ -1348,9 +1348,7 @@ create index if not exists show_schedule_items_labor_rate_idx
 
 /* docker exec -i waddell-sound-and-lights-db_dev-1 psql -U postgres -d wsl -f - < apps/server/schema.sql */
 
--- Labor billing history. Existing bonus selections are not migrated.
-alter table show_schedule_items drop column if exists selected_labor_bonus_ids;
-alter table show_labor_entries drop column if exists selected_labor_bonus_ids;
+-- Labor billing history. Preserve legacy selections before removing old columns.
 alter table labor_rates add column if not exists deleted_at timestamptz;
 
 create table if not exists applied_labor_bonuses (
@@ -1358,18 +1356,60 @@ create table if not exists applied_labor_bonuses (
   schedule_item_id uuid references show_schedule_items(id) on delete cascade,
   labor_entry_id uuid references show_labor_entries(id) on delete cascade,
   bonus_id uuid not null,
-  name text not null,
-  amount_cents int not null check (amount_cents >= 0),
+  -- Migrated selections can reference a deleted definition. Preserve their ID;
+  -- NULL means unknown historical details, never a confirmed zero-value bonus.
+  name text,
+  amount_cents int check (amount_cents >= 0),
   is_applied boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check (num_nonnulls(schedule_item_id, labor_entry_id) = 1)
 );
+alter table applied_labor_bonuses alter column name drop not null;
+alter table applied_labor_bonuses alter column amount_cents drop not null;
 
 create unique index if not exists applied_labor_bonuses_schedule_bonus_idx
   on applied_labor_bonuses(schedule_item_id, bonus_id) where schedule_item_id is not null;
 create unique index if not exists applied_labor_bonuses_actual_bonus_idx
   on applied_labor_bonuses(labor_entry_id, bonus_id) where labor_entry_id is not null;
+
+-- One-time import: all selections, including missing definitions, become table
+-- rows. Both old array formats are removed only after their rows are copied.
+do $$
+declare
+  owner_table text;
+  owner_column text;
+  rate_column text;
+  source_column text;
+begin
+  foreach owner_table in array array['show_schedule_items', 'show_labor_entries'] loop
+    owner_column := case when owner_table = 'show_schedule_items' then 'schedule_item_id' else 'labor_entry_id' end;
+    rate_column := case when owner_table = 'show_schedule_items' then 'labor_rate_id' else 'rate_id' end;
+    foreach source_column in array array['selected_labor_bonus_ids', 'legacy_labor_bonus_ids'] loop
+      if exists (select 1 from information_schema.columns
+        where table_schema = current_schema() and table_name = owner_table and column_name = source_column) then
+        execute format($migration$
+          insert into applied_labor_bonuses (%I, bonus_id, name, amount_cents)
+          select distinct owner.id, selected.bonus_id, b.name, b.amount_cents
+          from %I owner cross join lateral unnest(owner.%I) selected(bonus_id)
+          left join labor_rate_bonuses b on b.id = selected.bonus_id and b.labor_rate_id = owner.%I
+          where selected.bonus_id is not null
+          on conflict (%I, bonus_id) where %I is not null do nothing
+        $migration$, owner_column, owner_table, source_column, rate_column, owner_column, owner_column);
+        execute format('alter table %I drop column %I', owner_table, source_column);
+      end if;
+    end loop;
+    -- Restoring definitions can resolve unknown details directly in the table.
+    -- Existing names, amounts and enabled/disabled decisions are preserved.
+    execute format($recovery$
+      update applied_labor_bonuses ab set name = b.name, amount_cents = b.amount_cents, updated_at = now()
+      from %I owner, labor_rate_bonuses b
+      where ab.%I = owner.id and ab.bonus_id = b.id and b.labor_rate_id = owner.%I
+        and ab.name is null and ab.amount_cents is null
+    $recovery$, owner_table, owner_column, rate_column);
+  end loop;
+end;
+$$;
 
 create table if not exists show_labor_rates (
   show_id uuid not null references shows(id) on delete cascade,

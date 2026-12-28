@@ -196,27 +196,52 @@ test("persistent scheduled and actual labor bonuses", { skip: !connectionString 
       assert.equal(api.buildShowDocument(saved, "invoice").lines.filter((line) => line.kind === "labor_bonus").length, 0);
     });
 
-    await t.test("obsolete bonus columns are removed without importing their selections", async () => {
-      const { show, schedule, bonus, rate } = await fixture();
-      await db.query("delete from applied_labor_bonuses where schedule_item_id = $1", [schedule.id]);
+    await t.test("all legacy arrays migrate into bonus rows, including unknown details, and are removed", async () => {
+      const { show, schedule, bonus } = await fixture();
+      const missingId = randomUUID();
+      const saved = await update(show.id, { labor_entries: [actualFor(schedule)] });
+      const entry = saved.labor_entries[0];
+      await db.query("delete from applied_labor_bonuses where schedule_item_id = $1 or labor_entry_id = $2", [schedule.id, entry.id]);
       await db.query("alter table show_schedule_items add column selected_labor_bonus_ids uuid[]");
       await db.query("alter table show_labor_entries add column selected_labor_bonus_ids uuid[]");
-      await db.query("update show_schedule_items set selected_labor_bonus_ids = $2 where id = $1", [schedule.id, [bonus.id]]);
-      await db.query(schemaSql.slice(schemaSql.indexOf("-- Labor billing history.")));
+      await db.query("update show_schedule_items set selected_labor_bonus_ids = $2 where id = $1", [schedule.id, [bonus.id, missingId, bonus.id]]);
+      await db.query("update show_labor_entries set selected_labor_bonus_ids = $2 where id = $1", [entry.id, [bonus.id, missingId]]);
+      await db.query("alter table show_schedule_items add column legacy_labor_bonus_ids uuid[]");
+      await db.query("alter table show_labor_entries add column legacy_labor_bonus_ids uuid[]");
+      await db.query("update show_schedule_items set legacy_labor_bonus_ids=$2 where id=$1",[schedule.id,[bonus.id,missingId]]);
+      await db.query("update show_labor_entries set legacy_labor_bonus_ids=$2 where id=$1",[entry.id,[bonus.id,missingId]]);
+      const upgrade = schemaSql.slice(schemaSql.indexOf("-- Labor billing history."));
+      await db.query(upgrade);
+      await db.query(upgrade);
+      let recovered = ok(await invoke(api.getShow, {}, show.id)).show;
+      for (const item of [recovered.schedule_items[0], recovered.labor_entries[0]]) {
+        assert.equal(item.labor_bonuses.length, 2);
+        assert.equal(item.labor_bonuses[0].name, "On time");
+        assert.equal(item.labor_bonuses[0].amount_cents, 2500);
+        const unknown = item.labor_bonuses.find(row=>row.id===missingId);
+        assert.equal(unknown.name,null);
+        assert.equal(unknown.amount_cents,null);
+        assert.equal(unknown.is_applied,true);
+        assert.equal(Object.hasOwn(item,"unresolved_labor_bonus_ids"),false);
+        assert.equal(Object.hasOwn(item,"legacy_labor_bonus_ids"),false);
+        assert.equal(Object.hasOwn(item, "selected_labor_bonus_ids"), false);
+      }
+      await update(show.id, { schedule_items: [{ ...recovered.schedule_items[0], labor_bonuses: [] }] });
+      await db.query("update labor_rate_bonuses set amount_cents=9999 where id=$1", [bonus.id]);
+      await db.query(upgrade);
+      recovered = ok(await invoke(api.getShow, {}, show.id)).show;
+      assert.equal(recovered.schedule_items[0].labor_bonuses[0].amount_cents, 2500);
+      assert.equal(recovered.schedule_items[0].labor_bonuses[0].is_applied, false);
       assert.equal((await db.query(`select column_name from information_schema.columns
-        where table_schema = $1 and table_name in ('show_schedule_items', 'show_labor_entries')
-          and column_name = 'selected_labor_bonus_ids'`, [schema])).rowCount, 0);
-      assert.equal((await applied("schedule_item_id", schedule.id)).length, 0);
-      let saved = ok(await invoke(api.getShow, {}, show.id)).show;
-      assert.deepEqual(saved.schedule_items[0].labor_bonuses, []);
-      assert.equal(Object.hasOwn(saved.schedule_items[0], "selected_labor_bonus_ids"), false);
-      const edited = ok(await invoke(rates.updateLaborRate, { ...rate,
-        bonuses: [{ name: "Corrected bonus", amount_cents: 3000 }],
-      }, rate.id)).labor_rate;
-      assert.equal((await applied("schedule_item_id", schedule.id)).length, 0);
-      saved = await update(show.id, { schedule_items: [{ ...schedule, labor_bonuses: enabled(edited.bonuses[0].id) }] });
-      assert.equal(saved.schedule_items[0].labor_bonuses[0].amount_cents, 3000);
-      assert.notEqual(saved.schedule_items[0].labor_bonuses[0].id, bonus.id);
+        where table_schema=$1 and column_name in ('selected_labor_bonus_ids','legacy_labor_bonus_ids')`, [schema])).rowCount, 0);
+      await db.query("insert into labor_rate_bonuses(id,labor_rate_id,name,amount_cents) values($1,$2,'Recovered travel',3500)",[missingId,schedule.labor_rate_id]);
+      await db.query(upgrade);
+      recovered = ok(await invoke(api.getShow, {}, show.id)).show;
+      const resolved = recovered.schedule_items[0].labor_bonuses.find(row=>row.id===missingId);
+      assert.equal(resolved.name,'Recovered travel');
+      assert.equal(resolved.amount_cents,3500);
+      assert.equal(resolved.is_applied,false);
+      assert.equal(recovered.labor_entries[0].labor_bonuses.find(row=>row.id===missingId).is_applied,true);
     });
   } finally {
     await admin.query(`drop schema ${schema} cascade`);

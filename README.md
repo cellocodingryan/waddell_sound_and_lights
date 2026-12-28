@@ -121,9 +121,16 @@ npm --prefix apps/client test -- Analytics.spec.ts
 npm --prefix apps/client run build
 ```
 
-The existing schema-update command creates the labor history tables and removes
-the old bonus-ID columns without migrating their selections. Reselect bonuses on old shows manually to save
-their names and amounts in the new table.
+The schema update copies legacy selected bonuses with surviving definitions into saved
+name/amount snapshots before removing all old selection-array columns. Every
+selection becomes a row in `applied_labor_bonuses`, including deleted definitions
+whose names and amounts remain explicitly unknown. These rows appear as a warning
+on the show and are excluded from totals rather than assigned a fictitious zero price.
+Restore missing definitions (with their original IDs) from a verified backup and
+reapply the schema to recover them. Existing snapshots, including disabled bonuses,
+are never overwritten. If an earlier upgrade already dropped the selection columns,
+restore the selections from a pre-upgrade backup first; deleted data cannot be
+reconstructed from the current database. Verify historical amounts before billing.
 
 **Flat minimum only** uses the greater of scheduled and actual hours, rounds up
 to the next configured minimum, and caps at the highest minimum.

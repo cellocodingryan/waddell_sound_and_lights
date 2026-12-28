@@ -198,7 +198,7 @@ type LaborRateBonus = {
   amount_cents: number;
 };
 
-type AppliedLaborBonus = LaborRateBonus & { is_applied: boolean };
+type AppliedLaborBonus = { id: string; name: string | null; amount_cents: number | null; is_applied: boolean };
 
 function availableLaborBonuses(rate: LaborRate | undefined, applied: AppliedLaborBonus[] = []) {
   return Array.from(new Map([...(rate?.bonuses ?? []).map((bonus) => ({ ...bonus, is_applied: false })), ...applied].map((bonus) => [bonus.id, bonus])).values());
@@ -1277,7 +1277,7 @@ function laborCostForTimeRange(
   const overtimeDatePremium = isOvertimeDay(chainStartValue, rate) ? hours * 0.5 : 0;
   const selectedBonusTotalCents = appliedBonuses
     .filter((bonus) => bonus.is_applied)
-    .reduce((total, bonus) => total + bonus.amount_cents, 0);
+    .reduce((total, bonus) => total + (bonus.amount_cents ?? 0), 0);
 
   return Math.round(
     (hours + workedTimePremium + timeOfDayPremium + overtimeDatePremium) * rate.rate_cents
@@ -4909,14 +4909,18 @@ export default function ShowDetailPage() {
                       </label>
                     </div>
 
+                    {item.labor_bonuses.some(bonus => bonus.is_applied && bonus.amount_cents == null) && <p role="alert" className="mt-3 text-amber-200">
+                      Historical bonus details are missing for {item.labor_bonuses.filter(bonus => bonus.is_applied && bonus.amount_cents == null).length} selection(s). Totals exclude these amounts. Restore their definitions from a backup and reapply the schema, or verify and reselect the correct bonuses before billing.
+                    </p>}
+
                     {availableBonuses.length > 0 && (
                       <div className="mt-4 rounded-xl border border-white/15 bg-black/25 px-3 py-3">
                         <div className="text-sm font-medium text-white/80">Estimate bonuses</div>
                         <div className="mt-3 grid gap-2 sm:grid-cols-2">
                           {availableBonuses.map((bonus) => (
                             <label key={bonus.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white/75">
-                              <span>{bonus.name}</span>
-                              <span className="ml-auto text-white/55">{formatCurrencyFromCents(bonus.amount_cents)}</span>
+                              <span>{bonus.name ?? "Historical bonus details missing"}</span>
+                              <span className="ml-auto text-white/55">{bonus.amount_cents == null ? "Amount unknown" : formatCurrencyFromCents(bonus.amount_cents)}</span>
                               <input
                                 type="checkbox"
                                 checked={bonus.is_applied}
@@ -5066,14 +5070,18 @@ export default function ShowDetailPage() {
                         </div>
                       </div>
 
-                      {availableBonuses.length > 0 && (
+                      {entry.labor_bonuses.some(bonus => bonus.is_applied && bonus.amount_cents == null) && <p role="alert" className="mt-3 text-amber-200">
+                      Historical bonus details are missing for {entry.labor_bonuses.filter(bonus => bonus.is_applied && bonus.amount_cents == null).length} selection(s). Totals exclude these amounts. Restore their definitions from a backup and reapply the schema, or verify and reselect the correct bonuses before billing.
+                    </p>}
+
+                    {availableBonuses.length > 0 && (
                         <div className="mt-4">
                           <div className="text-sm font-medium text-white/80">Actual bonuses</div>
                           <div className="mt-2 grid gap-2 md:grid-cols-2">
                             {availableBonuses.map((bonus) => (
                               <label key={bonus.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white/75">
-                                <span>{bonus.name}</span>
-                                <span className="ml-auto text-white/55">{formatCurrencyFromCents(bonus.amount_cents)}</span>
+                                <span>{bonus.name ?? "Historical bonus details missing"}</span>
+                                <span className="ml-auto text-white/55">{bonus.amount_cents == null ? "Amount unknown" : formatCurrencyFromCents(bonus.amount_cents)}</span>
                                 <input
                                   type="checkbox"
                                   checked={bonus.is_applied}
