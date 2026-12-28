@@ -6,7 +6,7 @@ import path from "node:path";
 import { pool } from "../db/pool.js";
 import { createInstagramApi, createInstagramContainer, instagramConfig, validateInstagramPost, waitForInstagramContainer } from "./instagram.api.js";
 import { connectInstagram, disconnectInstagram, getInstagramConnection, getInstagramStatus, handleInstagramCallback, selectInstagramAccount } from "./instagram.connection.js";
-import { publishInstagramPost, runInstagramPublication, serveInstagramMedia } from "./instagram.publishing.js";
+import { publishInstagramPost, runInstagramPublication, serveInstagramMedia, cancelScheduledPublication } from "./instagram.publishing.js";
 
 const showId = "11111111-1111-4111-8111-111111111111";
 const postId = "22222222-2222-4222-8222-222222222222";
@@ -677,4 +677,53 @@ test("temporary media URL rejects invalid tokens and serves the approved selecte
   const revoked = response();
   await serveInstagramMedia({ params: { publicationId, mediaId }, query: { token } }, revoked);
   assert.equal(revoked.statusCode, 404);
+});
+
+
+test("scheduled publications remain queued without contacting Meta until due, including a restarted worker", async (t) => {
+  env(t);
+  const row = worker(t);
+  row.scheduled_at = new Date(Date.now() + 7 * 86400000).toISOString();
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("must not contact Meta early"); });
+  await runInstagramPublication(publicationId);
+  await runInstagramPublication(publicationId);
+  assert.equal(row.status, "queued");
+  assert.equal(fetch.mock.callCount(), 0);
+  row.scheduled_at = new Date(Date.now() - 1000).toISOString();
+  t.mock.method(globalThis, "fetch", async (url, options) => ({ ok: true, json: async () =>
+    String(url).includes("media_publish") ? { id: "200" } : options.method === "GET" ? { status_code: "FINISHED" } : { id: "100" } }));
+  await runInstagramPublication(publicationId);
+  assert.equal(row.status, "published");
+});
+
+test("invalid or past scheduled times are rejected before queueing", async (t) => {
+  t.mock.method(pool, "query", async () => { throw new Error("must not access DB"); });
+  for (const value of ["invalid", "2020-01-01T12:00:00Z", "2099-01-01T12:00", 123, {}]) {
+    const res = response();
+    await publishInstagramPost({ params: { id: showId, socialPostId: postId }, body: { scheduled_at: value } }, res);
+    assert.equal(res.statusCode, 400);
+  }
+  assert.equal(pool.query.mock.callCount(), 0);
+});
+
+test("cancellation uses the publication worker lock and only changes a queued scheduled post", async (t) => {
+  let available = true;
+  let queued = true;
+  const queries = [];
+  t.mock.method(pool, "connect", async () => ({ release() {}, async query(sql, args) {
+    queries.push(sql);
+    if (sql.includes("pg_try_advisory_lock")) return { rows: [{ locked: available }] };
+    if (sql.includes("pg_advisory_unlock")) return { rows: [] };
+    assert.match(sql, /status = 'queued' and scheduled_at is not null/);
+    assert.deepEqual(args, [publicationId, showId]);
+    return { rows: queued ? [{ id: publicationId, status: "cancelled" }] : [] };
+  } }));
+  const req = { params: { id: showId, publicationId } };
+  const cancelled = response(); await cancelScheduledPublication(req, cancelled);
+  assert.equal(cancelled.body.publication.status, "cancelled");
+  queued = false;
+  const started = response(); await cancelScheduledPublication(req, started); assert.equal(started.statusCode, 409);
+  available = false;
+  const locked = response(); await cancelScheduledPublication(req, locked); assert.equal(locked.statusCode, 409);
+  assert.equal(queries.filter(sql => sql.startsWith("update")).length, 2);
 });

@@ -12,7 +12,7 @@ const activeStatuses = ["queued", "preparing", "processing", "publishing"];
 const running = new Set();
 
 function publicationShape(row) {
-  return { id: row.id, social_post_id: row.social_post_id, status: row.status, error: row.error, media_id: row.instagram_media_id, published_at: row.published_at,
+  return { id: row.id, social_post_id: row.social_post_id, status: row.status, error: row.error, media_id: row.instagram_media_id, published_at: row.published_at, scheduled_at: row.scheduled_at || null,
     caption: row.snapshot?.post?.body || "", deleted_at: row.deleted_at || null, deletion_status: row.deletion_status || null, deletion_error: row.deletion_error || null };
 }
 
@@ -33,9 +33,18 @@ export async function publishInstagramPost(req, res) {
   const { id: showId, socialPostId } = req.params;
   if (!uuid.test(showId) || !uuid.test(socialPostId)) return res.status(400).json({ error: "Invalid show or post ID." });
   res.set("Cache-Control", "no-store");
+  let scheduledAt = null;
+  if (req.body?.scheduled_at != null) {
+    const value = req.body.scheduled_at;
+    if (typeof value !== "string" || !/T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+      || !Number.isFinite(Date.parse(value)) || Date.parse(value) <= Date.now()) {
+      return res.status(400).json({ error: "Choose a future date and time with a timezone." });
+    }
+    scheduledAt = new Date(value).toISOString();
+  }
   try {
     const previous = await pool.query("select * from instagram_publications where show_id = $1 and social_post_id = $2 and deleted_at is null", [showId, socialPostId]);
-    if (previous.rows[0] && previous.rows[0].status !== "failed") {
+    if (previous.rows[0] && !["failed", "cancelled"].includes(previous.rows[0].status)) {
       if (activeStatuses.includes(previous.rows[0].status)) launchPublication(previous.rows[0].id);
       return res.status(activeStatuses.includes(previous.rows[0].status) ? 202 : 200).json({ publication: publicationShape(previous.rows[0]) });
     }
@@ -56,13 +65,13 @@ export async function publishInstagramPost(req, res) {
     // No foreign key to the draft: saving marketing deletes and reinserts draft rows.
     // Keep each deleted publication as history, with at most one undeleted job per draft.
     const saved = await pool.query(`insert into instagram_publications
-      (show_id, social_post_id, snapshot, media_token, media_expires_at)
-      values ($1, $2, $3::jsonb, $4, now() + interval '24 hours')
+      (show_id, social_post_id, snapshot, media_token, media_expires_at, scheduled_at)
+      values ($1, $2, $3::jsonb, $4, coalesce($5::timestamptz, now()) + interval '24 hours', $5)
       on conflict (social_post_id) where deleted_at is null do update set status = 'queued', snapshot = excluded.snapshot,
-        media_token = excluded.media_token, media_expires_at = excluded.media_expires_at,
+        media_token = excluded.media_token, media_expires_at = excluded.media_expires_at, scheduled_at = excluded.scheduled_at,
         container_id = null, error = null, updated_at = now()
-      where instagram_publications.status = 'failed' and instagram_publications.show_id = excluded.show_id
-      returning *`, [showId, socialPostId, JSON.stringify(snapshot), crypto.randomBytes(32).toString("hex")]);
+      where instagram_publications.status in ('failed', 'cancelled') and instagram_publications.show_id = excluded.show_id
+      returning *`, [showId, socialPostId, JSON.stringify(snapshot), crypto.randomBytes(32).toString("hex"), scheduledAt]);
     const row = saved.rows[0] || (await pool.query("select * from instagram_publications where show_id = $1 and social_post_id = $2 and deleted_at is null", [showId, socialPostId])).rows[0];
     if (!row) return res.status(409).json({ error: "This post ID belongs to another show. Create a new social post." });
     if (activeStatuses.includes(row.status)) launchPublication(row.id);
@@ -116,7 +125,7 @@ export async function runInstagramPublication(id) {
     if (!locked) return;
     const selected = await client.query("select * from instagram_publications where id = $1", [id]);
     const row = selected.rows[0];
-    if (!row || !activeStatuses.includes(row.status)) return;
+    if (!row || !activeStatuses.includes(row.status) || (row.status === "queued" && row.scheduled_at && new Date(row.scheduled_at).getTime() > Date.now())) return;
     publishing = row.status === "publishing";
     const config = await getInstagramConnection(client);
     if (!config.configured || config.accountId !== row.snapshot.accountId || config.loginMethod !== row.snapshot.loginMethod) throw new Error("The Instagram connection changed or expired. Reconnect the original account.");
@@ -133,7 +142,7 @@ export async function runInstagramPublication(id) {
     const waitUntilReady = (container) => waitForInstagramContainer(container, api);
     let containerId = row.container_id;
     if (!containerId) {
-      await client.query("update instagram_publications set status = 'preparing', updated_at = now() where id = $1", [id]);
+      await client.query("update instagram_publications set status = 'preparing', media_expires_at = now() + interval '24 hours', updated_at = now() where id = $1", [id]);
       containerId = await createInstagramContainer({
         ...row.snapshot, api, accountId: config.accountId, waitUntilReady,
         mediaUrl: (mediaId) => `${row.snapshot.publicOrigin}/api/instagram/media/${id}/${mediaId}?token=${row.media_token}`,
@@ -168,7 +177,7 @@ export async function runInstagramPublication(id) {
 export function startInstagramPublishingSchedule() {
   async function recover() {
     try {
-      const result = await pool.query("select id from instagram_publications where status = any($1::text[]) order by created_at limit 20", [activeStatuses]);
+      const result = await pool.query("select id from instagram_publications where status = any($1::text[]) and (status <> 'queued' or scheduled_at is null or scheduled_at <= now()) order by coalesce(scheduled_at, created_at) limit 20", [activeStatuses]);
       for (const row of result.rows) launchPublication(row.id);
     } catch (error) {
       // Older installations can start without the optional integration's new tables.
@@ -178,4 +187,32 @@ export function startInstagramPublishingSchedule() {
   void recover();
   const timer = setInterval(() => void recover(), 60_000);
   timer.unref();
+}
+
+export async function cancelScheduledPublication(req, res) {
+  const { id: showId, publicationId } = req.params;
+  if (!uuid.test(showId) || !uuid.test(publicationId)) return res.status(400).json({ error: "Invalid show or publication ID." });
+  res.set("Cache-Control", "no-store");
+  let client;
+  let locked = false;
+  try {
+    client = await pool.connect();
+    locked = Boolean((await client.query("select pg_try_advisory_lock(hashtext($1)) as locked", [`instagram:${publicationId}`])).rows[0].locked);
+    if (!locked) return res.status(409).json({ error: "Publishing has already started. Refresh the status." });
+    const result = await client.query(`update instagram_publications set status = 'cancelled', error = null, updated_at = now()
+      where id = $1 and show_id = $2 and status = 'queued' and scheduled_at is not null returning *`, [publicationId, showId]);
+    if (!result.rows[0]) return res.status(409).json({ error: "This post is no longer scheduled. Refresh the status." });
+    return res.json({ publication: publicationShape(result.rows[0]) });
+  } catch (error) {
+    logRequestError(req, error, "Cancelling scheduled Instagram publication failed");
+    return res.status(500).json({ error: "Could not cancel the scheduled post. Refresh its status before retrying." });
+  } finally {
+    if (client) {
+      if (locked) {
+        try { await client.query("select pg_advisory_unlock(hashtext($1))", [`instagram:${publicationId}`]); }
+        catch { client.release(true); return; }
+      }
+      client.release();
+    }
+  }
 }

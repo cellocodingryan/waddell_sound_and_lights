@@ -296,3 +296,17 @@ its own schema.
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).
+
+### Scheduled Instagram posts
+
+Choose a future local date and time beside **Publish to Instagram** to schedule a
+post. The server stores that instant in UTC with a snapshot of the caption and
+approved media. You can leave the page or restart the server; due work resumes on
+startup and is checked every minute. Publication can take additional processing
+time at Meta. Later marketing edits do not alter a scheduled snapshot.
+
+Use **Cancel scheduled post** before processing starts, then schedule again to
+change its time or content. Scheduled posts also appear in the show's publication
+history if their draft was removed. Media approval, show availability, and the
+connected account are rechecked before publishing. Apply the shared schema before
+deploying to add `instagram_publications.scheduled_at` and cancellation support.

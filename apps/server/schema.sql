@@ -1435,6 +1435,14 @@ create index if not exists instagram_publications_show_idx on instagram_publicat
 create index if not exists instagram_publications_active_idx on instagram_publications(created_at)
   where status in ('queued', 'preparing', 'processing', 'publishing');
 
+-- Persistent scheduled jobs are claimed only once their requested time arrives.
+alter table instagram_publications add column if not exists scheduled_at timestamptz;
+alter table instagram_publications drop constraint if exists instagram_publications_status_check;
+alter table instagram_publications add constraint instagram_publications_status_check
+  check (status in ('queued', 'preparing', 'processing', 'publishing', 'published', 'failed', 'unknown', 'cancelled'));
+create index if not exists instagram_publications_scheduled_idx on instagram_publications(scheduled_at)
+  where status = 'queued';
+
 alter table instagram_publications add column if not exists deleted_at timestamptz;
 alter table instagram_publications add column if not exists deletion_status text
   check (deletion_status in ('failed', 'unknown', 'deleted'));
