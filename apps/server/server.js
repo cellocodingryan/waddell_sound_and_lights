@@ -6,6 +6,7 @@ import cors from "cors";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "./db/pool.js";
+import { createCanonicalMiddleware } from './seo/canonical.js';
 import { authRouter } from "./auth/auth.routes.js";
 import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
@@ -37,6 +38,10 @@ import {
   logRequestError,
   requestLoggingMiddleware,
 } from "./utils/logging.js";
+import { privateIndexing } from './seo/indexing.js';
+import { expensesRouter } from "./expenses/expenses.routes.js";
+import { aiJobRouter } from "./reply-drafts/jobRoutes.js";
+import { startEmailAiJobs } from "./reply-drafts/jobs.js";
 const app = express();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -99,6 +104,8 @@ process.on("unhandledRejection", (reason) => {
 
 app.set("trust proxy", 1);
 
+app.use(privateIndexing);
+
 // security + parsers
 app.use(helmet({
   contentSecurityPolicy: false,
@@ -133,6 +140,7 @@ app.use(cors({
 }));
 app.use(requestLoggingMiddleware);
 app.use(recordBotPageView);
+app.use("/api/email/inbound", express.json({ limit: "20mb" }));
 app.use(express.json()); // parses application/json
 app.use(express.urlencoded({ extended: true })); // parses x-www-form-urlencoded
 
@@ -158,7 +166,8 @@ app.use(
 );
 
 
-app.use(express.static('../client/dist'));
+// Public page redirects and canonical HTML must run before static index.html.
+app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 // routes
 app.use("/api/auth", authRouter);
@@ -178,8 +187,10 @@ app.use("/api/venues", venuesRouter);
 app.use("/api/packages", packagesRouter);
 app.use("/api/google-calendar", googleCalendarRouter);
 app.use("/api/instagram", instagramRouter);
+app.use("/api/email-ai-jobs", aiJobRouter);
 app.use("/api/reply-drafts", replyDraftRouter);
 app.use("/api/analytics", analyticsRouter);
+app.use("/api/expenses", expensesRouter);
 app.use("/api/marketing", marketingRouter);
 app.get("/__analytics/honeypot", recordHoneypotHit);
 
@@ -270,6 +281,7 @@ async function startServer() {
   });
   startMediaUploadCleanupSchedule();
   startInstagramPublishingSchedule();
+  startEmailAiJobs();
   void recoverEmailDrafts();
 }
 

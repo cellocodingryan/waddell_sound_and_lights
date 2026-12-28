@@ -1,5 +1,6 @@
 import addressparser from "nodemailer/lib/addressparser/index.js";
-import { defaultSender, mailTransport } from "./mailtrapClient.js";
+import { mailTransport } from "./mailtrapClient.js";
+import { emailSender } from "./sender.js";
 
 function normalizeRecipients(recipients, seen) {
   const entries = Array.isArray(recipients) ? recipients : [recipients];
@@ -26,7 +27,7 @@ export async function sendEmail({
   html,
   attachments,
   category,
-  from = defaultSender,
+  from = emailSender(),
   messageId,
   inReplyTo,
   references,
@@ -46,6 +47,13 @@ export async function sendEmail({
   if (!toRecipients.length) throw new Error("A recipient email address is required.");
   const bccRecipients = bcc ? normalizeRecipients(bcc, seen) : [];
 
+  // Mailtrap's API transport ignores Nodemailer's top-level threading options.
+  // Include explicit headers so the delivered IDs match the stored conversation.
+  const headers = {};
+  if (messageId) headers["Message-ID"] = messageId;
+  if (inReplyTo) headers["In-Reply-To"] = inReplyTo;
+  if (references?.length) headers.References = Array.isArray(references) ? references.join(" ") : references;
+
   return mailTransport.sendMail({
     from,
     to: toRecipients,
@@ -58,5 +66,6 @@ export async function sendEmail({
     messageId,
     inReplyTo,
     references,
+    headers,
   });
 }

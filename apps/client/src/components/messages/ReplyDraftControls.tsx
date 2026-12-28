@@ -6,16 +6,20 @@ export default function ReplyDraftControls() {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let cancelled = false;
+    let failures = 0;
+    let timer: number;
     const load = async () => {
       try {
         const res = await fetch('/api/reply-drafts', { credentials: 'include' });
         const data = await res.json();
         if (!res.ok || typeof data.pending_count !== 'number' || typeof data.enabled !== 'boolean') throw new Error(data.error || 'Reply drafting unavailable.');
-        if (!cancelled) { setState(data); setError(''); }
-      } catch (err) { if (!cancelled) setError(err instanceof Error ? err.message : 'Reply drafting unavailable.'); }
+        if (!cancelled) { setState(data.available === false ? null : data); setError(data.available === false ? data.error : ''); }
+        failures = data.available === false ? 3 : 0;
+      } catch (err) { failures += 1; if (!cancelled) setError(err instanceof Error ? err.message : 'Reply drafting unavailable.'); }
+      finally { if (!cancelled) timer = window.setTimeout(() => void load(), Math.min(60000, 10000 * 2 ** failures)); }
     };
-    void load(); const timer = window.setInterval(() => { void load(); }, 10000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    void load();
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, []);
   async function toggle() {
     if (!state) return;

@@ -9,7 +9,7 @@ export function appliedBonusSelect(ownerColumn, ownerId) {
 }
 
 export function rateWithAppliedBonuses(rate, item) {
-  return rate ? { ...rate, bonuses: (item.labor_bonuses ?? []).filter((bonus) => bonus.is_applied) } : rate;
+  return rate ? { ...rate, bonuses: (item.labor_bonuses ?? []).filter((bonus) => bonus.is_applied && bonus.name != null && bonus.amount_cents != null) } : rate;
 }
 
 export class InvalidLaborBonusError extends Error {

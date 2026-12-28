@@ -6,12 +6,12 @@ export function dateOnly(value) {
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
 }
 
-export function normalizeOverhead(body = {}) {
+export function normalizeOverhead(body = {}, categories = overheadCategories) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const date = body.incurred_on;
   const parsed = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
-  if (!name || name.length > 200 || !overheadCategories.includes(body.category)
+  if (!name || name.length > 200 || !categories.includes(body.category)
     || !Number.isInteger(body.amount_cents) || body.amount_cents <= 0 || body.amount_cents > 2147483647
     || !parsed || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return null;
   return { name, category: body.category, amount_cents: body.amount_cents, incurred_on: date };

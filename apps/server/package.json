@@ -10,6 +10,7 @@
     "reclassify-messages": "node contact/reclassifyMessages.js",
     "send-test-email": "node email/sendTestEmail.js",
     "test:labor": "node --test --test-concurrency=1 labor-rates/*.test.js",
+    "test:email": "node --test --test-concurrency=1 contact/*.test.js",
     "test:instagram": "node --test --test-concurrency=1 instagram/*.test.js",
     "test:reply-drafts": "node --test --test-concurrency=1 reply-drafts/*.test.js"
   },
@@ -26,6 +27,8 @@
     "express-rate-limit": "^7.3.1",
     "express-session": "^1.17.3",
     "helmet": "^7.0.0",
+    "linkedom": "0.18.12",
+    "mailparser": "3.15.15",
     "mailtrap": "^3.4.0",
     "multer": "^2.1.1",
     "nodemailer": "^6.10.1",

@@ -1,13 +1,15 @@
+import { mailboxLockKey } from '../contact/emailConversations.js';
 import { pool } from '../db/pool.js';
 export function createDraftStore(db = pool) {
   return {
     async lock(channel, key, run) {
       const client = await db.connect();
+      const lockKey = channel === 'email' ? mailboxLockKey(process.env.MASTER_USER_ID) : `reply-draft:${channel}:${key}`;
       let locked = false;
       let broken = false;
       try {
         // Same session lock for generation, edits, dismissals, and approved sends.
-        await client.query('select pg_advisory_lock(hashtext($1))', [`reply-draft:${channel}:${key}`]);
+        await client.query('select pg_advisory_lock(hashtext($1))', [lockKey]);
         locked = true;
         const store = {
           db: client,
@@ -25,7 +27,7 @@ export function createDraftStore(db = pool) {
         };
         return await run(store);
       } finally {
-        if (locked) try { await client.query('select pg_advisory_unlock(hashtext($1))', [`reply-draft:${channel}:${key}`]); } catch { broken = true; }
+        if (locked) try { await client.query('select pg_advisory_unlock(hashtext($1))', [lockKey]); } catch { broken = true; }
         client.release(broken);
       }
     },

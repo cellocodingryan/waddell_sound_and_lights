@@ -33,6 +33,7 @@ const MediaMarketing = lazy(() => import('./pages/MediaMarketing.tsx'));
 const MediaMarketingShow = lazy(() => import('./pages/MediaMarketingShow.tsx'));
 const AddQuote = lazy(() => import('./pages/AddQuote.tsx'));
 const Settings = lazy(() => import('./pages/Settings.tsx'));
+const Expenses = lazy(() => import('./pages/Expenses.tsx'));
 const Analytics = lazy(() => import('./pages/Analytics.tsx'));
 
 function withSuspense(element: ReactNode) {
@@ -88,6 +89,7 @@ const router = createBrowserRouter([
       { path: 'shows/:id', element: withSuspense(<ShowDetail />) },
       { path: 'shows/:id/document', element: withSuspense(<ShowDocument />) },
       { path: 'settings', element: withSuspense(<Settings />) },
+      { path: 'expenses', element: withSuspense(<Expenses />) },
       { path: 'analytics', element: withSuspense(<Analytics />) },
       { path: 'Packages', element: <Navigate to="/packages" replace /> },
       { path: 'About', element: <Navigate to="/about" replace /> },

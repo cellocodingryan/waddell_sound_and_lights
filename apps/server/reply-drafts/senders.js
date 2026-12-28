@@ -3,20 +3,26 @@ import { getInstagramConnection } from '../instagram/instagram.connection.js';
 import { getInstagramMessagingConnection } from '../instagram/instagram.messaging.js';
 import { createInstagramApi } from '../instagram/instagram.api.js';
 import { fail } from './service.js';
+import { isBusinessAdmin } from '../auth/requireBusinessAdmin.js';
+import { withEmailSignature } from '../settings/emailSettings.js';
+import { emailSender } from '../email/sender.js';
 export function createDraftSenders({ loadEmail = () => import('../email/sendEmail.js'), recordEmail = createMessageToEmail,
   getConnection = getInstagramConnection, messagingConnection = getInstagramMessagingConnection, makeApi = createInstagramApi } = {}) {
 return {
   email: {
     async prepare(snapshot, draft, { db } = {}) {
+      if (!isBusinessAdmin({ id: snapshot.ownerId })) throw fail(403, 'Email delivery is restricted to the business administrator.');
       const { sendEmail } = await loadEmail();
       const domain = process.env.MAIL_MESSAGE_ID_DOMAIN || 'waddellsoundandlights.com';
       const messageId = `<draft-${draft.id}-${draft.revision}@${domain}>`;
       return async () => {
+        if (!isBusinessAdmin({ id: snapshot.ownerId })) throw fail(403, 'Email delivery is restricted to the business administrator.');
+        const text = withEmailSignature(draft.body, snapshot.emailSignature);
         // SMTP has no reliable delivery-status query here. Lost responses remain unknown.
-        const accepted = await sendEmail({ to: snapshot.recipient, subject: snapshot.subject, text: draft.body,
-          messageId, inReplyTo: snapshot.emailMessageId || undefined, references: snapshot.emailMessageId || undefined });
+        const accepted = await sendEmail({ to: snapshot.recipient, subject: snapshot.subject, text, from: emailSender(),
+          messageId, inReplyTo: snapshot.emailMessageId || undefined, references: snapshot.references?.join(' ') || snapshot.emailMessageId || undefined });
         if (accepted?.success !== true || !Array.isArray(accepted.message_ids) || !accepted.message_ids[0]) throw new Error('unconfirmed_delivery');
-        await recordEmail(snapshot.ownerId, snapshot.recipient, null, snapshot.subject, draft.body, { emailMessageId: messageId, db });
+        await recordEmail(snapshot.ownerId, snapshot.recipient, null, snapshot.subject, text, { emailMessageId: messageId, parentId: snapshot.incomingId, fromHeader: emailSender().address, inReplyTo: snapshot.emailMessageId, references: snapshot.references || [snapshot.emailMessageId].filter(Boolean), provider: snapshot.provider, threadId: snapshot.threadId, db });
         return { messageId: accepted.message_ids[0] };
       };
     },
