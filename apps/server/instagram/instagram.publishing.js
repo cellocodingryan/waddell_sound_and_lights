@@ -6,6 +6,7 @@ import { logRequestError, logProcessError } from "../utils/logging.js";
 import { getInstagramConnection } from "./instagram.connection.js";
 import { getInstagramDeletionConnection } from "./instagram.deletion.js";
 import { createInstagramApi, createInstagramContainer, validateInstagramPost, waitForInstagramContainer } from "./instagram.api.js";
+import { claimAutoPublication } from './instagram.autoSchedule.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const activeStatuses = ["queued", "preparing", "processing", "publishing"];
@@ -13,7 +14,7 @@ const running = new Set();
 
 function publicationShape(row) {
   return { id: row.id, social_post_id: row.social_post_id, status: row.status, error: row.error, media_id: row.instagram_media_id, published_at: row.published_at, scheduled_at: row.scheduled_at || null,
-    caption: row.snapshot?.post?.body || "", deleted_at: row.deleted_at || null, deletion_status: row.deletion_status || null, deletion_error: row.deletion_error || null };
+    auto_scheduled: Boolean(row.auto_scheduled), caption: row.snapshot?.post?.body || "", deleted_at: row.deleted_at || null, deletion_status: row.deletion_status || null, deletion_error: row.deletion_error || null };
 }
 
 export async function listInstagramPublications(req, res) {
@@ -69,7 +70,7 @@ export async function publishInstagramPost(req, res) {
       values ($1, $2, $3::jsonb, $4, coalesce($5::timestamptz, now()) + interval '24 hours', $5)
       on conflict (social_post_id) where deleted_at is null do update set status = 'queued', snapshot = excluded.snapshot,
         media_token = excluded.media_token, media_expires_at = excluded.media_expires_at, scheduled_at = excluded.scheduled_at,
-        container_id = null, error = null, updated_at = now()
+        auto_scheduled = false, container_id = null, error = null, updated_at = now()
       where instagram_publications.status in ('failed', 'cancelled') and instagram_publications.show_id = excluded.show_id
       returning *`, [showId, socialPostId, JSON.stringify(snapshot), crypto.randomBytes(32).toString("hex"), scheduledAt]);
     const row = saved.rows[0] || (await pool.query("select * from instagram_publications where show_id = $1 and social_post_id = $2 and deleted_at is null", [showId, socialPostId])).rows[0];
@@ -124,8 +125,13 @@ export async function runInstagramPublication(id) {
     locked = Boolean(lock.rows[0].locked);
     if (!locked) return;
     const selected = await client.query("select * from instagram_publications where id = $1", [id]);
-    const row = selected.rows[0];
+    let row = selected.rows[0];
     if (!row || !activeStatuses.includes(row.status) || (row.status === "queued" && row.scheduled_at && new Date(row.scheduled_at).getTime() > Date.now())) return;
+    if (row.auto_scheduled && row.status === 'queued') {
+      // Atomic claim rechecks pause and rescheduling after any concurrent Settings save.
+      row = await claimAutoPublication(client, id);
+      if (!row) return;
+    }
     publishing = row.status === "publishing";
     const config = await getInstagramConnection(client);
     if (!config.configured || config.accountId !== row.snapshot.accountId || config.loginMethod !== row.snapshot.loginMethod) throw new Error("The Instagram connection changed or expired. Reconnect the original account.");
@@ -138,6 +144,10 @@ export async function runInstagramPublication(id) {
       await client.query(`update instagram_publications set status = $2, published_at = case when $2 = 'published' then now() else null end,
         error = $3, updated_at = now() where id = $1`, [id, published ? "published" : "unknown", published ? null : "Instagram's response was interrupted. Check the account directly before creating another post."]);
       return;
+    }
+    if (row.auto_scheduled) {
+      const available = await client.query("select id from shows where id = $1 and deleted_at is null and status <> 'CANCELLED'", [row.show_id]);
+      if (!available.rows[0]) throw new Error('This show was deleted or cancelled after it was marked ready.');
     }
     const waitUntilReady = (container) => waitForInstagramContainer(container, api);
     let containerId = row.container_id;
@@ -152,7 +162,8 @@ export async function runInstagramPublication(id) {
     await waitUntilReady(containerId);
     // Recheck approval immediately before the irreversible API call.
     const approved = await client.query(`select mu.id from media_uploads mu join shows s on s.id = mu.show_id
-      where mu.show_id = $1 and mu.id = any($2::uuid[]) and mu.is_social_approved = true and s.deleted_at is null`, [row.show_id, row.snapshot.media.map((item) => item.id)]);
+      where mu.show_id = $1 and mu.id = any($2::uuid[]) and mu.is_social_approved = true and s.deleted_at is null
+        and ($3::boolean = false or s.status <> 'CANCELLED')`, [row.show_id, row.snapshot.media.map((item) => item.id), Boolean(row.auto_scheduled)]);
     if (approved.rows.length !== row.snapshot.media.length) throw new Error("Selected media is no longer approved for social media, or the show was deleted.");
     const currentConnection = await getInstagramConnection(client);
     if (!currentConnection.configured || currentConnection.accountId !== config.accountId || currentConnection.loginMethod !== config.loginMethod) throw new Error("The Instagram account was disconnected or changed before publishing.");
@@ -177,7 +188,10 @@ export async function runInstagramPublication(id) {
 export function startInstagramPublishingSchedule() {
   async function recover() {
     try {
-      const result = await pool.query("select id from instagram_publications where status = any($1::text[]) and (status <> 'queued' or scheduled_at is null or scheduled_at <= now()) order by coalesce(scheduled_at, created_at) limit 20", [activeStatuses]);
+      const result = await pool.query(`select id from instagram_publications where status = any($1::text[])
+        and (status <> 'queued' or scheduled_at is null or scheduled_at <= now())
+        and (not auto_scheduled or status <> 'queued' or exists (select 1 from instagram_auto_schedule where id = 1 and enabled))
+        order by coalesce(scheduled_at, created_at), created_at, id limit 20`, [activeStatuses]);
       for (const row of result.rows) launchPublication(row.id);
     } catch (error) {
       // Older installations can start without the optional integration's new tables.

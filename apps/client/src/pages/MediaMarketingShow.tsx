@@ -5,6 +5,7 @@ import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
 import InstagramPublishButton from "../components/InstagramPublishButton";
+import ShowSocialQueue from '../components/ShowSocialQueue';
 import InstagramPublishedPosts from "../components/InstagramPublishedPosts";
 
 type Tab = "media" | "marketing";
@@ -1189,6 +1190,8 @@ export default function MediaMarketingShow() {
                       </article>
                     ); })}
                   </fieldset>
+                  {id && <ShowSocialQueue showId={id} busy={marketingBusy} refreshKey={instagramRefresh}
+                    onSave={async () => Boolean(await saveMarketing(false, true))} onChanged={() => setInstagramRefresh(current => current + 1)} />}
                   {id && <InstagramPublishedPosts showId={id} refreshKey={instagramRefresh} onDeleted={() => setInstagramRefresh((current) => current + 1)} />}
                 </div>
               </section>

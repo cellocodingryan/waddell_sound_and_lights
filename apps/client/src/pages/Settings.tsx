@@ -36,6 +36,7 @@ import CompressionSettings from "../components/CompressionSettings";
 import EmailSignatureSettings from '../components/EmailSignatureSettings';
 import ReplyDraftControls from "../components/messages/ReplyDraftControls";
 import InstagramIntegration from "../components/InstagramIntegration";
+import SocialScheduleSettings from '../components/SocialScheduleSettings';
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
 import { findContainerStockConflict, findInventoryStockConflicts, resolveShowInventory, type ContainerStockConflict, type InventoryRelation, type InventoryStockConflict } from "../utils/inventory";
 
@@ -3064,6 +3065,7 @@ export default function SettingsPage() {
           </div>
 
           <InstagramIntegration />
+          <SocialScheduleSettings />
           <ReplyDraftControls />
 
           <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_16rem]">
