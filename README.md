@@ -296,3 +296,20 @@ its own schema.
 ## License
 
 This project is licensed under AGPL-3.0-or-later. See [LICENSE](LICENSE).
+
+## Expenses and overhead receipts
+
+Open **Expenses → Overhead** (`/expenses`) to add or edit individual purchases,
+assign categories, and attach or replace one PDF receipt per expense (up to 15 MB).
+The page includes year/category filters and the same overhead records used by
+Business analytics. **Show expenses** links to each show's existing cost editor.
+
+Categories can be added, renamed, and deleted. Reassign expenses before deleting
+a category they use. Existing overhead records and category names are preserved
+when applying the shared schema, and deleted categories stay deleted on later
+schema updates. Receipts require a login, are downloaded as attachments, and are
+stored in PostgreSQL with cascading deletion and ordinary database backups.
+
+Apply `apps/server/schema.sql` before deploying. Run the database regressions with
+`EXPENSES_TEST_DATABASE_URL=postgresql://user:password@localhost/expenses_test node --test apps/server/expenses/*.test.js`.
+The test requires a separate database named `expenses_test` and removes its schema.

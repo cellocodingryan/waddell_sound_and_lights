@@ -37,6 +37,7 @@ import {
   logRequestError,
   requestLoggingMiddleware,
 } from "./utils/logging.js";
+import { expensesRouter } from "./expenses/expenses.routes.js";
 const app = express();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -181,6 +182,7 @@ app.use("/api/google-calendar", googleCalendarRouter);
 app.use("/api/instagram", instagramRouter);
 app.use("/api/reply-drafts", replyDraftRouter);
 app.use("/api/analytics", analyticsRouter);
+app.use("/api/expenses", expensesRouter);
 app.use("/api/marketing", marketingRouter);
 app.get("/__analytics/honeypot", recordHoneypotHit);
 
