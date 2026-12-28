@@ -7,6 +7,7 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "./db/pool.js";
 import { createCanonicalMiddleware } from './seo/canonical.js';
+import { createSpaFallback } from './seo/spaFallback.js';
 import { authRouter } from "./auth/auth.routes.js";
 import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
@@ -210,9 +211,7 @@ app.use("/api", (_req, res) => {
   res.status(404).json({ error: "api_not_found", message: "This API endpoint is not available." });
 });
 
-app.get('/{*splat}', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'client/dist', 'index.html'));
-});
+app.use(await createSpaFallback({ dist }));
 
 function isRequestAbortError(req, err) {
   const message = String(err?.message || "").toLowerCase();

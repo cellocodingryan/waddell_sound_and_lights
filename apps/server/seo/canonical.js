@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const aliases = new Map([['/requestquote', '/request-quote'], ['/quote', '/request-quote'], ['/index.html', '/']]);
+const aliases = new Map([['/requestquote', '/request-quote'], ['/quote', '/request-quote'], ['/index.html', '/'], ['/index.php', '/']]);
 const escapeHtml = value => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 export function canonicalPath(pathname) {
@@ -11,14 +11,18 @@ export function canonicalPath(pathname) {
 
 // Serve the canonical in the first HTML response, including requests without JS.
 // Only known public pages participate; API URLs and private tokens are untouched.
-export async function createCanonicalMiddleware({ dist, siteUrl = 'https://waddellsoundandlights.com', production = false }) {
-  const origin = new URL(siteUrl).origin;
+export async function loadPublicPaths(dist) {
   // Runtime Docker images contain dist only; source checkouts can start before a build.
   const sitemap = await readFile(path.join(dist, 'sitemap.xml'), 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return readFile(path.join(dist, '../public/sitemap.xml'), 'utf8');
   });
-  const publicPaths = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname));
+  return new Set(['/', '/privacy', '/events', ...[...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname)]);
+}
+
+export async function createCanonicalMiddleware({ dist, siteUrl = 'https://waddellsoundandlights.com', production = false }) {
+  const origin = new URL(siteUrl).origin;
+  const publicPaths = await loadPublicPaths(dist);
   let template;
   return async (req, res, next) => {
     if (!['GET', 'HEAD'].includes(req.method)) return next();
@@ -30,7 +34,7 @@ export async function createCanonicalMiddleware({ dist, siteUrl = 'https://wadde
       && (host !== siteHost || req.protocol !== new URL(origin).protocol.slice(0, -1));
     if (pathname !== req.path || alternateOrigin) {
       const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-      return res.redirect(308, `${alternateOrigin ? origin : ''}${pathname}${query}`);
+      return res.redirect(301, `${alternateOrigin ? origin : ''}${pathname}${query}`);
     }
     try {
       template ||= await readFile(path.join(dist, 'index.html'), 'utf8');
