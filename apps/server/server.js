@@ -37,6 +37,7 @@ import {
   logRequestError,
   requestLoggingMiddleware,
 } from "./utils/logging.js";
+import { expensesRouter } from "./expenses/expenses.routes.js";
 import { aiJobRouter } from "./reply-drafts/jobRoutes.js";
 import { startEmailAiJobs } from "./reply-drafts/jobs.js";
 const app = express();
@@ -184,6 +185,7 @@ app.use("/api/instagram", instagramRouter);
 app.use("/api/email-ai-jobs", aiJobRouter);
 app.use("/api/reply-drafts", replyDraftRouter);
 app.use("/api/analytics", analyticsRouter);
+app.use("/api/expenses", expensesRouter);
 app.use("/api/marketing", marketingRouter);
 app.get("/__analytics/honeypot", recordHoneypotHit);
 

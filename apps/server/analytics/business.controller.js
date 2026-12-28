@@ -1,7 +1,7 @@
 import { pool } from "../db/pool.js";
 import { loadPricedShows } from "../quote/quotes.controller.js";
 import { logRequestError } from "../utils/logging.js";
-import { buildBusinessSummary, dateOnly, normalizeOverhead } from "./businessSummary.js";
+import { buildBusinessSummary, dateOnly, normalizeOverhead, overheadCategories } from "./businessSummary.js";
 
 export async function getBusinessSummary(req, res) {
   const requestedYear = req.query.year;
@@ -22,7 +22,7 @@ export async function getBusinessSummary(req, res) {
       pool.query(`select se.show_id, se.name, se.amount_cents, se.is_reimbursable
         from show_expenses se join shows s on s.id = se.show_id
         where s.deleted_at is null and s.status in ('CONFIRMED', 'QUOTE') order by se.sort_order, se.created_at`),
-      pool.query(`select id, name, category, amount_cents, incurred_on::text from overhead_expenses order by incurred_on desc, created_at desc`),
+      pool.query(`select e.id, e.name, e.category, c.name as category_name, e.amount_cents, e.incurred_on::text from overhead_expenses e left join overhead_expense_categories c on c.id=e.category order by e.incurred_on desc, e.created_at desc`),
       pool.query(`select current_date::text as today`),
     ]);
     const today = clock.rows[0].today;
@@ -34,13 +34,17 @@ export async function getBusinessSummary(req, res) {
 }
 
 export async function createOverheadExpense(req, res) {
-  const expense = normalizeOverhead(req.body);
+  const category = req.body?.category;
+  const categories = [...overheadCategories, 'equipment', 'supplies'];
+  if (typeof category === 'string' && /^[0-9a-f-]{36}$/i.test(category)) categories.push(category);
+  const expense = normalizeOverhead(req.body, categories);
   if (!expense || expense.incurred_on > dateOnly(new Date())) return res.status(400).json({ error: "invalid_overhead_expense" });
   try {
     const result = await pool.query(`insert into overhead_expenses (name, category, amount_cents, incurred_on)
       values ($1, $2, $3, $4) returning id`, [expense.name, expense.category, expense.amount_cents, expense.incurred_on]);
     return res.status(201).json({ expense: { id: result.rows[0].id, ...expense } });
   } catch (err) {
+    if (err.code === "23503") return res.status(400).json({ error: "invalid_overhead_category" });
     logRequestError(req, err, "Saving overhead expense failed");
     return res.status(500).json({ error: "server_error" });
   }
