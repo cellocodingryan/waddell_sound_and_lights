@@ -38,6 +38,7 @@ import {
   logRequestError,
   requestLoggingMiddleware,
 } from "./utils/logging.js";
+import { privateIndexing } from './seo/indexing.js';
 const app = express();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -99,6 +100,8 @@ process.on("unhandledRejection", (reason) => {
 });
 
 app.set("trust proxy", 1);
+
+app.use(privateIndexing);
 
 // security + parsers
 app.use(helmet({
