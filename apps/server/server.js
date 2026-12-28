@@ -6,6 +6,7 @@ import cors from "cors";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "./db/pool.js";
+import { createCanonicalMiddleware } from './seo/canonical.js';
 import { authRouter } from "./auth/auth.routes.js";
 import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
@@ -159,7 +160,8 @@ app.use(
 );
 
 
-app.use(express.static('../client/dist'));
+// Public page redirects and canonical HTML must run before static index.html.
+app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 // routes
 app.use("/api/auth", authRouter);
