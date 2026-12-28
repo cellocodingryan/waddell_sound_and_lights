@@ -1582,8 +1582,7 @@ create table if not exists email_ai_jobs (
 create unique index if not exists email_ai_jobs_active_idx on email_ai_jobs(owner_id,dedupe_key) where status in ('queued','running');
 create index if not exists email_ai_jobs_owner_idx on email_ai_jobs(owner_id,created_at desc);
 
--- Clear applied bonuses and discard all legacy bonus selections on schema application.
-delete from applied_labor_bonuses;
+
 alter table show_schedule_items drop column if exists selected_labor_bonus_ids;
 alter table show_schedule_items drop column if exists legacy_labor_bonus_ids;
 alter table show_labor_entries drop column if exists selected_labor_bonus_ids;
