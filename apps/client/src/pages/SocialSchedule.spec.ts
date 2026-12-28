@@ -85,3 +85,22 @@ test('read-only accounts can inspect the schedule without publishing controls', 
   await expect(panel.getByLabel('Posts per week')).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Save posting schedule' })).toHaveCount(0);
 });
+
+test('readiness validation errors remain visible after status refresh and allow retry', async ({ page }) => {
+  await expectPageToRender(page, { path: '/media-marketing/shows/show_test', expectedText: 'Social Media Copy' });
+  await page.route('**/api/shows/show_test/event-page', route => route.fulfill({ json: { event_page: { title: 'Concert', slug: 'concert', media_upload_ids: [], services_provided: [], social_posts: [] } } }));
+  let reads = 0;
+  await page.route('**/api/shows/show_test/instagram-auto-queue', route => {
+    if (route.request().method() === 'POST') return route.fulfill({ status: 400, json: { error: 'Save at least one Instagram post before marking this show ready.' } });
+    reads++;
+    return route.fulfill({ json: { publications: [], schedule: { enabled: true, posts_per_week: 3 }, can_manage: true } });
+  });
+  await page.reload();
+  page.on('dialog', dialog => dialog.accept());
+  const panel = page.getByRole('region', { name: 'Show automatic posting', exact: true });
+  const before = reads;
+  await panel.getByRole('button', { name: 'Mark show ready for Instagram' }).click();
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await expect(panel.getByRole('alert')).toContainText('Save at least one Instagram post');
+  await expect(panel.getByRole('button', { name: 'Mark show ready for Instagram' })).toBeEnabled();
+});

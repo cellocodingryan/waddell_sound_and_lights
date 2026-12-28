@@ -14,6 +14,7 @@ export default function ShowSocialQueue({ showId, busy, onSave, refreshKey, onCh
   const [checking, setChecking] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
 
@@ -37,7 +38,7 @@ export default function ShowSocialQueue({ showId, busy, onSave, refreshKey, onCh
   async function update(ready: boolean) {
     if (submitting || busy || checking) return;
     if (!window.confirm(ready ? 'Mark this show ready? Your edits will be saved, and its saved Instagram drafts and approved media will be queued for automatic publication.' : 'Remove this show’s waiting posts from the automatic queue? Posts already processing will continue.')) return;
-    setSubmitting(true); setError(null); setMessage(null);
+    setSubmitting(true); setActionError(null); setMessage(null);
     try {
       if (ready && !await onSave()) return;
       const response = await fetch(`/api/shows/${showId}/instagram-auto-queue`, { method: ready ? 'POST' : 'DELETE', credentials: 'include' });
@@ -45,7 +46,7 @@ export default function ShowSocialQueue({ showId, busy, onSave, refreshKey, onCh
       if (!response.ok) throw new Error(data.error || 'Could not update the automatic queue.');
       setMessage(ready ? 'Ready posts are saved in the automatic queue. Posts already scheduled or published keep their existing status.' : 'Waiting posts removed from the automatic queue.');
       onChanged();
-    } catch (error) { setError(error instanceof Error ? error.message : 'Could not reach the server. Refresh the queue before retrying.'); }
+    } catch (error) { setActionError(error instanceof Error ? error.message : 'Could not reach the server. Refresh the queue before retrying.'); }
     finally { setSubmitting(false); setRefresh(value => value + 1); }
   }
 
@@ -56,6 +57,7 @@ export default function ShowSocialQueue({ showId, busy, onSave, refreshKey, onCh
     {schedule && !schedule.enabled && <p role="status" className="mt-2 text-sm text-amber-100">Automatic posting is paused. Ready posts will wait until it is enabled in <Link className="underline" to="/settings?tab=integrations">Settings</Link>.</p>}
     {checking && <p role="status" className="mt-2 text-sm">Checking automatic queue…</p>}
     {error && <p role="alert" className="mt-2 text-sm text-red-200">{error} <button type="button" className="underline" onClick={() => setRefresh(value => value + 1)}>Refresh automatic queue</button></p>}
+    {actionError && <p role="alert" className="mt-2 text-sm text-red-200">{actionError}</p>}
     {message && <p role="status" className="mt-2 text-sm">{message}</p>}
     {canManage && <div className="mt-3 flex flex-wrap gap-3">
       <button type="button" disabled={busy || checking || submitting || Boolean(error) || publications.some(item => active.has(item.status))} onClick={() => void update(true)} className="rounded-lg border border-pink-300/30 bg-pink-500/15 px-3 py-2 text-sm disabled:opacity-50">{submitting ? 'Updating queue…' : waiting.length ? 'Show is ready to post' : 'Mark show ready for Instagram'}</button>
