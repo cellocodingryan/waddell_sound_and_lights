@@ -4,6 +4,7 @@ import { Archive, ArrowLeft, Check, ChevronDown, Clipboard, Clock, Download, Ext
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
+import { ShowNavigation } from "../components/ShowNavigation";
 import { findInventoryStockConflicts, resolveShowInventory, type InventoryRecord, type InventoryRelation, type InventoryStockConflict, type PackingItem } from "../utils/inventory";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
@@ -55,6 +56,7 @@ type ParsedSchedule = {
 };
 
 type ParsedQuote = ParsedSchedule & {
+  show_notes: string;
   title: string;
   location_text: string;
   status: ShowStatus | "";
@@ -1495,11 +1497,17 @@ function stockConflictMessage(conflicts: InventoryStockConflict[]) {
 
 export default function ShowDetailPage() {
   const { id } = useParams();
+  return <ShowDetailEditor key={id} />;
+}
+
+function ShowDetailEditor() {
+  const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const { user, loading: authLoading } = useAuth();
   const { jobs: compressionJobs, startTracking, applyMediaStatuses, mediaUpdates } = useCompressionJobs();
   const [form, setForm] = useState<ShowForm>(emptyForm);
+  const [savedForm, setSavedForm] = useState("");
   const [parameters, setParameters] = useState<ShowParameter[]>([]);
   const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItemOption[]>([]);
@@ -1553,6 +1561,7 @@ export default function ShowDetailPage() {
     parameters: false,
   });
   const [loading, setLoading] = useState(true);
+  const [showLoaded, setShowLoaded] = useState(false);
   const [llmDescription, setLlmDescription] = useState("");
   const [pendingParsedQuote, setPendingParsedQuote] = useState<ParsedQuote | null>(null);
   const [llmParsing, setLlmParsing] = useState(false);
@@ -1769,6 +1778,7 @@ export default function ShowDetailPage() {
 
     async function loadShow() {
       setLoading(true);
+      setShowLoaded(false);
       setError(null);
       setSavedMessage(null);
 
@@ -1792,6 +1802,7 @@ export default function ShowDetailPage() {
         if (cancelled) return;
 
         setForm(formFromShow(show));
+        setSavedForm(JSON.stringify(formFromShow(show)));
         setParameters(show.parameters ?? []);
         setLaborRates(show.labor_rates ?? []);
         setInventoryItems(show.inventory_items ?? []);
@@ -1801,6 +1812,7 @@ export default function ShowDetailPage() {
         setVenues(show.venues ?? []);
         setMediaUploads(show.media_uploads ?? []);
         setCreatedAt(show.created_at ?? "");
+        setShowLoaded(true);
 
         const eventPageRes = await fetch(`/api/shows/${id}/event-page`, {
           credentials: "include",
@@ -1892,6 +1904,8 @@ export default function ShowDetailPage() {
           title: form.title,
           status: form.status,
           location_text: form.location_text,
+          venue_id: form.venue_id || null,
+          show_notes: form.parameters.notes ?? "",
           schedule_items: form.schedule_items.map((item) => ({
             item_type: item.item_type,
             starts_at: fromDatetimeLocal(item.starts_at),
@@ -1929,12 +1943,13 @@ export default function ShowDetailPage() {
         starts_at?: string | null;
         ends_at?: string | null;
         notes?: string | null;
+        show_notes?: string | null;
       };
 
       setPendingParsedQuote({
         title: quote.title ?? "",
         location_text: quote.location_text ?? "",
-        status: quote.status ?? "QUOTE",
+        status: quote.status ?? "",
         schedule_action: quote.schedule_action ?? "none",
         target_schedule_index: quote.target_schedule_index ?? null,
         item_type: quote.item_type ?? "",
@@ -1944,6 +1959,7 @@ export default function ShowDetailPage() {
         starts_at: quote.starts_at ?? null,
         ends_at: quote.ends_at ?? null,
         notes: quote.notes ?? "",
+        show_notes: quote.show_notes ?? "",
       });
     } catch {
       setError("Unable to reach the server.");
@@ -2044,9 +2060,12 @@ export default function ShowDetailPage() {
         ...current,
         title: pendingParsedQuote.title || current.title,
         status: pendingParsedQuote.status || current.status,
-        venue_id: matchedVenue?.id || current.venue_id,
+        venue_id: matchedVenue?.id || (pendingParsedQuote.location_text ? "" : current.venue_id),
         location_text: matchedVenue ? current.location_text : pendingParsedQuote.location_text || current.location_text,
         schedule_items: nextScheduleItems,
+        parameters: pendingParsedQuote.show_notes
+          ? { ...current.parameters, notes: pendingParsedQuote.show_notes }
+          : current.parameters,
       };
     });
 
@@ -2060,6 +2079,7 @@ export default function ShowDetailPage() {
       ...current,
       overview: true,
       scheduled: true,
+      parameters: Boolean(pendingParsedQuote.show_notes) || current.parameters,
     }));
   }
 
@@ -3190,6 +3210,7 @@ export default function ShowDetailPage() {
 
       const show: ShowResponse = data.show;
       setForm(formFromShow(show));
+      setSavedForm(JSON.stringify(formFromShow(show)));
       setParameters(show.parameters ?? []);
       setLaborRates(show.labor_rates ?? []);
       setInventoryItems(show.inventory_items ?? []);
@@ -3400,6 +3421,7 @@ export default function ShowDetailPage() {
 
       const show: ShowResponse = data.show;
       setForm(formFromShow(show));
+      setSavedForm(JSON.stringify(formFromShow(show)));
       setParameters(show.parameters ?? []);
       setLaborRates(show.labor_rates ?? []);
       setInventoryItems(show.inventory_items ?? []);
@@ -3593,6 +3615,13 @@ export default function ShowDetailPage() {
           )}
         </div>
 
+        {id && id !== "new" && (
+          <ShowNavigation id={id} returnTo={returnTo} disabled={loading || saving || llmParsing}
+            hasUnsavedChanges={Boolean(savedForm && JSON.stringify(form) !== savedForm)
+              || Boolean(pendingParsedQuote || llmDescription.trim())
+              || JSON.stringify(eventPageForm) !== JSON.stringify(eventPageFormFromPage(eventPage))} />
+        )}
+
         {loading && (
           <div className="flex items-center justify-center rounded-2xl border border-white/15 bg-white/10 py-16">
             <div className="inline-flex items-center gap-2 text-sm text-white/75">
@@ -3608,7 +3637,7 @@ export default function ShowDetailPage() {
           </div>
         )}
 
-        {!loading && !error && (
+        {!loading && showLoaded && (
           <form onSubmit={handleSubmit} className="space-y-3">
             <CollapsibleSection
               title="Overview"
@@ -3909,9 +3938,20 @@ export default function ShowDetailPage() {
                       <div className="mt-1 text-white">{formatParsedDateTime(pendingParsedQuote.ends_at)}</div>
                     </div>
 
+                    <div className="sm:col-span-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs uppercase text-white/45">Show notes</div>
+                        <button type="button" onClick={() => removePendingParsedField("show_notes")}
+                          aria-label="Remove parsed show notes" className="rounded-full p-1 text-white/55 transition hover:bg-white/10 hover:text-white">
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-1 whitespace-pre-wrap text-white">{parsedValue(pendingParsedQuote.show_notes)}</div>
+                    </div>
+
 	                    <div className="sm:col-span-2">
 	                      <div className="flex items-center justify-between gap-2">
-	                        <div className="text-xs uppercase text-white/45">Notes</div>
+	                        <div className="text-xs uppercase text-white/45">Event notes</div>
                         <button
                           type="button"
                           onClick={() => removePendingParsedField("notes")}

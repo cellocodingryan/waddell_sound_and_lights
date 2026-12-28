@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeQuoteSchedule } from "./quoteSchedule.js";
+import { normalizeQuoteSchedule, normalizeShowUpdateSchedule } from "./quoteSchedule.js";
 
 test("keeps multiple activities and calculates ends from stated durations", () => {
   const items = normalizeQuoteSchedule([
@@ -65,4 +65,41 @@ test("uses the matched labor rate's largest minimum while preserving explicit ti
   assert.equal(items[0].labor_rate_id, "a1");
   assert.equal(items[0].ends_at, "2027-09-14T20:00:00.000Z");
   assert.equal(items[3].labor_rate_id, null);
+});
+
+const existingEvent = { item_type: "show", starts_at: "2026-12-28T13:00:00Z", ends_at: "2026-12-28T23:00:00Z" };
+
+test("show date moves keep the resolved timezone and move the end with the existing duration", () => {
+  const updated = normalizeShowUpdateSchedule({ schedule_action: "update", starts_at: "2027-03-15T08:00:00-04:00" }, [existingEvent]);
+  assert.equal(updated.target_schedule_index, 1);
+  assert.equal(updated.starts_at, "2027-03-15T12:00:00.000Z");
+  assert.equal(updated.ends_at, "2027-03-15T22:00:00.000Z");
+});
+
+test("explicit ends and durations override the old event duration, including overnight calls", () => {
+  const explicit = normalizeShowUpdateSchedule({ schedule_action: "update", starts_at: "2027-01-01T23:00:00-05:00", ends_at: "2027-01-02T01:00:00-05:00" }, [existingEvent]);
+  assert.equal(explicit.ends_at, "2027-01-02T06:00:00.000Z");
+  const duration = normalizeShowUpdateSchedule({ schedule_action: "update", duration_minutes: 90 }, [existingEvent]);
+  assert.equal(duration.starts_at, null);
+  assert.equal(duration.ends_at, "2026-12-28T14:30:00.000Z");
+});
+
+test("new events default to ten hours and notes-only edits leave times alone", () => {
+  const added = normalizeShowUpdateSchedule({ schedule_action: "add", starts_at: "2027-01-01T12:00:00-05:00" });
+  assert.equal(added.ends_at, "2027-01-02T03:00:00.000Z");
+  const notes = normalizeShowUpdateSchedule({ schedule_action: "update", notes: "Bring extra cable" }, [existingEvent]);
+  assert.equal(notes.starts_at, null);
+  assert.equal(notes.ends_at, null);
+});
+
+test("ambiguous and invalid event edits fail instead of silently skipping or corrupting the schedule", () => {
+  for (const value of [
+    { schedule_action: "update" },
+    { schedule_action: "update", target_schedule_index: 3 },
+    { schedule_action: "update", target_schedule_index: 1, starts_at: "tomorrow" },
+    { schedule_action: "update", target_schedule_index: 1, starts_at: "2027-01-01T12:00:00" },
+    { schedule_action: "update", target_schedule_index: 1, ends_at: "2026-12-27T12:00:00Z" },
+    { schedule_action: "add", duration_minutes: -1 },
+    { schedule_action: "add", item_type: "invented" },
+  ]) assert.equal(normalizeShowUpdateSchedule(value, [existingEvent, existingEvent]), null);
 });
