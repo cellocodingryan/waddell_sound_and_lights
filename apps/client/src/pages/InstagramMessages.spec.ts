@@ -124,12 +124,33 @@ test("outbound-only history identifies the business sender and preserves a draft
   await page.goto("/messages?channel=instagram");
   await expect(page.getByText("@waddell (your business)")).toBeVisible();
   await expect(page.getByText("this is a test")).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Automatic reply draft', exact: true })).toHaveCount(0);
   const input = page.getByRole("textbox", { name: "Instagram reply" });
   await input.fill("Can this conversation receive a reply?");
   await page.getByRole("button", { name: "Send Instagram reply", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Instagram rejected this reply");
   await expect(input).toHaveValue("Can this conversation receive a reply?");
   expect(attempts).toBe(1);
+});
+
+test('Instagram hides AI after a sent message and restores it for a new incoming message', async ({ page }) => {
+  await mockInstagram(page);
+  let lastDirection = 'received';
+  await page.route('**/conversations/*/messages', route => route.fulfill({ json: { ...firstThread,
+    messages: [firstThread.messages[0], { ...firstThread.messages[0], id: `latest-${lastDirection}`, direction: lastDirection,
+      text: lastDirection === 'sent' ? 'We have replied.' : 'A new incoming question.' }] } }));
+  await page.goto('/messages?channel=instagram');
+  const ai = page.getByRole('region', { name: 'Automatic reply draft', exact: true });
+  await expect(ai).toBeVisible();
+  const refresh = page.getByRole('region', { name: 'Instagram inbox', exact: true }).getByRole('button', { name: 'Refresh', exact: true });
+  lastDirection = 'sent';
+  await refresh.click();
+  await expect(page.getByText('We have replied.', { exact: true })).toBeVisible();
+  await expect(ai).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Instagram reply' })).toBeEnabled();
+  lastDirection = 'received';
+  await refresh.click();
+  await expect(ai).toBeVisible();
 });
 
 test("uncertain delivery preserves the draft and does not send again automatically", async ({ page }) => {

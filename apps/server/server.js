@@ -133,6 +133,7 @@ app.use(cors({
 }));
 app.use(requestLoggingMiddleware);
 app.use(recordBotPageView);
+app.use("/api/email/inbound", express.json({ limit: "20mb" }));
 app.use(express.json()); // parses application/json
 app.use(express.urlencoded({ extended: true })); // parses x-www-form-urlencoded
 

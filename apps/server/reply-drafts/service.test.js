@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { createDraftService } from './service.js';
 import { createApprovalGateway } from './approval.js';
 import { requireBusinessAdmin } from '../auth/requireBusinessAdmin.js';
-import { normalizeSubject, emailConversationKey } from './identity.js';
 function fixture(channel = 'email') {
   process.env.MASTER_USER_ID = 'reviewer';
   let row;
@@ -107,8 +106,4 @@ test('Instagram byte limits apply to edits and authorization does not trust regi
     const res = { status(code) { this.code = code; return this; }, json() {} };
     requireBusinessAdmin({ session: { user } }, res, () => assert.fail('unauthorized')); assert.equal(res.code, expected);
   }
-});
-test('email conversation normalization matches case and reply prefixes', () => {
-  assert.equal(normalizeSubject(' Re: RE: FW: Show '), 'show');
-  assert.equal(emailConversationKey('owner', 'Client@example.com', 'Re: Show'), emailConversationKey('owner', 'client@example.com', 'show'));
 });

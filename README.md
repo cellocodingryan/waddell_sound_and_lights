@@ -24,6 +24,32 @@ Keep all database definitions and upgrades in `apps/server/schema.sql`. Apply th
 file for both new and existing databases; feature-specific schema files should not
 be added. Integration tests also use this shared schema.
 
+Set `MAIL_FROM_ADDRESS=ryan@waddellsoundandlights.com` and
+`MAIL_FROM_NAME=Ryan Waddell` in the server environment (`apps/server/.env` locally,
+`ops/.env` in production). Messages use this identity for email delivery and the
+sender shown in the UI, independently of your login email. New messages preserve
+their actual sender; older sent records fall back to the configured address.
+Apply the shared schema before upgrading to add `messages.email_from_header`.
+
+Only the account whose ID matches `MASTER_USER_ID` can send email. Other users
+send messages to registered users on the platform, with their account identity.
+Replies to platform messages stay on the platform, including replies from the
+master account. Quote, invoice and contract email delivery also requires the
+master account. If `MASTER_USER_ID` is unset, user messaging stays on the platform.
+
+Each user can edit their own plain-text signature in **Settings → Email signature**
+(`/settings?tab=email`). A blank signature disables it. Email composers and AI
+draft reviews preview the signature; it is appended once and saved with the
+delivered message. Platform messages do not include email signatures. Changing a
+signature invalidates approvals for email drafts created with the old signature.
+Apply the shared schema to add `users.email_signature`, `messages.delivery_channel`
+and `messages.reply_to_message_id` before deploying this update.
+
+Older replies with missing or replaced headers are grouped with a unique earlier
+conversation when the correspondent and subject match and the subject starts
+with `Re:`. Ambiguous matches, empty subjects and conflicting provider thread IDs
+stay separate. Recovered conversations are marked as having incomplete history.
+
 ```bash
 docker compose -f docker-compose.dev.yaml up --build
 ```
@@ -111,8 +137,15 @@ LABOR_BONUS_TEST_DATABASE_URL=postgresql://user:password@localhost/test_db npm -
 ## Automatic reply drafts
 
 Email and Instagram can automatically prepare unsent replies for business administrator
-review. Setup, model/data handling, approval controls, delivery limitations and tests are
-documented in [docs/reply-drafts.md](docs/reply-drafts.md). Apply the schema before deployment.
+review. Apply `apps/server/schema.sql` before deployment. Drafts require explicit
+approval before sending; manual replies remain available when drafting is unavailable.
+
+The master account can also open **Messages → New → Draft email with AI** and
+describe a new email. AI prepares an editable subject and message using the same
+model and editor as reply drafts. Review the recipient and signature, revise or
+regenerate the text, then choose **Approve and send email**. Generating a draft
+never sends email and works even when automatic replies are disabled. Platform-only
+accounts do not have email generation or delivery controls.
 
 ## Instagram messaging
 

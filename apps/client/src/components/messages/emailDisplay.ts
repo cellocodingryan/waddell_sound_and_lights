@@ -77,7 +77,7 @@ export function decodeEmailBody(value: string) {
 }
 
 export function isHtmlEmail(body: string) {
-  return /^\s*(?:<!doctype\s+html\b|<(?:html|head|body|div|p|table|style)\b)/i.test(body);
+  return /<(?:!doctype\s+html|html|head|body|div|p|br|table|thead|tbody|tr|td|th|style|blockquote|span|a|ul|ol|li|img|h[1-6])(?:\s|>|\/)/i.test(body);
 }
 
 export function emailLinks(body: string) {
