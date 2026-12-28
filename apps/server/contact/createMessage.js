@@ -1,4 +1,6 @@
+import { messageIds } from './emailConversations.js';
 import { pool } from "../db/pool.js";
+import { emailSender } from '../email/sender.js';
 
 /**
  * Create a message between two users.
@@ -24,8 +26,8 @@ export async function createMessage(from_user_id, to_user_id, subject, body, opt
   const { isFiltered = false, filterReasons = [], emailMessageId = null } = options;
 
   const { rows } = await (options.db || pool).query(
-    `insert into messages (from_user_id, to_user_id, subject, body, is_filtered, filter_reasons, email_message_id)
-     values ($1, $2, $3, $4, $5, $6::text[], $7)
+    `insert into messages (from_user_id, to_user_id, subject, body, is_filtered, filter_reasons, email_message_id, email_in_reply_to, email_references, email_provider, email_thread_id, email_sent_at, email_reply_to, email_to_header, email_cc_header, email_raw, email_from_header, delivery_channel, reply_to_message_id)
+     values ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9::text[], $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
      returning id, created_at`,
     [
       from_user_id || null,
@@ -34,7 +36,19 @@ export async function createMessage(from_user_id, to_user_id, subject, body, opt
       body,
       isFiltered,
       filterReasons,
-      emailMessageId,
+      messageIds(emailMessageId)[0] || null,
+      messageIds(options.inReplyTo)[0] || null,
+      messageIds(options.references),
+      options.provider || null,
+      options.threadId || null,
+      options.sentAt || null,
+      options.replyTo || null,
+      options.toHeader || null,
+      options.ccHeader || null,
+      options.rawEmail || null,
+      options.fromHeader || null,
+      options.deliveryChannel || 'email',
+      options.parentId || null,
     ]
   );
 
@@ -88,7 +102,7 @@ export async function createMessageFromEmail(from_email, name, to_user_id, subje
   const from_user_id = await getOrCreateUserByEmailAndName(from_email, name, options.db || pool);
 
   // Insert the message
-  return await createMessage(from_user_id, to_user_id, subject, body, options);
+  return await createMessage(from_user_id, to_user_id, subject, body, { ...options, fromHeader: options.fromHeader || from_email });
 }
 export async function createMessageToEmail(from_user_id, to_email, name, subject, body, options = {}) {
   if (!from_user_id) throw new Error("from_user_id is required");
@@ -99,5 +113,5 @@ export async function createMessageToEmail(from_user_id, to_email, name, subject
   const to_user_id = await getOrCreateUserByEmailAndName(to_email, name, options.db || pool);
 
   // Insert the message
-  return await createMessage(from_user_id, to_user_id, subject, body, options);
+  return await createMessage(from_user_id, to_user_id, subject, body, { ...options, fromHeader: options.fromHeader || emailSender().address });
 }

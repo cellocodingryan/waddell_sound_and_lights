@@ -206,3 +206,219 @@ test("email display decodes MIME text while preserving normal and malformed cont
     expect(decodeEmailBody(body)).toBe(body);
   }
 });
+
+test('email conversations label directions, collapse older and quoted content, and reply to the latest incoming', async ({ page }) => {
+  await mockInbox(page);
+  const history = Array.from({ length: 5 }, (_, index) => ({
+    id: `message-${index}`, from_email: index % 2 ? 'office@example.com' : 'client@example.com',
+    to_email: index % 2 ? 'client@example.com' : 'office@example.com', first_name: null, last_name: null,
+    subject: 'Event', direction: index % 2 ? 'sent' : 'received', body: `Exchange ${index}`,
+    created_at: `2026-12-${20 + index}T12:00:00Z`, sent_at: `2026-12-${20 + index}T12:00:00Z`,
+    new_text: `Exchange ${index}`, has_quoted_history: false, has_raw_email: false,
+  }));
+  history[4] = { ...history[4], body: 'Correction: Friday, please.\nRegards, Renée\n> Old quoted question',
+    new_text: 'Correction: Friday, please.\nRegards, Renée', has_quoted_history: true, has_raw_email: true };
+  const conversation = { key: 'thread-one', messages: history, latest_incoming_id: 'message-4', needs_reply: true, history_incomplete: false };
+  await page.route('**/api/email/messages', route => route.fulfill({ json: { messages: [...history, messages[1]], conversations: [conversation,
+    { key: 'unrelated', messages: [{ ...messages[1], subject: 'Event' }], latest_incoming_id: messages[1].id, needs_reply: true, history_incomplete: true }] } }));
+  await page.goto('/messages?message=message-4');
+  const list = page.getByRole('navigation', { name: 'Message list' });
+  await expect(list.getByRole('button')).toHaveCount(2);
+  const thread = page.getByRole('region', { name: 'Email conversation history' });
+  await expect(thread.getByRole('status')).toHaveText('Latest incoming message needs a reply.');
+  await expect(thread.getByText('Received · Latest incoming message', { exact: true })).toContainText('Received');
+  await expect(thread.getByText('Exchange 0', { exact: true })).toBeHidden();
+  await expect(thread.getByText('Exchange 1', { exact: true })).toBeHidden();
+  await expect(thread.getByText('Exchange 2', { exact: true })).toBeVisible();
+  await expect(thread.getByText('Old quoted question', { exact: false })).toBeHidden();
+  await expect(thread).toContainText('Correction: Friday, please.');
+  await expect(thread).toContainText('Regards, Renée');
+  await expect(thread.getByRole('link', { name: 'Download original email with attachments (.eml)' })).toHaveAttribute('href','/api/email/messages/message-4/original');
+  await thread.getByText('Show full original and quoted history').click();
+  await expect(thread.getByText('Old quoted question', { exact: false })).toBeVisible();
+  await thread.locator('summary').filter({ hasText: 'Received · client@example.com' }).first().click();
+  await expect(thread.getByText('Exchange 0', { exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('We will check Friday for you.');
+  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/message-4/reply'));
+  await page.getByRole('button', { name: 'Reply', exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({ body: 'We will check Friday for you.' });
+});
+
+test('repeated refreshes show an external sent reply once and preserve a manual draft', async ({ page }) => {
+  await mockInbox(page);
+  const incoming = { ...messages[1], id: 'incoming', subject: 'Event', direction: 'received' };
+  const outgoing = { ...incoming, id: 'outgoing', from_email: 'office@example.com', to_email: 'other@example.com', direction: 'sent',
+    body: 'Sent from the business mailbox.', created_at: '2026-12-26T12:00:00Z' };
+  let replied = false;
+  let followup = false;
+  await page.route('**/api/email/messages', route => {
+    const newest = { ...incoming, id: 'new-incoming', body: 'A new incoming question.', created_at: '2026-12-27T12:00:00Z' };
+    const history = followup ? [incoming,outgoing,newest] : replied ? [incoming,outgoing] : [incoming];
+    return route.fulfill({ json: { messages: [...history].reverse(), conversations: [{ key: 'stable-thread', messages: history,
+      latest_incoming_id: followup ? newest.id : incoming.id, needs_reply: followup || !replied, history_incomplete: false }] } });
+  });
+  await page.goto('/messages?message=incoming');
+  const thread = page.getByRole('region', { name: 'Email conversation history' });
+  const ai = page.getByRole('region', { name: 'Automatic reply draft', exact: true });
+  await expect(ai).toBeVisible();
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('My unsent follow-up');
+  replied = true;
+  await page.getByRole('button', { name: 'Refresh email' }).click();
+  await expect(thread.getByRole('status')).toHaveText('A sent reply follows the latest incoming message.');
+  await expect(thread.getByText('Sent from the business mailbox.', { exact: true })).toHaveCount(1);
+  await expect(ai).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('My unsent follow-up');
+  await page.getByRole('button', { name: 'Refresh email' }).click();
+  await expect(thread.getByText('Sent from the business mailbox.', { exact: true })).toHaveCount(1);
+  followup = true;
+  await page.getByRole('button', { name: 'Refresh email' }).click();
+  await expect(ai).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toHaveValue('My unsent follow-up');
+});
+
+test('sent-only email keeps manual follow-ups available without offering AI drafting', async ({ page }) => {
+  await mockInbox(page, [{ ...messages[0], direction: 'sent', from_email: 'ryan@waddellsoundandlights.com' }]);
+  const lookups: string[] = [];
+  page.on('request', request => { if (request.url().includes('/api/reply-drafts/conversation')) lookups.push(request.url()); });
+  await page.goto(`/messages?message=${firstId}`);
+  await expect(page.getByText('This conversation contains sent messages only.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Automatic reply draft', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Draft reply with AI', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toBeEnabled();
+  expect(lookups).toHaveLength(0);
+});
+
+test('email does not offer AI drafting when the server marks the conversation ineligible', async ({ page }) => {
+  await mockInbox(page);
+  const incoming = messages[0];
+  await page.route('**/api/email/messages', route => route.fulfill({ json: { email_enabled: true, messages: [incoming],
+    conversations: [{ key: 'ineligible', messages: [incoming], latest_incoming_id: firstId, needs_reply: true, can_draft_reply: false, history_incomplete: false }] } }));
+  await page.goto(`/messages?message=${firstId}`);
+  await expect(page.getByRole('textbox', { name: 'Reply', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Automatic reply draft', exact: true })).toHaveCount(0);
+});
+
+test('test1 stays in one conversation and uses the configured sender instead of the login email', async ({ page }) => {
+  const { buildEmailConversations } = await import('../../../server/contact/emailConversations.js');
+  const rows = [
+    { id: firstId, from_user_id: 'office', to_user_id: 'client', from_email: 'ryan@waddellsoundandlights.com', to_email: 'ryantechie53@gmail.com',
+      subject: 'test1', body: 'This is a message.', email_message_id: '<stored-send@example.test>', created_at: '2026-12-27T23:15:57Z' },
+    { id: 'incoming-test1', from_user_id: 'client', to_user_id: 'office', from_email: 'ryantechie53@gmail.com', to_email: 'ryan@waddellsoundandlights.com',
+      subject: 'Re: test1', body: 'This is a reply.', email_in_reply_to: '<provider-replaced@example.test>', created_at: '2026-12-27T23:16:57Z' },
+  ];
+  const conversations = buildEmailConversations(rows, 'office');
+  await mockInbox(page);
+  await page.route('**/api/email/messages', route => route.fulfill({ json: { conversations,
+    messages: conversations.flatMap(thread => thread.messages), sender: { address: 'ryan@waddellsoundandlights.com', name: 'Ryan Waddell' } } }));
+  await page.goto(`/messages?message=${firstId}`);
+  const list = page.getByRole('navigation', { name: 'Message list' });
+  await expect(list.getByRole('button')).toHaveCount(1);
+  await expect(list).toContainText('2 messages · Needs reply');
+  const thread = page.getByRole('region', { name: 'Email conversation history' });
+  await expect(thread).toContainText('This is a message.');
+  await expect(thread).toContainText('This is a reply.');
+  await expect(thread.getByText('From: ryan@waddellsoundandlights.com', { exact: true })).toBeVisible();
+  await expect(thread).not.toContainText('From: office@example.com');
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Replying in the same thread.');
+  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/incoming-test1/reply'));
+  await page.getByRole('button', { name: 'Reply', exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({ body: 'Replying in the same thread.' });
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await expect(page.locator('form').filter({ has: page.getByRole('combobox', { name: 'To', exact: true }) }))
+    .toContainText('From: ryan@waddellsoundandlights.com');
+});
+
+async function formattedInbox(page: Page, input: string) {
+  const { normalizeStoredEmail } = await import('../../../server/contact/emailMime.js');
+  const { buildEmailConversations } = await import('../../../server/contact/emailConversations.js');
+  const message = await normalizeStoredEmail({ id: firstId, from_user_id: 'client', to_user_id: 'office',
+    from_email: 'client@example.test', to_email: 'office@example.test', first_name: 'Client', last_name: null,
+    subject: 'Event services contract', body: input, email_message_id: '<latest@example.test>', created_at: '2026-12-26T12:00:00Z' });
+  const conversations = buildEmailConversations([message], 'office');
+  await mockInbox(page);
+  await page.route('**/api/email/messages',route=>route.fulfill({json:{messages:conversations.flatMap(item=>item.messages),conversations}}));
+  await page.goto(`/messages?message=${firstId}`);
+  return page.getByRole('region',{name:'Email conversation history'});
+}
+
+test('platform members send internal messages with their account identity and no email signature', async ({ page }) => {
+  await mockInbox(page);
+  const platformMessage = { ...messages[1], id: firstId, delivery_channel: 'platform', subject: 'Internal conversation', body: '<p>Literal platform text</p>' };
+  await page.route('**/api/email/messages', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 201, json: { ok: true, delivery_channel: 'platform' } })
+    : route.fulfill({ json: { messages: [platformMessage], email_enabled: false, sender: null, email_signature: '' } }));
+  await page.goto(`/messages?message=${firstId}`);
+  await expect(page.getByText('Messages are delivered here on the platform to registered users.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Instagram', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Automatic reply draft' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Email signature added when sent' })).toHaveCount(0);
+  const history = page.getByRole('region', { name: 'Email conversation history' });
+  await expect(history).toContainText('Delivered on the platform');
+  await expect(history).toContainText('<p>Literal platform text</p>');
+  await expect(history.locator('iframe')).toHaveCount(0);
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('textbox', { name: 'To', exact: true }).fill('member@example.test');
+  await page.getByRole('textbox', { name: 'Subject', exact: true }).fill('Internal subject');
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep this on the platform.');
+  const request = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/email/messages');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({ to_email: 'member@example.test', subject: 'Internal subject', body: 'Keep this on the platform.' });
+});
+
+test('email composers show the signature separately and submit the typed reply once', async ({ page }) => {
+  await mockInbox(page);
+  await page.route('**/api/email/messages', route => route.fulfill({ json: { messages, email_enabled: true,
+    sender: { address: 'ryan@waddellsoundandlights.com' }, email_signature: 'Ryan Waddell\nWaddell Sound & Lights' } }));
+  await page.goto(`/messages?message=${firstId}`);
+  const footer = page.getByRole('region', { name: 'Email signature added when sent' });
+  await expect(footer).toContainText('Ryan Waddell');
+  await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('My reply.');
+  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith(`/${firstId}/reply`));
+  await page.getByRole('button', { name: 'Reply', exact: true }).click();
+  expect((await request).postDataJSON()).toEqual({ body: 'My reply.' });
+});
+for(const width of [320,1280]) {
+  test(`mixed prose and an HTML inventory table render as cells at ${width}px`,async({page})=>{
+    const { mixedTable } = await import('../../../server/contact/fixtures/emailFormats.js');
+    await page.setViewportSize({width,height:900});
+    const thread=await formattedInbox(page,mixedTable);
+    const email=thread.frameLocator('iframe[title="Email content"]').first();
+    await expect(email.getByText('The following Items were checked IN for you:')).toBeVisible();
+    await expect(email.getByRole('columnheader',{name:'Part Number'})).toBeVisible();
+    await expect(email.getByRole('cell',{name:'RADIO UHF'})).toBeVisible();
+    await expect(email.getByRole('row')).toHaveCount(2);
+    expect(await thread.locator('iframe[title="Email content"]').first().evaluate(frame=>frame.getBoundingClientRect().height)).toBeLessThan(320);
+    await expectNoOverflow(page);
+  });
+}
+test('legacy Outlook multipart displays decoded text and separate, attributed historical replies',async({page})=>{
+  const { brokenOutlookMultipart } = await import('../../../server/contact/fixtures/emailFormats.js');
+  const thread=await formattedInbox(page,brokenOutlookMultipart());
+  const latest=thread.frameLocator('iframe[title="Email content"]').first();
+  await expect(latest.getByText('Printer working!!!',{exact:true})).toBeVisible();
+  await expect(latest.getByText('No worries.',{exact:false})).toHaveCount(0);
+  await expect(latest.getByRole('link',{name:'Portfolio'})).toHaveAttribute('href','https://example.test/portfolio');
+  const quotes=thread.getByRole('region',{name:'Earlier messages quoted in this email'});
+  await expect(quotes.locator('summary')).toHaveCount(2);
+  await expect(quotes.locator('summary').nth(0)).toContainText('office@example.test');
+  await expect(quotes.locator('summary').nth(1)).toContainText('client@example.test');
+  await quotes.locator('summary').nth(1).click();
+  const prior=quotes.locator('details').nth(1).frameLocator('iframe[title="Email content"]');
+  await expect(prior.getByText('No worries. My printer is not working yet.',{exact:true})).toBeVisible();
+  await expect(prior.getByText('I attached the event services contract.',{exact:false})).toHaveCount(0);
+  await quotes.locator('summary').nth(0).click();
+  await expect(quotes.locator('details').nth(0).frameLocator('iframe[title="Email content"]').getByText('I attached the event services contract.',{exact:false})).toBeVisible();
+  await expect(thread.getByText('Content-Transfer-Encoding: base64',{exact:false})).toHaveCount(0);
+  expect(await thread.locator('iframe[title="Email content"]').first().evaluate(frame=>frame.getBoundingClientRect().height)).toBeLessThan(300);
+});
+test('Gmail replies show the newest question and retain two individually readable older messages',async({page})=>{
+  const { gmailHtml }=await import('../../../server/contact/fixtures/emailFormats.js');
+  const thread=await formattedInbox(page,gmailHtml);
+  const latest=thread.frameLocator('iframe[title="Email content"]').first();
+  await expect(latest.getByText('Friday works. Can you add two microphones?',{exact:true})).toBeVisible();
+  await expect(latest.getByText('Could you confirm the event date?',{exact:true})).toHaveCount(0);
+  const quotes=thread.getByRole('region',{name:'Earlier messages quoted in this email'});
+  await expect(quotes.locator('summary')).toHaveCount(2);
+  await quotes.locator('summary').nth(1).click();
+  await expect(quotes.locator('details').nth(1).frameLocator('iframe[title="Email content"]').getByText('Could you confirm the event date?',{exact:true})).toBeVisible();
+});

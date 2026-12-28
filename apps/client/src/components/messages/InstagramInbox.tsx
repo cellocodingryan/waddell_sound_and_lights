@@ -180,7 +180,7 @@ export default function InstagramInbox({ active }: { active: boolean }) {
               <time className="mt-2 block text-xs text-white/40">{new Date(message.created_at).toLocaleString()}</time>
             </div>)}
           </div>
-          <ReplyDraftReview key={selectedId!} channel="instagram" sourceId={selectedId!} onSent={() => setThreadRefresh(value => value + 1)} />
+          {currentThread.messages.at(-1)?.direction === 'received' && <ReplyDraftReview key={selectedId!} channel="instagram" sourceId={selectedId!} onSent={() => setThreadRefresh(value => value + 1)} />}
           <form onSubmit={reply} className="mt-4 space-y-3 border-t border-white/10 pt-4">
             <textarea aria-label="Instagram reply" aria-invalid={draftTooLong} aria-describedby="instagram-reply-size" placeholder="Reply on Instagram" rows={4} required disabled={sending}
               value={draft} onChange={(event) => setDrafts((current) => ({ ...current, [selectedId!]: event.target.value }))}

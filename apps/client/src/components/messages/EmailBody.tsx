@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import type { Message } from "./messageTypes";
 import { decodeEmailBody, emailLinks, isHtmlEmail } from "./emailDisplay";
@@ -85,6 +85,18 @@ function LinkedMedia({ body }: { body: string }) {
 export default function EmailBody({ message }: { message: Message }) {
   const [remoteImages, setRemoteImages] = useState(false);
   const [plainText, setPlainText] = useState(false);
+  const [frameHeight, setFrameHeight] = useState(160);
+  const frameObserver = useRef<ResizeObserver | null>(null);
+  useEffect(() => () => frameObserver.current?.disconnect(), []);
+  function sizeEmailFrame(frame: HTMLIFrameElement) {
+    frameObserver.current?.disconnect();
+    const content = frame.contentDocument?.body;
+    if (!content) return;
+    const resize = () => setFrameHeight(Math.max(112, Math.min(content.scrollHeight + 2, Math.max(320, window.innerHeight * 0.7))));
+    resize();
+    frameObserver.current = new ResizeObserver(resize);
+    frameObserver.current.observe(content);
+  }
   const body = useMemo(() => decodeEmailBody(message.body), [message.body]);
   const html = isHtmlEmail(body);
   const formatted = useMemo(() => html ? emailDocument(body, remoteImages) : "", [body, html, remoteImages]);
@@ -106,8 +118,10 @@ export default function EmailBody({ message }: { message: Message }) {
           )}
         </div>
       )}
+      {/* Scripts stay disabled by both sandbox and CSP; parent access only measures content height. */}
       {formatted && !plainText ? (
-        <iframe title="Email content" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={formatted} className="h-[65dvh] min-h-80 w-full min-w-0 rounded-xl border-0 bg-white" />
+        <iframe title="Email content" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={formatted}
+          onLoad={event => sizeEmailFrame(event.currentTarget)} style={{ height: frameHeight }} className="w-full min-w-0 rounded-xl border-0 bg-white" />
       ) : <PlainText body={text} />}
       <LinkedMedia body={body} />
     </div>

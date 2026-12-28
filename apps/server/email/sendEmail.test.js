@@ -60,3 +60,56 @@ test("empty To lists are rejected before contacting the email transport", async 
   }
   assert.equal(send.mock.callCount(), 0);
 });
+
+test("the Mailtrap API payload preserves the subject and all reply headers", async (t) => {
+  const result = { success: true, message_ids: ["provider-id"] };
+  const requests = [];
+  t.mock.method(mailTransport.transporter.client.axios, "post", async (_url, payload) => {
+    requests.push(payload);
+    return result;
+  });
+  for (const references of ["<root@example.test> <parent@example.test>", ["<root@example.test>", "<parent@example.test>"]]) {
+    assert.equal(await sendEmail({
+      to: "client@example.test",
+      subject: "Re: Show contract",
+      text: "Thanks for the update.",
+      messageId: "<reply@example.test>",
+      inReplyTo: "<parent@example.test>",
+      references,
+    }), result);
+  }
+  assert.equal(requests.length, 2);
+  for (const payload of requests) {
+    assert.equal(payload.subject, "Re: Show contract");
+    assert.deepEqual(payload.headers, {
+      "Message-ID": "<reply@example.test>",
+      "In-Reply-To": "<parent@example.test>",
+      References: "<root@example.test> <parent@example.test>",
+    });
+  }
+});
+
+test("new email sends its Message-ID without inventing reply headers", async (t) => {
+  t.mock.method(mailTransport.transporter.client.axios, "post", async (_url, payload) => {
+    assert.equal(payload.subject, message.subject);
+    assert.deepEqual(payload.headers, { "Message-ID": "<new@example.test>" });
+    return { success: true, message_ids: ["provider-id"] };
+  });
+  await sendEmail({ ...message, to: "client@example.test", messageId: "<new@example.test>" });
+});
+
+test("delivery uses the configured mailbox identity independently of a login account", async (t) => {
+  const previous = { MAIL_FROM_ADDRESS: process.env.MAIL_FROM_ADDRESS, MAIL_FROM_NAME: process.env.MAIL_FROM_NAME };
+  process.env.MAIL_FROM_ADDRESS = 'ryan@waddellsoundandlights.com';
+  process.env.MAIL_FROM_NAME = 'Ryan Waddell';
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  t.mock.method(mailTransport.transporter.client.axios, "post", async (_url, payload) => {
+    assert.deepEqual(payload.from, { email: 'ryan@waddellsoundandlights.com', name: 'Ryan Waddell' });
+    return { success: true, message_ids: ['provider-id'] };
+  });
+  await sendEmail({ ...message, to: 'client@example.test' });
+});

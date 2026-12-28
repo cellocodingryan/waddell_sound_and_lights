@@ -1,52 +1,30 @@
-import { pool } from "../db/pool.js";
-import { logRequestError } from "../utils/logging.js";
-/**
- * Express handler: returns all messages sent TO the current user.
- *
- * @param {import("express").Request} req 
- * @param {import("express").Response} res
- */
+import { buildEmailConversations, mailboxMessages, singleAddress } from './emailConversations.js';
+import { logRequestError } from '../utils/logging.js';
+import { emailSender } from '../email/sender.js';
+import { isBusinessAdmin } from '../auth/requireBusinessAdmin.js';
+import { getEmailSignature } from '../settings/emailSettings.js';
 export async function messagesInbox(req, res) {
+  const user = req.session?.user;
+  if (!user?.id) return res.status(401).json({ error: 'unauthorized' });
+  res.set('Cache-Control', 'no-store');
   try {
-    const user = req.session?.user;
-    const includeFiltered = req.query.includeFiltered === "true";
-
-    if (!user?.id) {
-      return res.status(401).json({ error: "unauthorized" });
-    }
-
-    const sql = `
-      SELECT
-        m.id,
-        m.subject,
-        m.body,
-        m.is_filtered,
-        m.filter_reasons,
-        m.created_at,
-        from_user.email AS from_email,
-        from_user.first_name as first_name,
-        from_user.last_name as last_name,
-        to_user.email AS to_email,
-        case when m.from_user_id = $1 then 'sent' else 'received' end as direction
-      FROM messages m
-      JOIN users from_user ON from_user.id = m.from_user_id
-      JOIN users to_user ON to_user.id = m.to_user_id
-      WHERE (m.to_user_id = $1 OR m.from_user_id = $1)
-      ${includeFiltered ? "" : "AND (m.from_user_id = $1 OR m.is_filtered = false)"}
-      ORDER BY m.created_at DESC
-    `;
-
-    const { rows } = await pool.query(sql, [user.id]);
-
-    if (user.id === process.env.MASTER_USER_ID) {
-      void import("../reply-drafts/runtime.js").then(({ scheduleDraft }) => {
-        for (const message of rows.filter(item => item.direction === "received" && !item.is_filtered)) scheduleDraft("email", message.id);
+    const emailEnabled = isBusinessAdmin(user);
+    const conversations = buildEmailConversations(await mailboxMessages(user.id, undefined, req.query.includeFiltered === 'true'), user.id)
+      .map(thread => {
+        const incoming = thread.messages.find(message => message.id === thread.latest_incoming_id);
+        return { ...thread, can_draft_reply: Boolean(emailEnabled && thread.needs_reply && incoming && !incoming.is_filtered
+          && incoming.delivery_channel !== 'platform' && singleAddress(incoming.email_reply_to || incoming.from_email)) };
+      });
+    if (emailEnabled) {
+      void import('../reply-drafts/runtime.js').then(({ scheduleDraft }) => {
+        for (const thread of conversations.filter(item => item.can_draft_reply)) scheduleDraft('email', thread.latest_incoming_id);
       }).catch(() => {});
     }
-    return res.json({ messages: rows });
-
-  } catch (err) {
-    logRequestError(req, err, "Fetching inbox messages failed");
-    return res.status(500).json({ error: "server_error" });
+    return res.json({ email_enabled: emailEnabled, sender: emailEnabled ? emailSender() : null,
+      email_signature: emailEnabled ? await getEmailSignature(user.id) : '', conversations,
+      messages: conversations.flatMap(thread => thread.messages).sort((a,b) => new Date(b.sent_at).getTime()-new Date(a.sent_at).getTime()) });
+  } catch (error) {
+    logRequestError(req, error, 'Fetching inbox messages failed');
+    return res.status(500).json({ error: 'server_error' });
   }
 }

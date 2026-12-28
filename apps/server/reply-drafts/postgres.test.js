@@ -51,9 +51,9 @@ test('PostgreSQL: inbound retry receipts, conversation history, process locks an
     const history = await emailSnapshot(sourceId, db);
     assert.equal(history.messages.length, 1); assert.equal(history.recipient, 'client@example.com');
     const otherId = (await db.query('select id from users where email=$1', ['client@example.com'])).rows[0].id;
-    await db.query('insert into messages(from_user_id,to_user_id,subject,body) values($1,$2,$3,$4)', [ownerId, otherId, 'RE: Show', 'Could you share the date?']);
+    await db.query(`insert into messages(from_user_id,to_user_id,subject,body,email_message_id,email_in_reply_to,email_references) values($1,$2,$3,$4,'<sent@example.com>','<incoming@example.com>',array['<incoming@example.com>'])`, [ownerId, otherId, 'RE: Show', 'Could you share the date?']);
     assert.equal((await emailSnapshot(sourceId, db)).messages.at(-1).direction, 'sent');
-    const next = response(); await inboundEmail({ body: { ...request.body, subject: 'Re: Show', body: 'Next Saturday, thank you for checking.', message_id: '<incoming-2@example.com>' } }, next);
+    const next = response(); await inboundEmail({ body: { ...request.body, subject: 'Re: Show', body: 'Next Saturday, thank you for checking.', message_id: '<incoming-2@example.com>', in_reply_to: '<sent@example.com>', references: ['<incoming@example.com>','<sent@example.com>'] } }, next);
     assert.equal((await emailSnapshot(sourceId, db)).messages.length, 3);
     let generated = 0; let sent = 0;
     const store = createDraftStore(db);

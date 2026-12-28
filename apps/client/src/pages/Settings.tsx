@@ -33,6 +33,7 @@ import InventoryVerificationModal from "../components/InventoryVerificationModal
 import BallparkQuoteSettings from "../components/BallparkQuoteSettings";
 import AiPromptSettings from "../components/AiPromptSettings";
 import CompressionSettings from "../components/CompressionSettings";
+import EmailSignatureSettings from '../components/EmailSignatureSettings';
 import ReplyDraftControls from "../components/messages/ReplyDraftControls";
 import InstagramIntegration from "../components/InstagramIntegration";
 import { createInventoryVerification, type InventoryVerification } from "../components/inventoryVerification";
@@ -51,7 +52,7 @@ type LlmWorkflowSetting = {
   model: string;
 };
 
-type SettingsTab = "integrations" | "llm" | "prompts" | "compression" | "ballpark" | "show-parameters" | "labor-rates" | "inventory" | "containers" | "packages" | "venues" | "clients";
+type SettingsTab = "email" | "integrations" | "llm" | "prompts" | "compression" | "ballpark" | "show-parameters" | "labor-rates" | "inventory" | "containers" | "packages" | "venues" | "clients";
 
 type LaborRate = {
   id: string;
@@ -812,7 +813,7 @@ export default function SettingsPage() {
   const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [syncingShows, setSyncingShows] = useState(false);
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() => searchParams.get("tab") === "compression" ? "compression" : searchParams.get("tab") === "prompts" ? "prompts" : searchParams.get("tab") === "ballpark" ? "ballpark" : "integrations");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => searchParams.get("tab") === "email" ? "email" : searchParams.get("tab") === "compression" ? "compression" : searchParams.get("tab") === "prompts" ? "prompts" : searchParams.get("tab") === "ballpark" ? "ballpark" : "integrations");
   const [promptEditorOpened, setPromptEditorOpened] = useState(activeTab === "prompts");
   const [llmWorkflows, setLlmWorkflows] = useState<LlmWorkflowSetting[]>([]);
   const [llmAvailableModels, setLlmAvailableModels] = useState<string[]>([]);
@@ -2918,6 +2919,8 @@ export default function SettingsPage() {
         </div>
 
         <div className="mb-4 flex flex-wrap gap-2">
+          <button type="button" onClick={() => setActiveTab('email')}
+            className={`rounded-xl border px-3 py-2 text-sm ${activeTab === 'email' ? 'border-white/30 bg-white text-black' : 'border-white/15 bg-white/10 text-white/75'}`}>Email signature</button>
           <button type="button" onClick={() => setActiveTab("ballpark")}
             className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm transition ${activeTab === "ballpark"
               ? "border-white/30 bg-white text-black" : "border-white/15 bg-white/10 text-white/75 hover:text-white"}`}>
@@ -3051,6 +3054,7 @@ export default function SettingsPage() {
           </button>
         </div>
 
+        {activeTab === 'email' && <EmailSignatureSettings />}
         {activeTab === "ballpark" && <BallparkQuoteSettings />}
 
         {activeTab === "integrations" && (

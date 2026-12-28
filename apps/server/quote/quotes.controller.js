@@ -16,6 +16,7 @@ import { createMessageFromEmail } from "../contact/createMessage.js";
 import { assessGarbageSpam } from "../contact/spamFilter.js";
 import { sendAdminNotification } from "../email/adminNotifications.js";
 import { sendEmail } from "../email/sendEmail.js";
+import { getEmailSignature, withEmailSignature } from '../settings/emailSettings.js';
 import { syncScheduleItemsToGoogleCalendar } from "../google-calendar/googleCalendar.sync.js";
 import { findInventoryStockConflicts, resolveShowInventory } from "../inventory/inventoryMath.js";
 import { getDocumentDisplayLines } from "../shows/documentLines.js";
@@ -1706,7 +1707,7 @@ function firstNameForGreeting(value) {
   return withoutEmailSuffix.split(/\s+/)[0] || "";
 }
 
-function documentEmailContent(document, recipient = null, signingUrl = null) {
+function documentEmailContent(document, recipient = null, signingUrl = null, signature = '') {
   const label = documentTypeLabel(document.type);
   const subject = `${formatScheduledType(label)} ${document.number} from Waddell Sound and Lights`;
   const greetingName = firstNameForGreeting(recipient?.name || document.client.person_name || document.client.name) || "there";
@@ -1726,8 +1727,7 @@ function documentEmailContent(document, recipient = null, signingUrl = null) {
     signingUrl ? `Sign online: ${signingUrl}\nYou can type or draw your signature online, or sign and return the attached PDF. The online link expires in 30 days.` : "",
     "",
     closingText,
-    DOCUMENT_SENDER_NAME,
-    "Waddell Sound and Lights",
+    ...(signature ? [] : [DOCUMENT_SENDER_NAME, "Waddell Sound and Lights"]),
   ].filter(Boolean).join("\n");
   const html = `
     <div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #222;">
@@ -1737,12 +1737,11 @@ function documentEmailContent(document, recipient = null, signingUrl = null) {
       </p>
       ${signingUrl ? `<p style="margin: 0 0 16px;"><a href="${escapeHtml(signingUrl)}">Sign contract online</a><br>You can type or draw your signature online, or sign and return the attached PDF. The online link expires in 30 days.</p>` : ""}
       <p style="margin: 0 0 16px;">${escapeHtml(closingText)}</p>
-      <p style="margin: 0 0 16px;">${escapeHtml(DOCUMENT_SENDER_NAME)}</p>
-      <p style="margin: 0;">Waddell Sound and Lights</p>
+      ${signature ? `<p style="white-space:pre-wrap">${escapeHtml(signature)}</p>` : `<p style="margin: 0 0 16px;">${escapeHtml(DOCUMENT_SENDER_NAME)}</p><p style="margin: 0;">Waddell Sound and Lights</p>`}
     </div>
   `;
 
-  return { subject, text, html };
+  return { subject, text: withEmailSignature(text, signature), html };
 }
 
 function safeDocumentFilename(document) {
@@ -4837,10 +4836,11 @@ export async function sendShowDocument(req, res) {
     const pdf = await renderDocumentPdf(document);
     const filename = safeDocumentFilename(document);
     const bccRecipient = await masterBccRecipient();
+    const signature = req.session?.user?.id ? await getEmailSignature(req.session.user.id) : '';
     const signingRequest = document.type === "contract"
       ? await contractSigning.createRequest({ document, recipient, pdf })
       : null;
-    const { subject, text, html } = documentEmailContent(document, recipient, signingRequest?.url);
+    const { subject, text, html } = documentEmailContent(document, recipient, signingRequest?.url, signature);
 
     try {
       await sendEmail({
