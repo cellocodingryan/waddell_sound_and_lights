@@ -4,6 +4,7 @@ import { Archive, ArrowLeft, Check, ChevronDown, Clipboard, Clock, Download, Ext
 import { useAuth } from "../AuthContext";
 import { useCompressionJobs, type CompressionJob, type CompressionMedia } from "../CompressionJobsContext";
 import { SavedToast } from "../components/SavedToast";
+import { ShowNavigation } from "../components/ShowNavigation";
 import { findInventoryStockConflicts, resolveShowInventory, type InventoryRecord, type InventoryRelation, type InventoryStockConflict, type PackingItem } from "../utils/inventory";
 
 type ShowStatus = "QUOTE" | "CONFIRMED" | "CANCELLED";
@@ -1495,11 +1496,17 @@ function stockConflictMessage(conflicts: InventoryStockConflict[]) {
 
 export default function ShowDetailPage() {
   const { id } = useParams();
+  return <ShowDetailEditor key={id} />;
+}
+
+function ShowDetailEditor() {
+  const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const { user, loading: authLoading } = useAuth();
   const { jobs: compressionJobs, startTracking, applyMediaStatuses, mediaUpdates } = useCompressionJobs();
   const [form, setForm] = useState<ShowForm>(emptyForm);
+  const [savedForm, setSavedForm] = useState("");
   const [parameters, setParameters] = useState<ShowParameter[]>([]);
   const [laborRates, setLaborRates] = useState<LaborRate[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItemOption[]>([]);
@@ -1792,6 +1799,7 @@ export default function ShowDetailPage() {
         if (cancelled) return;
 
         setForm(formFromShow(show));
+        setSavedForm(JSON.stringify(formFromShow(show)));
         setParameters(show.parameters ?? []);
         setLaborRates(show.labor_rates ?? []);
         setInventoryItems(show.inventory_items ?? []);
@@ -3190,6 +3198,7 @@ export default function ShowDetailPage() {
 
       const show: ShowResponse = data.show;
       setForm(formFromShow(show));
+      setSavedForm(JSON.stringify(formFromShow(show)));
       setParameters(show.parameters ?? []);
       setLaborRates(show.labor_rates ?? []);
       setInventoryItems(show.inventory_items ?? []);
@@ -3400,6 +3409,7 @@ export default function ShowDetailPage() {
 
       const show: ShowResponse = data.show;
       setForm(formFromShow(show));
+      setSavedForm(JSON.stringify(formFromShow(show)));
       setParameters(show.parameters ?? []);
       setLaborRates(show.labor_rates ?? []);
       setInventoryItems(show.inventory_items ?? []);
@@ -3592,6 +3602,13 @@ export default function ShowDetailPage() {
             </div>
           )}
         </div>
+
+        {id && id !== "new" && (
+          <ShowNavigation id={id} returnTo={returnTo} disabled={loading || saving || llmParsing}
+            hasUnsavedChanges={Boolean(savedForm && JSON.stringify(form) !== savedForm)
+              || Boolean(pendingParsedQuote || llmDescription.trim())
+              || JSON.stringify(eventPageForm) !== JSON.stringify(eventPageFormFromPage(eventPage))} />
+        )}
 
         {loading && (
           <div className="flex items-center justify-center rounded-2xl border border-white/15 bg-white/10 py-16">
