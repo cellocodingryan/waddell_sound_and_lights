@@ -6,6 +6,7 @@ import { draftService, draftingEnabled, scheduleDraft } from './runtime.js';
 import { draftSenders } from './senders.js';
 import { createApprovalGateway } from './approval.js';
 import { draftView, fail } from './service.js';
+import { generateNewEmail } from './newEmail.js';
 export const replyDraftRouter = Router();
 replyDraftRouter.use(requireBusinessAdmin);
 replyDraftRouter.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -33,7 +34,7 @@ replyDraftRouter.get('/', route(async (req, res) => {
 replyDraftRouter.get('/conversation', route(async (req, res) => {
   const { channel, source_id: sourceId, conversation_key: conversationKey } = req.query;
   if (typeof channel !== 'string' || !['email','instagram'].includes(channel)) throw fail(400, 'Choose a conversation.');
-  if (typeof conversationKey === 'string' && conversationKey.length < 1024) {
+  if (channel !== 'email' && typeof conversationKey === 'string' && conversationKey.length < 1024) {
     const row = await draftService.store.lock(channel, conversationKey, tx => tx.get());
     return res.json({ draft: draftView(row), conversation_key: conversationKey });
   }
@@ -54,6 +55,10 @@ replyDraftRouter.post('/draft', route(async (req, res) => {
   if (!['email','instagram'].includes(channel) || typeof sourceId !== 'string' || !sourceId || sourceId.length > 1024) throw fail(400, 'Choose a conversation.');
   const draft = await draftService.observe(channel, sourceId, { manual: true, regenerate: true, actorId: req.session.user.id });
   res.json({ draft: draftView(draft) });
+}));
+replyDraftRouter.post('/compose', route(async (req, res) => {
+  try { res.json({ draft: await generateNewEmail(req.body) }); }
+  catch (error) { if (error.status) throw error; throw fail(503, 'Email drafting is unavailable. Your existing text is preserved.'); }
 }));
 replyDraftRouter.patch('/:id', route(async (req, res) => { res.json({ draft: draftView(await draftService.edit(req.params.id, req.body?.revision, req.body?.body, req.session.user.id)) }); }));
 replyDraftRouter.post('/:id/dismiss', route(async (req, res) => { res.json({ draft: draftView(await draftService.dismiss(req.params.id, req.body?.revision, req.session.user.id)) }); }));

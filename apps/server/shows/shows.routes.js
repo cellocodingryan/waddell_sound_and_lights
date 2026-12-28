@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../auth/requireAuth.js";
+import { requireBusinessAdmin } from '../auth/requireBusinessAdmin.js';
 import { listInstagramPublications, publishInstagramPost } from "../instagram/instagram.publishing.js";
 import { deleteInstagramPublication } from "../instagram/instagram.deletion.js";
 import {
@@ -77,7 +78,7 @@ showsRouter.get("/media/manual-review/:pendingUploadId/content", requireAuth, se
 showsRouter.delete("/media/manual-review/:pendingUploadId", requireAuth, discardManualReviewShowMedia);
 showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
-showsRouter.post("/:id/document/send", requireAuth, sendShowDocument);
+showsRouter.post("/:id/document/send", requireBusinessAdmin, sendShowDocument);
 showsRouter.get("/:id/event-page", requireAuth, getShowEventPage);
 showsRouter.get("/:id/event-page/llm-jobs/latest", requireAuth, getLatestShowEventPageLlmJob);
 showsRouter.get("/:id/event-page/llm-jobs/:jobId", requireAuth, getShowEventPageLlmJob);

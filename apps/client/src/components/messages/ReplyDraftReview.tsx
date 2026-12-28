@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import DraftEditor from './DraftEditor';
 type Draft = { id: string; channel: string; conversation_key: string; incoming_id: string; recipient: string; revision: number; status: string; body: string; missing_information: string[]; error?: string };
 const button = 'rounded-xl border border-white/20 px-3 py-2 text-sm disabled:opacity-50';
 async function request(path: string, options: RequestInit = {}) {
@@ -7,10 +8,9 @@ async function request(path: string, options: RequestInit = {}) {
   if (!res.ok) throw new Error(data.error || 'Drafting is unavailable. Use manual reply.');
   return data;
 }
-export default function ReplyDraftReview({ channel, sourceId, onSent }: { channel: 'email' | 'instagram'; sourceId: string; onSent: () => void }) {
+export default function ReplyDraftReview({ channel, sourceId, onSent, emailSignature }: { channel: 'email' | 'instagram'; sourceId: string; onSent: () => void; emailSignature?: string }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [text, setText] = useState('');
-  const [instruction, setInstruction] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -22,7 +22,7 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
   const load = useCallback(async () => {
     const version = requestVersion.current;
     try {
-      const query = new URLSearchParams({ channel, ...(key.current ? { conversation_key: key.current } : { source_id: sourceId }) });
+      const query = new URLSearchParams({ channel, ...(channel !== 'email' && key.current ? { conversation_key: key.current } : { source_id: sourceId }) });
       const data = await request(`/conversation?${query}`);
       if (version !== requestVersion.current) return;
       setAvailable(data.available !== false);
@@ -70,14 +70,10 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
       <p className="break-all text-xs text-white/70">{draft.channel} → {draft.recipient}<br />Conversation: {draft.conversation_key}<br />Answers incoming message: {draft.incoming_id}</p>
       <a className="block text-xs underline" href={channel === 'email' ? `/messages?message=${encodeURIComponent(draft.incoming_id)}` : `#instagram-message-${encodeURIComponent(draft.incoming_id)}`}>View incoming message</a>
       <p role="status" className="text-sm">Draft status: {draft.status}{draft.status === 'sent' ? ' · sent after approval' : ''}</p>
-      <textarea aria-label="Automatic draft reply" rows={5} value={text} disabled={busy || !editable} onChange={event => { edited.current = true; setText(event.target.value); }}
-        className="w-full rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-base disabled:opacity-60" />
-      {draft.missing_information.length > 0 && <div className="text-sm text-amber-100"><p>Review before sending:</p><ul className="list-disc pl-5">{draft.missing_information.map((item, i) => <li key={i}>{item}</li>)}</ul></div>}
+      <DraftEditor label="Automatic draft reply" value={text} onChange={value => { edited.current = true; setText(value); }} disabled={busy || !editable}
+        channel={channel} signature={emailSignature} missingInformation={draft.missing_information}
+        onRevise={editable ? instruction => { if (!dirty || window.confirm('Discard your unsaved edits and ask the model to revise the saved draft?')) void action('/revise', { revision: draft.revision, instruction }); } : undefined} />
       {draft.error && <p role="alert" className="text-sm text-amber-100">{draft.error}</p>}
-      {editable && <div className="space-y-2"><label className="block text-sm" htmlFor="draft-revision-instruction">Ask the model to revise this draft</label>
-        <div className="flex flex-wrap gap-2"><input id="draft-revision-instruction" value={instruction} onChange={event => setInstruction(event.target.value)} maxLength={2000} placeholder="Make it warmer, shorter, or ask about the event date" className="min-w-64 flex-1 rounded-xl border border-white/20 bg-black/40 px-3 py-2 text-base" />
-          <button type="button" className={button} disabled={busy || !instruction.trim()} onClick={() => { if (!dirty || window.confirm('Discard your unsaved edits and ask the model to revise the saved draft?')) void action('/revise', { revision: draft.revision, instruction: instruction.trim() }); }}>Revise draft</button></div></div>}
-      {tooLong && <p role="alert">Shorten the reply to this channel’s size limit.</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={busy || !editable || !dirty || !text.trim() || tooLong} onClick={() => void action('', { revision: draft.revision, body: text }, 'PATCH')}>Save draft edits</button>
         <button type="button" className={button} disabled={busy || ['sending','sent','unknown'].includes(draft.status)} onClick={() => {
@@ -85,7 +81,8 @@ export default function ReplyDraftReview({ channel, sourceId, onSent }: { channe
         }}>Regenerate draft</button>
         <button type="button" className={button} disabled={busy || ['sending','sent','unknown'].includes(draft.status)} onClick={() => void action('/dismiss', { revision: draft.revision })}>Dismiss draft</button>
         <button type="button" className={`${button} bg-white text-black`} disabled={busy || draft.status !== 'pending' || dirty || !text.trim() || tooLong} onClick={() => {
-          if (window.confirm(`Approve and send this exact ${draft.channel} reply to ${draft.recipient}?\n\n${draft.body}`)) void action('/approve-and-send', { ...draft, confirm: true });
+          const signature = channel === 'email' && emailSignature?.trim() && !draft.body.trimEnd().endsWith(emailSignature.trim()) ? `\n\n-- \n${emailSignature.trim()}` : '';
+          if (window.confirm(`Approve and send this exact ${draft.channel} reply to ${draft.recipient}?\n\n${draft.body}${signature}`)) void action('/approve-and-send', { ...draft, confirm: true });
         }}>Approve and send draft</button>
       </div>
       {dirty && <p className="text-sm text-white/70">Save edits, then review the saved text before approving.</p>}

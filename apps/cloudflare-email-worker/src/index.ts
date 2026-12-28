@@ -6,7 +6,8 @@ export default {
       const subject = message.headers.get("subject") || "";
       const messageId = message.headers.get("message-id") || null;
 
-      const rawText = await streamToString(message.raw);
+      const rawBytes = await streamToBytes(message.raw);
+      const rawText = new TextDecoder().decode(rawBytes);
       const body = extractBody(rawText);
 
       const res = await fetch(env.INBOUND_EMAIL_ENDPOINT, {
@@ -20,6 +21,13 @@ export default {
           subject,
           body,
           message_id: messageId,
+          in_reply_to: message.headers.get("in-reply-to"),
+          references: message.headers.get("references"),
+          sent_at: message.headers.get("date"),
+          reply_to: message.headers.get("reply-to"),
+          to_header: message.headers.get("to"),
+          cc_header: message.headers.get("cc"),
+          raw_email_base64: bytesToBase64(rawBytes),
         }),
       });
 
@@ -46,7 +54,7 @@ export default {
 };
 
 
-async function streamToString(stream) {
+async function streamToBytes(stream) {
   const reader = stream.getReader();
   const chunks = [];
 
@@ -66,7 +74,7 @@ async function streamToString(stream) {
     offset += chunk.length;
   }
 
-  return new TextDecoder("utf-8").decode(all);
+  return all;
 }
 
 /**
@@ -79,7 +87,9 @@ async function streamToString(stream) {
  */
 function extractBody(rawText) {
   // Split out top-level headers and rest
-  const [headerBlock, rest = ""] = rawText.split(/\r?\n\r?\n/, 2);
+  const separator = /\r?\n\r?\n/.exec(rawText);
+  const headerBlock = separator ? rawText.slice(0, separator.index) : "";
+  const rest = separator ? rawText.slice(separator.index + separator[0].length) : rawText;
 
   // Try boundary
   const boundaryMatch = headerBlock.match(/boundary="?([^"\r\n;]+)"?/i);
@@ -110,4 +120,10 @@ function extractBody(rawText) {
 
   // Fallback: non-multipart or we failed to parse – take "rest" as body
   return rest.trim();
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  return btoa(binary);
 }
