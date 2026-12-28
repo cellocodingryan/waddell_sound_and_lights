@@ -6,6 +6,7 @@ import cors from "cors";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "./db/pool.js";
+import { createCanonicalMiddleware } from './seo/canonical.js';
 import { authRouter } from "./auth/auth.routes.js";
 import { fileURLToPath } from 'url';
 import { quickRouter } from "./contact/quick.routes.js";
@@ -37,6 +38,7 @@ import {
   logRequestError,
   requestLoggingMiddleware,
 } from "./utils/logging.js";
+import { privateIndexing } from './seo/indexing.js';
 import { expensesRouter } from "./expenses/expenses.routes.js";
 import { aiJobRouter } from "./reply-drafts/jobRoutes.js";
 import { startEmailAiJobs } from "./reply-drafts/jobs.js";
@@ -102,6 +104,8 @@ process.on("unhandledRejection", (reason) => {
 
 app.set("trust proxy", 1);
 
+app.use(privateIndexing);
+
 // security + parsers
 app.use(helmet({
   contentSecurityPolicy: false,
@@ -162,7 +166,8 @@ app.use(
 );
 
 
-app.use(express.static('../client/dist'));
+// Public page redirects and canonical HTML must run before static index.html.
+app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 // routes
 app.use("/api/auth", authRouter);
