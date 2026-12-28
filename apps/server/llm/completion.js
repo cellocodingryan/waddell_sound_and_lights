@@ -17,7 +17,7 @@ function transportDetail(err) {
 }
 
 // Preserve actionable errors without returning the prompt, generated copy, or a raw HTML error page.
-export async function requestJsonCompletion({ baseUrl, model, stage, workflow = stage, ...parameters }) {
+export async function requestJsonCompletion({ baseUrl, model, stage, workflow = stage, settingLabel = 'Event Pages', ...parameters }) {
   const context = `${stage} (model: ${model})`;
   let response;
   try {
@@ -58,18 +58,23 @@ export async function requestJsonCompletion({ baseUrl, model, stage, workflow = 
     const refusal = concise(choice?.message?.refusal);
     throw new Error(`${context}: ${refusal ? `The model refused the request: ${refusal}` : "The AI server returned no generated text."}${hint}`);
   }
-  const trimmed = content.trim();
+  // Some local reasoning models put completed thinking blocks in message.content.
+  // Remove only complete blocks; incomplete reasoning must never become a draft.
+  const trimmed = content.replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '').trim();
   let parsed;
   try { parsed = JSON.parse(trimmed); } catch {
     // Accept JSON wrapped in prose or a markdown fence, matching the event-page editor's existing behavior.
     const start = trimmed.indexOf("{");
     const end = trimmed.lastIndexOf("}");
-    if (start >= 0 && end > start) {
+    if (!trimmed.startsWith('[') && !/<think\b/i.test(trimmed) && start >= 0 && end > start) {
       try { parsed = JSON.parse(trimmed.slice(start, end + 1)); } catch { /* Report malformed output below. */ }
     }
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`${context}: The model returned text that could not be read as the required JSON object.${hint}${finishReason === "length" || finishReason === "content_filter" ? "" : " Please retry or choose a model that supports JSON output in the Event Pages setting."}`);
+    throw new Error(`${context}: The model returned text that could not be read as the required JSON object.${hint}${finishReason === "length" || finishReason === "content_filter" ? "" : ` Please retry or choose a model that supports JSON output in the ${settingLabel} setting.`}`);
+  }
+  if (finishReason === 'length' || finishReason === 'content_filter') {
+    throw new Error(`${context}: The AI response was incomplete.${hint}`);
   }
   return parsed;
 }
