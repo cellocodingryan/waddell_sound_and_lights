@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../auth/requireAuth.js";
 import { requireBusinessAdmin } from '../auth/requireBusinessAdmin.js';
-import { listInstagramPublications, publishInstagramPost } from "../instagram/instagram.publishing.js";
+import { listInstagramPublications, publishInstagramPost, cancelScheduledPublication } from "../instagram/instagram.publishing.js";
 import { deleteInstagramPublication } from "../instagram/instagram.deletion.js";
 import {
   clockShowLabor,
@@ -87,6 +87,7 @@ showsRouter.post("/:id/event-page/finalize", requireAuth, finalizeShowEventPage)
 showsRouter.post("/:id/event-page/unpublish", requireAuth, unpublishShowEventPage);
 showsRouter.post("/:id/event-page/social-posts/:socialPostId/revise", requireAuth, reviseShowEventPageSocialPost);
 showsRouter.get("/:id/instagram-publications", requireAuth, listInstagramPublications);
+showsRouter.post("/:id/instagram-publications/:publicationId/cancel", requireAuth, cancelScheduledPublication);
 showsRouter.delete("/:id/instagram-publications/:publicationId", requireAuth, deleteInstagramPublication);
 showsRouter.post("/:id/event-page/social-posts/:socialPostId/instagram", requireAuth, publishInstagramPost);
 showsRouter.put("/:id/event-page", requireAuth, updateShowEventPage);

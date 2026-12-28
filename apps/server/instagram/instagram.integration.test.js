@@ -14,7 +14,7 @@ test("real PostgreSQL preserves publications across draft saves, claims jobs onc
   process.env.INSTAGRAM_LOGIN_METHOD = "unified";
   process.env.PUBLIC_SITE_URL = "https://example.com";
   const { pool } = await import("../db/pool.js");
-  const { publishInstagramPost, serveInstagramMedia, runInstagramPublication } = await import("./instagram.publishing.js");
+  const { publishInstagramPost, serveInstagramMedia, runInstagramPublication, cancelScheduledPublication } = await import("./instagram.publishing.js");
   const { deleteInstagramPublication } = await import("./instagram.deletion.js");
   const schemaName = `instagram_${randomUUID().replaceAll("-", "")}`;
   pool.on("connect", (client) => { void client.query(`set search_path to ${schemaName}`); });
@@ -61,7 +61,7 @@ test("real PostgreSQL preserves publications across draft saves, claims jobs onc
     ] }) };
     if (options.method === "DELETE") {
       const id = new URL(url).pathname.split("/").pop();
-      assert.ok(["200", "201"].includes(id));
+      assert.ok(["200", "201", "202"].includes(id));
       return { ok: true, json: async () => ({ success: true, deleted_id: id }) };
     }
     if (new URL(url).searchParams.get("fields") === "id,owner") return { ok: true, json: async () => ({ id: new URL(url).pathname.split("/").pop(), owner: { id: "789" } }) };
@@ -158,4 +158,28 @@ test("real PostgreSQL preserves publications across draft saves, claims jobs onc
   assert.equal(removeNew.body.deleted, true);
   const history = (await pool.query("select instagram_media_id,deletion_status from instagram_publications order by created_at")).rows;
   assert.deepEqual(history, [{ instagram_media_id: "200", deletion_status: "deleted" }, { instagram_media_id: "201", deletion_status: "deleted" }]);
+  const scheduledAt = new Date(Date.now() + 7 * 86400000).toISOString();
+  const scheduleRequest = { ...request, body: { scheduled_at: scheduledAt } };
+  const scheduled = response(); await publishInstagramPost(scheduleRequest, scheduled);
+  assert.equal(scheduled.statusCode, 202);
+  const scheduledId = scheduled.body.publication.id;
+  await runInstagramPublication(scheduledId);
+  const queued = (await pool.query("select * from instagram_publications where id=$1", [scheduledId])).rows[0];
+  assert.equal(queued.status, "queued");
+  assert.equal(queued.scheduled_at.toISOString(), scheduledAt);
+  assert.ok(queued.media_expires_at > queued.scheduled_at);
+  assert.equal(publishes, 2);
+  const cancel = response();
+  await cancelScheduledPublication({ params: { id: showId, publicationId: scheduledId } }, cancel);
+  assert.equal(cancel.body.publication.status, "cancelled");
+  const rescheduled = response(); await publishInstagramPost(scheduleRequest, rescheduled);
+  assert.equal(rescheduled.body.publication.id, scheduledId);
+  await pool.query("update instagram_publications set scheduled_at=now()-interval '1 second', media_expires_at=now()-interval '1 second' where id=$1", [scheduledId]);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await runInstagramPublication(scheduledId);
+  const completed = (await pool.query("select * from instagram_publications where id=$1", [scheduledId])).rows[0];
+  assert.equal(completed.status, "published");
+  assert.ok(completed.media_expires_at > new Date());
+  assert.equal(publishes, 3);
+
 });

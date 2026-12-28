@@ -590,3 +590,46 @@ test("website and social image orders survive saving, publishing, and reloading"
     await expect(gallery.nth(index)).toHaveAttribute("src", `/test-media/${id}`);
   }
 });
+
+test("Instagram scheduling survives navigation and can be cancelled", async ({ page }) => {
+  await expectPageToRender(page, { path: "/media-marketing/shows/show_test", expectedText: "Social Media Copy" });
+  const postId = "11111111-1111-4111-8111-111111111111";
+  const publicationId = "22222222-2222-4222-8222-222222222222";
+  const draft = { id: "page_test", title: "Saved headline", slug: "test-event", media_upload_ids: [], services_provided: [],
+    social_posts: [{ id: postId, platform: "Instagram", post_type: "Feed caption", text: "Scheduled caption", photo_ids: [], notes: "" }] };
+  let publication: Record<string, unknown> | null = null;
+  let saves = 0;
+  let requests = 0;
+  await page.route("**/api/shows/show_test/event-page", route => {
+    if (route.request().method() === "PUT") saves++;
+    return route.fulfill({ json: { event_page: draft } });
+  });
+  await page.route("**/api/shows/show_test/instagram-publications", route => route.fulfill({ json: { publications: publication ? [publication] : [] } }));
+  await page.route(`**/api/shows/show_test/event-page/social-posts/${postId}/instagram`, route => {
+    requests++;
+    expect(saves).toBe(1);
+    const scheduledAt = route.request().postDataJSON().scheduled_at;
+    expect(scheduledAt).toMatch(/Z$/);
+    expect(new Date(scheduledAt).getTime()).toBeGreaterThan(Date.now());
+    publication = { id: publicationId, social_post_id: postId, status: "queued", scheduled_at: scheduledAt, caption: "Scheduled caption" };
+    return route.fulfill({ status: 202, json: { publication } });
+  });
+  await page.route(`**/api/shows/show_test/instagram-publications/${publicationId}/cancel`, route => {
+    expect(route.request().method()).toBe("POST");
+    publication = { ...publication, status: "cancelled" };
+    return route.fulfill({ json: { publication } });
+  });
+  await page.reload();
+  page.on("dialog", dialog => dialog.accept());
+  await page.getByLabel("Instagram publish date and time").fill("2099-06-01T15:30");
+  await page.getByRole("button", { name: "Schedule Instagram post", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Scheduled for Instagram", exact: true })).toBeDisabled();
+  await page.goto("/about");
+  await page.goto("/media-marketing/shows/show_test");
+  const controls = page.getByRole("group", { name: "Instagram publishing", exact: true });
+  await expect(page.getByRole("button", { name: "Scheduled for Instagram", exact: true })).toBeDisabled();
+  await controls.getByRole("button", { name: "Cancel scheduled post", exact: true }).click();
+  await expect(controls.getByText(/Scheduled post cancelled/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish to Instagram", exact: true })).toBeEnabled();
+  expect(requests).toBe(1);
+});
