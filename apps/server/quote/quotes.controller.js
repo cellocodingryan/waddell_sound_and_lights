@@ -1,4 +1,5 @@
 import { sendChatCompletion } from "../llm/chatCompletion.js";
+import { requestJsonCompletion } from "../llm/completion.js";
 import { buildConfiguredPromptMessages } from "../settings/promptSettings.js";
 // src/api/quotes.controller.js
 import { execFile } from "child_process";
@@ -3930,12 +3931,15 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
   const llmStartedAt = Date.now();
 
   try {
-    const llmRes = await sendChatCompletion({
+    const extracted = await requestJsonCompletion({
       baseUrl: localLlmBaseUrl,
       workflow: "quoteParse",
+      stage: "Quote generation",
+      settingLabel: "Creating quote",
       model,
       temperature: 0,
-      max_tokens: 2500,
+      max_tokens: 8192,
+      response_format: { type: "json_object" },
       messages: await buildConfiguredPromptMessages("quoteParse", {
         current_date: now.toISOString(),
         possible_venues: possibleVenues,
@@ -3943,58 +3947,7 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
         description,
       }),
     });
-
     const llmDurationMs = Date.now() - llmStartedAt;
-    const llmBodyText = await llmRes.text().catch((bodyErr) => {
-      logLlmParseIssue(req, "Reading quote parse LLM response body failed", {
-        durationMs: llmDurationMs,
-        model,
-        status: llmRes.status,
-        statusText: llmRes.statusText,
-        error: bodyErr?.message,
-      });
-      return "";
-    });
-    const llmData = parseLlmResponseBody(llmBodyText);
-    if (!llmRes.ok) {
-      logLlmParseIssue(req, "Quote parse LLM request failed", {
-        durationMs: llmDurationMs,
-        model,
-        status: llmRes.status,
-        statusText: llmRes.statusText,
-        detail: typeof llmData.error?.message === "string" ? llmData.error.message : undefined,
-        responsePreview: previewForLog(llmBodyText),
-        descriptionChars: description.length,
-        possibleVenueCount: possibleVenues.length,
-      });
-      throw new Error("llm_request_failed");
-    }
-
-    const content = llmData.choices?.[0]?.message?.content;
-    if (!cleanText(content)) {
-      logLlmParseIssue(req, "Quote parse LLM response had no message content", {
-        durationMs: llmDurationMs,
-        model,
-        responsePreview: previewForLog(llmBodyText),
-        responseKeys: llmData && typeof llmData === "object" ? Object.keys(llmData) : [],
-        descriptionChars: description.length,
-        possibleVenueCount: possibleVenues.length,
-      });
-      throw new Error("llm_parse_failed_missing_message_content");
-    }
-
-    const extracted = extractJsonObject(content);
-    if (!extracted) {
-      logLlmParseIssue(req, "Quote parse LLM content was not valid JSON", {
-        durationMs: llmDurationMs,
-        model,
-        contentPreview: previewForLog(content),
-        responsePreview: previewForLog(llmBodyText),
-        descriptionChars: description.length,
-        possibleVenueCount: possibleVenues.length,
-      });
-      throw new Error("llm_parse_failed_invalid_json");
-    }
 
     const normalized = normalizeParsedQuotePayload(extracted, description, possibleVenues);
     if (!normalized) {
@@ -4002,11 +3955,10 @@ async function parseQuoteDescriptionWithLlm(req, description, possibleVenues) {
         durationMs: llmDurationMs,
         parsedType: Array.isArray(extracted) ? "array" : typeof extracted,
         parsedKeys: extracted && typeof extracted === "object" && !Array.isArray(extracted) ? Object.keys(extracted) : [],
-        contentPreview: previewForLog(content),
         descriptionChars: description.length,
         possibleVenueCount: possibleVenues.length,
       });
-      throw new Error("llm_parse_failed_invalid_payload_shape");
+      throw new Error("Quote generation: The model returned JSON without usable quote fields. Please retry or check the Creating quote AI prompt in Settings.");
     }
 
     const scheduleItems = normalizeQuoteSchedule(Array.isArray(extracted.schedule_items)

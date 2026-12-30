@@ -79,6 +79,44 @@ test("quote jobs return all scheduled activities with computed durations and end
   assert.equal(job.result.quote.ends_at, "2027-09-14T19:30:00.000Z");
 });
 
+for (const [label, content, finishReason, expected] of [
+  ['reasoning and fenced JSON', '<think>Consider {venue} and {schedule}.</think>\n```json\n{"title":"Gala"}\n```', 'stop', null],
+  ['truncated JSON', '{"title":"Gala', 'length', /output token limit/],
+  ['token-limited complete object', '{"title":"Gala"}', 'length', /incomplete/],
+  ['malformed output', 'Here is your quote', 'stop', /Creating quote setting/],
+  ['unfinished reasoning', '<think>Maybe {"title":"Not final"}', 'stop', /required JSON object/],
+  ['array output', '[{"title":"Gala"}]', 'stop', /required JSON object/],
+  ['empty reasoning response', '', 'length', /no generated text.*output token limit/],
+]) test(`quote generation handles ${label}`, async t => {
+  t.mock.method(console, 'info', () => {});
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(pool, 'query', async () => ({ rows: [] }));
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const request = JSON.parse(init.body);
+    assert.deepEqual(request.response_format, { type: 'json_object' });
+    assert.ok(request.max_tokens >= 8192);
+    return new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: finishReason }] }));
+  });
+  const res = response();
+  await parseQuoteDescription({ body: { description: 'Private customer details' } }, res);
+  let job;
+  for (let i = 0; i < 100; i++) {
+    job = await selectLlmJob(res.body.llm_job.id);
+    if (['completed', 'failed'].includes(job.status)) break;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  if (expected) {
+    assert.equal(job.status, 'failed');
+    assert.match(job.error, /Quote generation/);
+    assert.match(job.error, expected);
+    assert.ok(!job.error.includes('Private customer details'));
+    assert.equal(job.result, null);
+  } else {
+    assert.equal(job.status, 'completed', job.error);
+    assert.equal(job.result.quote.title, 'Gala');
+  }
+});
+
 test("quote jobs use database labor minimums and a ten-hour fallback for unstated ends", async (t) => {
   t.mock.method(console, "info", () => {});
   const rate = { id: "a1", name: "A1", possible_minimum_hours: [4, 8] };
