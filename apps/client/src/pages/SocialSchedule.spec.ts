@@ -43,7 +43,9 @@ test('adding posts saves the show and switches to removal until waiting posts ar
     return route.fulfill({ json: { publications, schedule: { enabled: false, posts_per_week: 3 }, can_manage: true } });
   });
   await page.reload();
-  const panel = page.getByRole('region', { name: 'Show automatic posting', exact: true });
+  const instagram = page.getByRole('group', { name: 'Instagram publishing', exact: true });
+  await expect(instagram.getByRole('button', { name: 'Publish to Instagram', exact: true })).toBeVisible();
+  const panel = instagram.getByRole('region', { name: 'Show automatic posting', exact: true });
   await expect(panel).toContainText('Automatic posting is paused');
   await page.getByRole('textbox', { name: 'Post copy', exact: true }).fill('Reviewed caption');
   page.on('dialog', dialog => dialog.accept());
@@ -79,6 +81,31 @@ test('a failed marketing save never queues the show and keeps the edited caption
   await expect(page.getByRole('textbox', { name: 'Post copy', exact: true })).toHaveValue('Keep my edit');
 });
 
+test('queue controls appear once inside Instagram publishing and follow the Instagram platform', async ({ page }) => {
+  await expectPageToRender(page, { path: '/media-marketing/shows/show_test', expectedText: 'Social Media Copy' });
+  await page.route('**/api/shows/show_test/event-page', route => route.fulfill({ json: { event_page: {
+    title: 'Concert', slug: 'concert', media_upload_ids: [], services_provided: [],
+    social_posts: ['Facebook', 'Instagram', 'Instagram'].map((platform, index) => ({
+      id: `11111111-1111-4111-8111-11111111111${index}`, platform, post_type: 'Feed caption', text: `${platform} caption ${index}`, photo_ids: [], notes: '',
+    })),
+  } } }));
+  await page.reload();
+  const queue = page.getByRole('region', { name: 'Show automatic posting', exact: true });
+  const instagram = page.getByRole('group', { name: 'Instagram publishing', exact: true });
+  const articles = page.getByRole('article').filter({ has: page.getByRole('combobox', { name: 'Platform', exact: true }) });
+  await expect(queue).toHaveCount(1);
+  await expect(instagram).toHaveCount(2);
+  await expect(instagram.first().getByRole('region', { name: 'Show automatic posting', exact: true })).toBeVisible();
+  await expect(articles.nth(0).getByRole('button', { name: 'Add post to posting queue', exact: true })).toHaveCount(0);
+
+  await articles.nth(1).getByRole('combobox', { name: 'Platform', exact: true }).selectOption('Facebook');
+  await expect(queue).toHaveCount(1);
+  await expect(articles.nth(2).getByRole('group', { name: 'Instagram publishing', exact: true }).getByRole('region', { name: 'Show automatic posting', exact: true })).toBeVisible();
+
+  await articles.nth(2).getByRole('combobox', { name: 'Platform', exact: true }).selectOption('Facebook');
+  await expect(queue).toHaveCount(0);
+});
+
 test('read-only accounts can inspect the schedule without publishing controls', async ({ page }) => {
   await expectPageToRender(page, { path: '/settings', expectedText: 'Settings' });
   await page.route('**/api/settings/social-schedule', route => route.fulfill({ json: { schedule: { enabled: true, posts_per_week: 3 }, queue: [], can_manage: false } }));
@@ -90,10 +117,10 @@ test('read-only accounts can inspect the schedule without publishing controls', 
 
 test('queue validation errors remain visible after status refresh and allow retry', async ({ page }) => {
   await expectPageToRender(page, { path: '/media-marketing/shows/show_test', expectedText: 'Social Media Copy' });
-  await page.route('**/api/shows/show_test/event-page', route => route.fulfill({ json: { event_page: { title: 'Concert', slug: 'concert', media_upload_ids: [], services_provided: [], social_posts: [] } } }));
+  await page.route('**/api/shows/show_test/event-page', route => route.fulfill({ json: { event_page: { title: 'Concert', slug: 'concert', media_upload_ids: [], services_provided: [], social_posts: [{ id: '11111111-1111-4111-8111-111111111111', platform: 'Instagram', post_type: 'Feed caption', text: 'Caption', photo_ids: [] }] } } }));
   let reads = 0;
   await page.route('**/api/shows/show_test/instagram-auto-queue', route => {
-    if (route.request().method() === 'POST') return route.fulfill({ status: 400, json: { error: 'Save at least one Instagram post before adding it to the posting queue.' } });
+    if (route.request().method() === 'POST') return route.fulfill({ status: 400, json: { error: 'All selected media must still be approved for social media.' } });
     reads++;
     return route.fulfill({ json: { publications: [], schedule: { enabled: true, posts_per_week: 3 }, can_manage: true } });
   });
@@ -103,6 +130,6 @@ test('queue validation errors remain visible after status refresh and allow retr
   const before = reads;
   await panel.getByRole('button', { name: 'Add post to posting queue', exact: true }).click();
   await expect.poll(() => reads).toBeGreaterThan(before);
-  await expect(panel.getByRole('alert')).toContainText('Save at least one Instagram post');
+  await expect(panel.getByRole('alert')).toContainText('All selected media must still be approved');
   await expect(panel.getByRole('button', { name: 'Add post to posting queue', exact: true })).toBeEnabled();
 });

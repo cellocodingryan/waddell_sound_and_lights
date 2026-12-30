@@ -383,7 +383,8 @@ disabled). Slots are spaced evenly using elapsed time across the week; they are
 not tied to particular weekdays or a local clock time.
 
 On a show's **Media & Marketing** page, review the Instagram captions and social
-media selection, then choose **Add post to posting queue**. This saves the
+media selection, then choose **Add post to posting queue** in the Instagram
+publishing section, just below **Publish to Instagram**. This saves the
 current marketing edits and reserves a slot for each saved Instagram draft that
 isn't already scheduled, published, failed, or awaiting outcome verification.
 The first slot is one posting interval into the future. Ready shows can be queued

@@ -1185,13 +1185,16 @@ export default function MediaMarketingShow() {
                         {post.platform.trim().toLowerCase() === "instagram" && post.id && id && (
                           <InstagramPublishButton showId={id} postId={post.id} busy={marketingBusy}
                             refreshKey={instagramRefresh} onPublicationChanged={() => setInstagramRefresh((current) => current + 1)}
-                            onSave={async () => Boolean(await saveMarketing(false, true))} />
+                            onSave={async () => Boolean(await saveMarketing(false, true))}>
+                            {index === form.social_posts.findIndex(item => item.platform.trim().toLowerCase() === "instagram") && (
+                              <ShowSocialQueue showId={id} busy={marketingBusy} refreshKey={instagramRefresh}
+                                onSave={async () => Boolean(await saveMarketing(false, true))} onChanged={() => setInstagramRefresh(current => current + 1)} />
+                            )}
+                          </InstagramPublishButton>
                         )}
                       </article>
                     ); })}
                   </fieldset>
-                  {id && <ShowSocialQueue showId={id} busy={marketingBusy} refreshKey={instagramRefresh}
-                    onSave={async () => Boolean(await saveMarketing(false, true))} onChanged={() => setInstagramRefresh(current => current + 1)} />}
                   {id && <InstagramPublishedPosts showId={id} refreshKey={instagramRefresh} onDeleted={() => setInstagramRefresh((current) => current + 1)} />}
                 </div>
               </section>
