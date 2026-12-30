@@ -3,6 +3,7 @@ import { requireAuth } from "../auth/requireAuth.js";
 import { requireBusinessAdmin } from '../auth/requireBusinessAdmin.js';
 import { listInstagramPublications, publishInstagramPost, cancelScheduledPublication } from "../instagram/instagram.publishing.js";
 import { deleteInstagramPublication } from "../instagram/instagram.deletion.js";
+import { getShowAutoQueue, queueReadyShow, removeReadyShow } from '../instagram/instagram.autoSchedule.js';
 import {
   clockShowLabor,
   createShow,
@@ -87,6 +88,9 @@ showsRouter.post("/:id/event-page/finalize", requireAuth, finalizeShowEventPage)
 showsRouter.post("/:id/event-page/unpublish", requireAuth, unpublishShowEventPage);
 showsRouter.post("/:id/event-page/social-posts/:socialPostId/revise", requireAuth, reviseShowEventPageSocialPost);
 showsRouter.get("/:id/instagram-publications", requireAuth, listInstagramPublications);
+showsRouter.get('/:id/instagram-auto-queue', requireAuth, getShowAutoQueue);
+showsRouter.post('/:id/instagram-auto-queue', requireBusinessAdmin, queueReadyShow);
+showsRouter.delete('/:id/instagram-auto-queue', requireBusinessAdmin, removeReadyShow);
 showsRouter.post("/:id/instagram-publications/:publicationId/cancel", requireAuth, cancelScheduledPublication);
 showsRouter.delete("/:id/instagram-publications/:publicationId", requireAuth, deleteInstagramPublication);
 showsRouter.post("/:id/event-page/social-posts/:socialPostId/instagram", requireAuth, publishInstagramPost);

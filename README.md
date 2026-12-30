@@ -374,3 +374,41 @@ model's generation lock.
 
 Run the integration checks with a separate `email_jobs_test` database:
 `EMAIL_JOBS_TEST_DATABASE_URL=postgresql://user:password@localhost/email_jobs_test node --test apps/server/reply-drafts/jobs.integration.test.js`.
+
+### Automatic Instagram queue
+
+In **Settings → Integrations → Automatic Instagram posting**, the business
+administrator can enable posting and choose 1–21 posts per week (default: 3,
+disabled). Slots are spaced evenly using elapsed time across the week; they are
+not tied to particular weekdays or a local clock time.
+
+On a show's **Media & Marketing** page, review the Instagram captions and social
+media selection, then choose **Add post to posting queue** in the Instagram
+publishing section, just below **Publish to Instagram**. This saves the
+current marketing edits and reserves a slot for each saved Instagram draft that
+isn't already scheduled, published, failed, or awaiting outcome verification.
+The first slot is one posting interval into the future. Ready shows can be queued
+while posting is paused. Facebook and the other social drafts remain manual.
+
+Each queue entry preserves its caption and approved media snapshot, including
+when later edits replace draft records. While queued, the button changes to
+**Remove post from posting queue**, which cancels the show's waiting entries.
+Add the posts to the queue again to capture revised content.
+Posts already processing continue. Failed entries require explicit retry through
+the existing publishing controls; unknown outcomes require checking Instagram.
+
+Pausing stops waiting automatic entries. Resuming or changing the rate assigns
+fresh future slots in queue order. After downtime, the worker publishes one due
+automatic post and moves later slots forward, avoiding a catch-up burst. Manual
+publish times are independent of this rate. Settings lists the next 100 waiting
+posts; each show displays its saved automatic publication statuses.
+
+Apply `apps/server/schema.sql` before deployment to add `instagram_auto_schedule`
+and `instagram_publications.auto_scheduled`. Reapplying the schema preserves the
+saved schedule and queue. The existing minute-by-minute worker resumes work after
+restart and rechecks the connected account, show availability and media approval.
+Tokens are never included in queue responses.
+
+Validation: `INSTAGRAM_TEST_DATABASE_URL=postgresql://user:password@localhost/instagram_test npm --prefix apps/server run test:instagram`
+uses a separate database named `instagram_test` and isolated temporary schemas.
+Browser checks: `npm --prefix apps/client test -- SocialSchedule.spec.ts`.

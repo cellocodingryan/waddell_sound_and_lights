@@ -1524,6 +1524,19 @@ create unique index if not exists instagram_publications_current_post_idx
   on instagram_publications(social_post_id) where deleted_at is null;
 alter table instagram_publications drop constraint if exists instagram_publications_social_post_id_key;
 
+-- Ready shows reserve evenly spaced Instagram slots across the shared queue.
+create table if not exists instagram_auto_schedule (
+  id integer primary key check (id = 1),
+  enabled boolean not null default false,
+  posts_per_week integer not null default 3 check (posts_per_week between 1 and 21),
+  last_slot_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+insert into instagram_auto_schedule (id) values (1) on conflict (id) do nothing;
+alter table instagram_publications add column if not exists auto_scheduled boolean not null default false;
+create index if not exists instagram_publications_auto_queue_idx on instagram_publications(scheduled_at)
+  where auto_scheduled and status = 'queued';
+
 -- Automatic reply drafts, explicit approval and audit history.
 create table if not exists reply_drafts (
   id uuid primary key default gen_random_uuid(),

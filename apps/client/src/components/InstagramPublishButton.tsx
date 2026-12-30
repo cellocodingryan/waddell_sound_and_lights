@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Instagram, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import InstagramUnpublishButton from "./InstagramUnpublishButton";
@@ -6,8 +6,8 @@ import InstagramUnpublishButton from "./InstagramUnpublishButton";
 type Publication = { id?: string; social_post_id: string; status: "queued" | "preparing" | "processing" | "publishing" | "published" | "failed" | "unknown" | "cancelled"; error?: string | null; published_at?: string | null; scheduled_at?: string | null; deleted_at?: string | null; caption?: string; media_id?: string | null; deletion_error?: string | null };
 const active = new Set(["queued", "preparing", "processing", "publishing"]);
 
-export default function InstagramPublishButton({ showId, postId, busy, onSave, refreshKey = 0, onPublicationChanged }: {
-  showId: string; postId: string; busy: boolean; onSave: () => Promise<boolean>; refreshKey?: number; onPublicationChanged?: () => void;
+export default function InstagramPublishButton({ showId, postId, busy, onSave, refreshKey = 0, onPublicationChanged, children }: {
+  showId: string; postId: string; busy: boolean; onSave: () => Promise<boolean>; refreshKey?: number; onPublicationChanged?: () => void; children?: ReactNode;
 }) {
   const [publication, setPublication] = useState<Publication | null>(null);
   const [deletionAvailable, setDeletionAvailable] = useState(false);
@@ -102,6 +102,7 @@ export default function InstagramPublishButton({ showId, postId, busy, onSave, r
           {scheduled ? "Scheduled for Instagram" : submitting || inProgress ? "Publishing to Instagram…" : deleted ? "Publish to Instagram again" : published ? "Published to Instagram" : unknown ? "Check Instagram account" : publication?.status === "failed" ? "Retry Instagram publishing" : scheduleTime ? "Schedule Instagram post" : "Publish to Instagram"}
         </button>
       </div>
+      {children}
       {checking && <p role="status" className="mt-2 text-sm text-white/55">Checking Instagram publishing status…</p>}
       {inProgress && !scheduled && <p role="status" className="mt-2 text-sm">Instagram is processing this post. You can leave and return later.</p>}
       {scheduled && <div className="mt-2 text-sm"><p role="status">Scheduled for {new Date(publication!.scheduled_at!).toLocaleString()}. You can leave this page. Later edits do not change this scheduled snapshot.</p>

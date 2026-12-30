@@ -295,7 +295,7 @@ test("single-caption revision saves current edits first and preserves other edit
   await expect(post.getByRole("button", { name: "Revise this post", exact: true })).toBeDisabled();
   await post.getByRole("textbox", { name: "Revision notes", exact: true }).fill("Make this warmer and shorter.");
   await post.getByRole("button", { name: "Revise this post", exact: true }).click();
-  await expect(post.getByRole("status")).toContainText("Revising this caption");
+  await expect(post.getByRole("status").filter({ hasText: "Revising this caption" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Refine with AI", exact: true })).toBeDisabled();
   await expect(post.getByRole("textbox", { name: "Post copy", exact: true })).toBeDisabled();
@@ -306,7 +306,7 @@ test("single-caption revision saves current edits first and preserves other edit
   await expect(page.getByRole("textbox", { name: "Post copy", exact: true }).nth(1)).toHaveValue("Keep this Facebook caption");
   await expect(post.getByRole("textbox", { name: "Notes", exact: true })).toHaveValue("Instagram notes");
   await expect(post.getByRole("textbox", { name: "Revision notes", exact: true })).toHaveValue("");
-  await expect(post.getByRole("status")).toHaveText("Caption revised and saved. Review the updated copy.");
+  await expect(post.getByRole("status").filter({ hasText: "Caption revised and saved." })).toHaveText("Caption revised and saved. Review the updated copy.");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
   expect(revisions).toBe(1);
 });
