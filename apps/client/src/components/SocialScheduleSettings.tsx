@@ -39,7 +39,7 @@ export default function SocialScheduleSettings() {
 
   return <section aria-label="Automatic Instagram posting" className="border-b border-white/10 p-4 md:p-6">
     <h3 className="text-xl font-semibold">Automatic Instagram posting</h3>
-    <p className="mt-2 text-sm text-white/60">Set a weekly posting rate, then mark shows ready in Media &amp; Marketing. Saved Instagram posts are spaced evenly across the week. Other social platforms use their existing manual workflow.</p>
+    <p className="mt-2 text-sm text-white/60">Set a weekly posting rate, then choose Add post to posting queue in a show’s Media &amp; Marketing page. Saved Instagram posts are spaced evenly across the week. Other social platforms use their existing manual workflow.</p>
     {error && <p role="alert" className="mt-3 text-sm text-red-200">{error} <button type="button" className="underline" onClick={() => setRefresh(value => value + 1)}>Reload posting schedule</button></p>}
     {message && <p role="status" className="mt-3 text-sm text-green-100">{message}</p>}
     {schedule && <>

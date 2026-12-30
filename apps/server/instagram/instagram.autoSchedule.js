@@ -93,10 +93,10 @@ export async function queueReadyShow(req, res) {
       const show = await client.query("select id from shows where id = $1 and deleted_at is null and status <> 'CANCELLED' for share", [showId]);
       if (!show.rows[0]) throw fail(404, 'This show is unavailable or cancelled.');
       const config = await getInstagramConnection(client);
-      if (!config.configured) throw fail(503, 'Connect Instagram in Settings before marking a show ready.');
+      if (!config.configured) throw fail(503, 'Connect Instagram in Settings before adding posts to the posting queue.');
       const posts = await client.query(`select esp.* from event_page_social_posts esp join event_pages ep on ep.id = esp.event_page_id
         where ep.show_id = $1 and lower(trim(esp.platform)) = 'instagram' order by esp.sort_order, esp.id for share of esp`, [showId]);
-      if (!posts.rows.length) throw fail(400, 'Save at least one Instagram post before marking this show ready.');
+      if (!posts.rows.length) throw fail(400, 'Save at least one Instagram post before adding it to the posting queue.');
       let previous = schedule.last_slot_at;
       const output = [];
       for (const post of posts.rows) {

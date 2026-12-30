@@ -383,15 +383,16 @@ disabled). Slots are spaced evenly using elapsed time across the week; they are
 not tied to particular weekdays or a local clock time.
 
 On a show's **Media & Marketing** page, review the Instagram captions and social
-media selection, then choose **Mark show ready for Instagram**. This saves the
+media selection, then choose **Add post to posting queue**. This saves the
 current marketing edits and reserves a slot for each saved Instagram draft that
 isn't already scheduled, published, failed, or awaiting outcome verification.
 The first slot is one posting interval into the future. Ready shows can be queued
 while posting is paused. Facebook and the other social drafts remain manual.
 
 Each queue entry preserves its caption and approved media snapshot, including
-when later edits replace draft records. **Remove show from automatic queue**
-cancels waiting entries; mark the show ready again to capture revised content.
+when later edits replace draft records. While queued, the button changes to
+**Remove post from posting queue**, which cancels the show's waiting entries.
+Add the posts to the queue again to capture revised content.
 Posts already processing continue. Failed entries require explicit retry through
 the existing publishing controls; unknown outcomes require checking Instagram.
 

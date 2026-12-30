@@ -147,7 +147,7 @@ export async function runInstagramPublication(id) {
     }
     if (row.auto_scheduled) {
       const available = await client.query("select id from shows where id = $1 and deleted_at is null and status <> 'CANCELLED'", [row.show_id]);
-      if (!available.rows[0]) throw new Error('This show was deleted or cancelled after it was marked ready.');
+      if (!available.rows[0]) throw new Error('This show was deleted or cancelled after its posts were added to the posting queue.');
     }
     const waitUntilReady = (container) => waitForInstagramContainer(container, api);
     let containerId = row.container_id;

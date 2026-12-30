@@ -25,7 +25,7 @@ test('Settings saves the weekly rate and enabled state, lists waiting shows, and
   await expect(panel.getByRole('status')).toContainText('paused');
 });
 
-test('a show saves before readiness, restores its queued snapshot, and can remove waiting posts', async ({ page }) => {
+test('adding posts saves the show and switches to removal until waiting posts are removed', async ({ page }) => {
   await expectPageToRender(page, { path: '/media-marketing/shows/show_test', expectedText: 'Social Media Copy' });
   const postId = '11111111-1111-4111-8111-111111111111';
   let draft = { id: 'page_test', title: 'Ready concert', slug: 'ready-concert', media_upload_ids: [], services_provided: [],
@@ -47,14 +47,16 @@ test('a show saves before readiness, restores its queued snapshot, and can remov
   await expect(panel).toContainText('Automatic posting is paused');
   await page.getByRole('textbox', { name: 'Post copy', exact: true }).fill('Reviewed caption');
   page.on('dialog', dialog => dialog.accept());
-  await panel.getByRole('button', { name: 'Mark show ready for Instagram' }).click();
-  await expect(panel.getByRole('button', { name: 'Show is ready to post' })).toBeDisabled();
+  await panel.getByRole('button', { name: 'Add post to posting queue', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Remove post from posting queue', exact: true })).toBeEnabled();
+  await expect(panel.getByRole('button', { name: 'Add post to posting queue', exact: true })).toHaveCount(0);
   await expect(panel).toContainText('Reviewed caption');
   expect(operations).toEqual(['save', 'ready']);
   await page.reload();
   await expect(panel).toContainText('Queued (paused)');
-  await panel.getByRole('button', { name: 'Remove show from automatic queue' }).click();
-  await expect(panel.getByRole('button', { name: 'Mark show ready for Instagram' })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Remove post from posting queue', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Add post to posting queue', exact: true })).toBeEnabled();
+  await expect(panel.getByRole('button', { name: 'Remove post from posting queue', exact: true })).toHaveCount(0);
   expect(operations).toEqual(['save', 'ready', 'remove']);
 });
 
@@ -71,7 +73,7 @@ test('a failed marketing save never queues the show and keeps the edited caption
   await page.reload();
   await page.getByRole('textbox', { name: 'Post copy', exact: true }).fill('Keep my edit');
   page.on('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: 'Mark show ready for Instagram' }).click();
+  await page.getByRole('button', { name: 'Add post to posting queue', exact: true }).click();
   await expect(page.getByText('Could not save marketing: Save failed')).toBeVisible();
   expect(queued).toBe(false);
   await expect(page.getByRole('textbox', { name: 'Post copy', exact: true })).toHaveValue('Keep my edit');
@@ -86,12 +88,12 @@ test('read-only accounts can inspect the schedule without publishing controls', 
   await expect(panel.getByRole('button', { name: 'Save posting schedule' })).toHaveCount(0);
 });
 
-test('readiness validation errors remain visible after status refresh and allow retry', async ({ page }) => {
+test('queue validation errors remain visible after status refresh and allow retry', async ({ page }) => {
   await expectPageToRender(page, { path: '/media-marketing/shows/show_test', expectedText: 'Social Media Copy' });
   await page.route('**/api/shows/show_test/event-page', route => route.fulfill({ json: { event_page: { title: 'Concert', slug: 'concert', media_upload_ids: [], services_provided: [], social_posts: [] } } }));
   let reads = 0;
   await page.route('**/api/shows/show_test/instagram-auto-queue', route => {
-    if (route.request().method() === 'POST') return route.fulfill({ status: 400, json: { error: 'Save at least one Instagram post before marking this show ready.' } });
+    if (route.request().method() === 'POST') return route.fulfill({ status: 400, json: { error: 'Save at least one Instagram post before adding it to the posting queue.' } });
     reads++;
     return route.fulfill({ json: { publications: [], schedule: { enabled: true, posts_per_week: 3 }, can_manage: true } });
   });
@@ -99,8 +101,8 @@ test('readiness validation errors remain visible after status refresh and allow 
   page.on('dialog', dialog => dialog.accept());
   const panel = page.getByRole('region', { name: 'Show automatic posting', exact: true });
   const before = reads;
-  await panel.getByRole('button', { name: 'Mark show ready for Instagram' }).click();
+  await panel.getByRole('button', { name: 'Add post to posting queue', exact: true }).click();
   await expect.poll(() => reads).toBeGreaterThan(before);
   await expect(panel.getByRole('alert')).toContainText('Save at least one Instagram post');
-  await expect(panel.getByRole('button', { name: 'Mark show ready for Instagram' })).toBeEnabled();
+  await expect(panel.getByRole('button', { name: 'Add post to posting queue', exact: true })).toBeEnabled();
 });
