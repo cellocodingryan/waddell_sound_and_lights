@@ -878,6 +878,7 @@ async function selectEventPageBySlug(slug, { publishedOnly = true } = {}) {
       left join shows s on s.id = ep.show_id
       where ep.slug = $1
         and ($2::boolean = false or ep.is_published = true)
+        and ($2::boolean = false or s.deleted_at is null)
       limit 1
     `,
     [slug, publishedOnly]
@@ -1376,6 +1377,7 @@ export async function listPublishedEventPages(req, res) {
         from event_pages ep
         left join shows s on s.id = ep.show_id
         where ep.is_published = true
+          and s.deleted_at is null
         order by
           case s.show_importance
             when 'a1' then 7

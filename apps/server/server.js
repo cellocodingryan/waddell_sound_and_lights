@@ -39,6 +39,7 @@ import {
   requestLoggingMiddleware,
 } from "./utils/logging.js";
 import { privateIndexing } from './seo/indexing.js';
+import { createPublicHtmlMiddleware, httpsRedirect } from './seo/publicHtml.js';
 import { expensesRouter } from "./expenses/expenses.routes.js";
 import { aiJobRouter } from "./reply-drafts/jobRoutes.js";
 import { startEmailAiJobs } from "./reply-drafts/jobs.js";
@@ -103,6 +104,7 @@ process.on("unhandledRejection", (reason) => {
 });
 
 app.set("trust proxy", 1);
+app.use(httpsRedirect({ siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 app.use(privateIndexing);
 
@@ -167,6 +169,7 @@ app.use(
 
 
 // Public page redirects and canonical HTML must run before static index.html.
+app.use(await createPublicHtmlMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com' }));
 app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 // routes
