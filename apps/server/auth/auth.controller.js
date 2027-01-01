@@ -1,3 +1,4 @@
+import { isBusinessAdmin } from "./requireBusinessAdmin.js";
 import bcrypt from "bcrypt";
 import { pool } from "../db/pool.js";
 import { logRequestError } from "../utils/logging.js";
@@ -54,7 +55,7 @@ export async function register(req, res) {
       );
 
       req.session.user = { id: updated[0].id, email: updated[0].email };
-      return res.status(200).json({ user: req.session.user });
+      return res.status(200).json({ user: { ...req.session.user, is_master: isBusinessAdmin(req.session.user) } });
     }
 
     // --------------------------------------------------------
@@ -69,7 +70,7 @@ export async function register(req, res) {
 
     req.session.user = { id: created[0].id, email: created[0].email };
 
-    return res.status(201).json({ user: req.session.user });
+    return res.status(201).json({ user: { ...req.session.user, is_master: isBusinessAdmin(req.session.user) } });
 
   } catch (e) {
     if (e.code === "23505") {
@@ -98,7 +99,7 @@ export async function login(req, res) {
     if (!ok) return res.status(401).json({ error: "invalid_credentials" });
 
     req.session.user = { id: user.id, email: user.email };
-    res.json({ user: req.session.user });
+    res.json({ user: { ...req.session.user, is_master: isBusinessAdmin(req.session.user) } });
   } catch (e) {
     logRequestError(req, e, "Login failed");
     res.status(500).json({ error: "server_error" });
@@ -113,5 +114,5 @@ export function logout(req, res) {
 }
 
 export function me(req, res) {
-  res.json({ user: req.session?.user ?? null });
+  res.json({ user: req.session?.user ? { ...req.session.user, is_master: isBusinessAdmin(req.session.user) } : null });
 }

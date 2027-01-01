@@ -1,3 +1,4 @@
+import { requireBusinessAdmin } from "../auth/requireBusinessAdmin.js";
 import { Router } from "express";
 import { requireAuth } from "../auth/requireAuth.js";
 import {
@@ -10,6 +11,6 @@ import {
 export const laborRatesRouter = Router();
 
 laborRatesRouter.get("/", requireAuth, listLaborRates);
-laborRatesRouter.post("/", requireAuth, createLaborRate);
-laborRatesRouter.patch("/:id", requireAuth, updateLaborRate);
-laborRatesRouter.delete("/:id", requireAuth, deleteLaborRate);
+laborRatesRouter.post("/", requireBusinessAdmin, createLaborRate);
+laborRatesRouter.patch("/:id", requireBusinessAdmin, updateLaborRate);
+laborRatesRouter.delete("/:id", requireBusinessAdmin, deleteLaborRate);

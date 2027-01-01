@@ -4,7 +4,7 @@ import { Navigate, createBrowserRouter, RouterProvider } from 'react-router-dom'
 import './index.css';
 import App from './App.tsx';
 import Home from './pages/Home';
-import { AuthProvider } from './AuthContext.tsx';
+import { AuthProvider, useAuth } from './AuthContext.tsx';
 import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 
 const Privacy = lazy(() => import('./pages/Privacy'));
@@ -50,6 +50,13 @@ function withSuspense(element: ReactNode) {
   );
 }
 
+function MasterOnly({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) return <p>Loading...</p>;
+  if (!user?.is_master) return <main className="p-6"><h1>Administrator access required</h1><p>Only the business owner can manage shows and marketing.</p></main>;
+  return children;
+}
+
 // Define routes
 const router = createBrowserRouter([
   { path: '/sign-contract/:token', element: withSuspense(<SignContract />), errorElement: <RouteErrorBoundary /> },
@@ -80,12 +87,12 @@ const router = createBrowserRouter([
       { path: 'past-shows', element: withSuspense(<Shows view="past" />) },
       { path: 'cancelled-shows', element: withSuspense(<Shows view="cancelled" />) },
       { path: 'deleted-shows', element: withSuspense(<Shows view="deleted" />) },
-      { path: 'shows/import', element: withSuspense(<ShowImport />) },
-      { path: 'media-marketing', element: withSuspense(<MediaMarketing />) },
-      { path: 'media-marketing/shows/:id', element: withSuspense(<MediaMarketingShow />) },
-      { path: 'media-marketing/auto-match', element: withSuspense(<AutoMatchMedia />) },
+      { path: 'shows/import', element: withSuspense(<MasterOnly><ShowImport /></MasterOnly>) },
+      { path: 'media-marketing', element: withSuspense(<MasterOnly><MediaMarketing /></MasterOnly>) },
+      { path: 'media-marketing/shows/:id', element: withSuspense(<MasterOnly><MediaMarketingShow /></MasterOnly>) },
+      { path: 'media-marketing/auto-match', element: withSuspense(<MasterOnly><AutoMatchMedia /></MasterOnly>) },
       { path: 'shows/media/auto-match', element: <Navigate to="/media-marketing/auto-match" replace /> },
-      { path: 'shows/new', element: withSuspense(<AddQuote />) },
+      { path: 'shows/new', element: withSuspense(<MasterOnly><AddQuote /></MasterOnly>) },
       { path: 'shows/:id', element: withSuspense(<ShowDetail />) },
       { path: 'shows/:id/document', element: withSuspense(<ShowDocument />) },
       { path: 'settings', element: withSuspense(<Settings />) },

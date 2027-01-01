@@ -92,13 +92,13 @@ export default function Nav() {
               >
                 Messages
               </Link>
-              <Link
+              {user.is_master && <Link
                 to="/media-marketing"
                 className="whitespace-nowrap text-gray-200 hover:text-white"
                 onClick={() => setOpen(false)}
               >
                 Media & Marketing
-              </Link>
+              </Link>}
               <Link
                 to="/settings"
                 className="whitespace-nowrap text-gray-200 hover:text-white"
@@ -171,13 +171,13 @@ export default function Nav() {
                 >
                   Messages
                 </Link>
-                <Link
+                {user.is_master && <Link
                   to="/media-marketing"
                   className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"
                   onClick={() => setOpen(false)}
                 >
                   Media & Marketing
-                </Link>
+                </Link>}
                 <Link
                   to="/settings"
                   className="rounded-xl px-3 py-2 text-gray-200 hover:text-white"

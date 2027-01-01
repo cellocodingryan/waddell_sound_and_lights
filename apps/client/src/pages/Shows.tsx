@@ -321,7 +321,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
           </div>
 
           <div className="flex flex-col gap-2.5 sm:items-end md:gap-3">
-            <div className="flex flex-wrap gap-2 sm:justify-end">
+            {user?.is_master && <div className="flex flex-wrap gap-2 sm:justify-end">
               <Link
                 to="/shows/import"
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs text-white/80 transition hover:border-white/40 hover:text-white md:gap-2 md:rounded-xl md:px-3 md:py-2 md:text-sm"
@@ -337,7 +337,7 @@ export default function ShowsPage({ view }: { view: ShowView }) {
                 <Plus className="h-4 w-4" />
                 Add Quote
               </Link>
-            </div>
+            </div>}
 
             <nav className="grid w-full grid-cols-5 gap-1.5 sm:max-w-xl md:flex md:w-auto md:flex-wrap md:gap-2">
               {tabs.map((tab) => (

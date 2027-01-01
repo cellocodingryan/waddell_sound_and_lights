@@ -3638,7 +3638,7 @@ function ShowDetailEditor() {
         )}
 
         {!loading && showLoaded && (
-          <form onSubmit={handleSubmit} className="space-y-3">
+          <fieldset disabled={!user?.is_master}><legend>{!user?.is_master ? "Show details (read only)" : ""}</legend><form onSubmit={handleSubmit} className="space-y-3">
             <CollapsibleSection
               title="Overview"
               summary={overviewSummary}
@@ -5662,7 +5662,7 @@ function ShowDetailEditor() {
                 Save Show
               </button>
             </div>
-          </form>
+          </form></fieldset>
         )}
       </main>
     </div>
