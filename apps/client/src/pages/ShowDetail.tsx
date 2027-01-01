@@ -1,3 +1,4 @@
+import QuoteGenerationStatus from "../components/QuoteGenerationStatus";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Archive, ArrowLeft, Check, ChevronDown, Clipboard, Clock, Download, ExternalLink, FileDown, FileSignature, FileText, Globe2, Image, Loader2, Minus, Plus, ReceiptText, Save, Sparkles, Trash2, Upload, Video, X } from "lucide-react";
@@ -3570,6 +3571,7 @@ function ShowDetailEditor() {
     <div className="min-h-screen bg-black px-2 pb-10 pt-8 text-white sm:px-4 md:px-6 md:pb-12">
       <main className="mx-auto max-w-7xl">
         <SavedToast message={savedMessage} />
+        {user?.is_master && id && <QuoteGenerationStatus id={id} />}
 
         <div className="mb-4 flex flex-col gap-3 md:mb-6 md:flex-row md:items-end md:justify-between">
           <div>
