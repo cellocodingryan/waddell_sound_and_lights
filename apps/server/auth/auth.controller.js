@@ -38,6 +38,9 @@ export async function register(req, res) {
         return res.status(409).json({ error: "email_exists" });
       }
 
+      // Public registration must not claim the configured administrator placeholder.
+      if (isBusinessAdmin(user)) return res.status(403).json({ error: "administrator_registration_disabled" });
+
       // A2: User is a placeholder → MERGE
       const mergedFirst = first_name || user.first_name;
       const mergedLast  = last_name  || user.last_name;

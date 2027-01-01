@@ -7,6 +7,7 @@ type PageSmokeOptions = {
 };
 
 const testUser = {
+  is_master: true,
   id: "user_test",
   email: "tests@example.com",
 };
