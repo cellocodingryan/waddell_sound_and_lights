@@ -73,3 +73,20 @@ actual delivery, and configure the sender address, physical business mailing
 address, HTTPS public URL and provider credentials first. Database tests inject a
 fake email provider. A generated draft, CSV import or enrollment never sends email
 by itself. Public page photographs must be selected explicitly by the owner.
+
+## Validation completed
+
+- All 213 Chromium tests passed on the combined branch.
+- All 79 affected server checks passed, including real PostgreSQL integration
+  checks and mocked email/Meta providers; the final sitemap correction also passed
+  its focused regressions and real HTTP check.
+- The client production build and actual application startup passed.
+- The complete schema installed on a fresh PostgreSQL database and reapplied
+  successfully while preserving an edited About title. Campaign delivery stayed
+  disabled by default.
+- Public managed pages returned HTTP 200, missing managed pages returned 404, and
+  unauthenticated CRM/campaign administration returned 401 in the running app.
+
+Live LLM quality, actual provider delivery/webhooks and the owner's photograph
+choices require the configured integrations and explicit review in your own test
+workflow. No real email was sent by the automated checks.
