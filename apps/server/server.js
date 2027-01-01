@@ -1,3 +1,4 @@
+import { recoverSavedQuoteGenerations } from "./quote/savedQuoteGeneration.js";
 import express from 'express'; // or const express = require('express');
 import path from 'path';
 import "dotenv/config";
@@ -278,6 +279,7 @@ async function startServer() {
     return;
   }
 
+  await recoverSavedQuoteGenerations();
   server = app.listen(PORT, listenHost, () => {
     console.log(`Listening on ${listenHost}:${PORT}`);
   });

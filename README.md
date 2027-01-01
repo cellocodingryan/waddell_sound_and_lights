@@ -434,4 +434,5 @@ explanation. Edits made during generation are preserved and the generated result
 is kept separately for comparison. Generation never confirms or emails a quote.
 Apply `apps/server/schema.sql` before testing this feature. Running jobs retain
 the existing in-memory worker behavior; restarting the server interrupts them,
-but their draft and prompt remain saved.
+but their draft and prompt remain saved and their status becomes failed with an
+interruption explanation.
