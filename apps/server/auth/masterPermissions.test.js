@@ -52,3 +52,12 @@ test('capability comes from configured identity and ignores forged roles', () =>
   delete process.env.MASTER_USER_ID;
   assert.equal(isBusinessAdmin({id:'master'}),false);
 });
+
+test('public registration cannot claim an administrator placeholder account',async t=>{
+  process.env.MASTER_USER_ID='master';
+  const {register}=await import('./auth.controller.js');
+  t.mock.method(pool,'query',async sql=>{assert.match(sql,/select \*/);return {rows:[{id:'master',email:'owner@example.com',is_created:false}]};});
+  let status;
+  await register({body:{email:'owner@example.com',password:'long-password'},session:{}},{status(value){status=value;return this;},json(){}});
+  assert.equal(status,403);
+});

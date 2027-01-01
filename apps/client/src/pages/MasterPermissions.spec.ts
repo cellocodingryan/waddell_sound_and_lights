@@ -26,3 +26,18 @@ test('member can view shows without creation controls', async ({page}) => {
   await expect(page.getByRole('link',{name:'Add Quote',exact:true})).toHaveCount(0);
   await expect(page.getByRole('link',{name:'Import CSV',exact:true})).toHaveCount(0);
 });
+
+test('member can expand show sections while editing remains disabled',async({page})=>{
+ const {expectPageToRender}=await import('../test/pageSmoke');
+ await expectPageToRender(page,{path:'/shows/show_test',expectedText:'Test Show'});
+ await page.route('**/api/auth/me',route=>route.fulfill({json:{user:{id:'member',email:'member@example.com',is_master:false}}}));
+ await page.reload();
+ const overview=page.getByRole('button',{name:/Overview/});
+ if(await overview.getAttribute('aria-expanded')!=='true')await overview.click();
+ await expect(page.getByLabel('Title',{exact:true})).toBeDisabled();
+ const schedule=page.getByRole('button',{name:/Scheduled Events/});
+ await expect(schedule).toBeEnabled();
+ const before=await schedule.getAttribute('aria-expanded');await schedule.click();
+ await expect(schedule).toHaveAttribute('aria-expanded',before==='true'?'false':'true');
+ await expect(page.getByRole('button',{name:'Save Show',exact:true})).toBeDisabled();
+});
