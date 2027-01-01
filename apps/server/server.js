@@ -1,3 +1,4 @@
+import { prospectsRouter, startMarketingTracking } from "./prospects/prospects.js";
 import express from 'express'; // or const express = require('express');
 import path from 'path';
 import "dotenv/config";
@@ -144,6 +145,7 @@ app.use(cors({
 app.use(requestLoggingMiddleware);
 app.use(recordBotPageView);
 app.use("/api/email/inbound", express.json({ limit: "20mb" }));
+app.use("/api/prospects", express.json({ limit: "3mb" }));
 app.use(express.json()); // parses application/json
 app.use(express.urlencoded({ extended: true })); // parses x-www-form-urlencoded
 
@@ -174,6 +176,7 @@ app.use(await createPublicHtmlMiddleware({ dist, siteUrl: process.env.PUBLIC_SIT
 app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 // routes
+app.use("/api/prospects", prospectsRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/contact", quickRouter);
 app.use("/api/email/",messagesRouter);
@@ -284,6 +287,7 @@ async function startServer() {
   startMediaUploadCleanupSchedule();
   startInstagramPublishingSchedule();
   startEmailAiJobs();
+  void startMarketingTracking().catch(error => logProcessError("Starting marketing tracking failed", error));
   void recoverEmailDrafts();
 }
 

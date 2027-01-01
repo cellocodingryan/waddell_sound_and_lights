@@ -424,3 +424,31 @@ platform messaging and personal email signatures. The browser receives a derived
 
 Checks: `node --test apps/server/auth/masterPermissions.test.js` and
 `npm --prefix apps/client test -- MasterPermissions.spec.ts`.
+
+### Prospects and client outreach tracking
+
+Open **Media & Marketing → Prospects and client outreach** as the master user.
+Create and filter prospects independently of client accounts, record communication,
+configure reminders, archive records, and convert a prospect into a client without
+moving its history. Prospects default to 14 days between follow-ups; clients use
+90 days. New communication resets the reminder, while opt-outs, do-not-contact,
+disabled/dismissed reminders and upcoming confirmed bookings suppress outreach
+reminders. Postpone reminders in the contact editor.
+
+Download the CSV template, upload or paste a CSV, map columns and preview errors
+and duplicates before importing. Choose skip or update, and set source/tags for
+the batch. Updating a duplicate preserves opt-out and do-not-contact preferences.
+Imports never send messages or enroll contacts in campaigns. Filtered CSV exports
+escape spreadsheet formula prefixes. Imports accept 5,000 rows and 2 MB per batch.
+
+Email records involving the configured business owner automatically enter matched
+contacts' history. Startup and **Sync existing clients and email history** backfill
+existing records without duplicating messages. Link an Instagram participant ID in
+a contact's Communication panel to record inbox reads and confirmed replies;
+Instagram remains refreshed through the existing inbox workflow. Log external
+texts, calls, LinkedIn, Instagram or in-person conversations manually, or choose
+**Mark contacted now** with the selected method. No integration credentials are
+included in CRM responses. Only the master identity can use these APIs.
+
+Apply `apps/server/schema.sql` before starting the server. Integration checks:
+`ISSUES_TEST_DATABASE_URL=postgresql://.../crm_test node --test apps/server/prospects/*.test.js`.

@@ -7,7 +7,7 @@ import { isBusinessAdmin } from '../auth/requireBusinessAdmin.js';
 import { withEmailSignature } from '../settings/emailSettings.js';
 import { emailSender } from '../email/sender.js';
 export function createDraftSenders({ loadEmail = () => import('../email/sendEmail.js'), recordEmail = createMessageToEmail,
-  getConnection = getInstagramConnection, messagingConnection = getInstagramMessagingConnection, makeApi = createInstagramApi } = {}) {
+  getConnection = getInstagramConnection, messagingConnection = getInstagramMessagingConnection, makeApi = createInstagramApi, trackInstagram = async () => {} } = {}) {
 return {
   email: {
     async prepare(snapshot, draft, { db } = {}) {
@@ -37,6 +37,7 @@ return {
           // Meta still enforces messaging grants, account access and the reply window.
           const sent = await api(`${connection.pageId}/messages`, { recipient: { id: snapshot.recipient }, message: { text: draft.body } });
           if (!sent.message_id || sent.recipient_id !== snapshot.recipient) throw new Error('unconfirmed_delivery');
+          await trackInstagram(snapshot.recipient,[{id:sent.message_id,text:draft.body,direction:"sent",created_at:new Date().toISOString()}],db).catch(error=>console.error("Tracking approved Instagram reply failed",error));
           return { messageId: sent.message_id };
         } catch (error) {
           error.definitelyRejected = error.metaRejected === true;
@@ -48,4 +49,4 @@ return {
 };
 
 }
-export const draftSenders = createDraftSenders();
+export const draftSenders = createDraftSenders({trackInstagram:async (recipient,messages,db)=>{const {recordInstagramContact}=await import("../prospects/prospects.js");await recordInstagramContact(recipient,messages,db);}});
