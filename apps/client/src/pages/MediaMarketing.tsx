@@ -1,3 +1,4 @@
+import SitePageManager from "../components/SitePageManager";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Archive, CalendarDays, Clock, ExternalLink, EyeOff, ImageUp, Loader2, Megaphone, Pencil, Upload } from "lucide-react";
@@ -281,6 +282,7 @@ export default function MediaMarketing() {
   return (
     <div className="min-h-screen bg-black px-3 pb-10 pt-8 text-white sm:px-4 md:px-6 md:pb-12">
       <main className="mx-auto max-w-7xl">
+        <SitePageManager />
         <SavedToast message={savedMessage} />
 
         <div className="mb-5 flex flex-col gap-4 md:mb-6 md:flex-row md:items-end md:justify-between">

@@ -1600,3 +1600,36 @@ alter table show_schedule_items drop column if exists selected_labor_bonus_ids;
 alter table show_schedule_items drop column if exists legacy_labor_bonus_ids;
 alter table show_labor_entries drop column if exists selected_labor_bonus_ids;
 alter table show_labor_entries drop column if exists legacy_labor_bonus_ids;
+
+-- Managed public pages reference existing assets; removal never deletes a source file.
+create table if not exists site_pages (
+  id uuid primary key default gen_random_uuid(),
+  path text unique not null check (path ~ '^/[a-z0-9/-]*$'),
+  kind text not null check(kind in ('about','home','service','event','article')),
+  title text not null,
+  description text not null default '',
+  intro text not null default '',
+  sections jsonb not null default '[]',
+  faqs jsonb not null default '[]',
+  testimonials jsonb not null default '[]',
+  featured_event_ids uuid[] not null default '{}',
+  related_paths text[] not null default '{}',
+  is_published boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+create table if not exists site_page_media (
+  page_id uuid not null references site_pages(id) on delete cascade,
+  media_upload_id uuid not null references media_uploads(id) on delete cascade,
+  role text not null default 'gallery' check(role in ('hero','gallery')),
+  alt text not null,
+  caption text not null default '',
+  sort_order int not null default 0,
+  primary key(page_id,media_upload_id)
+);
+create unique index if not exists site_page_hero_idx on site_page_media(page_id) where role='hero';
+insert into site_pages(path,kind,title,description,intro,sections,is_published)
+values('/about','about','About Waddell Sound & Lights',
+'Meet Ryan Waddell: owner-operated live sound, lighting and event production across DC, Maryland and Northern Virginia.',
+'I’m Ryan Waddell. I work directly with event organizers to plan and operate live sound, lighting and audiovisual production across DC, Maryland and Northern Virginia.',
+'[{"heading":"One point of contact, from planning to showtime","body":"Work directly with the person advancing your event and operating your production. We coordinate the schedule, venue requirements and performer needs before load-in, then handle setup, sound checks, show operation and strike."},{"heading":"Production built around your event","body":"Clear speech for a presentation, balanced sound for a band and lighting that supports the room: the plan starts with your audience, venue and goals. Services include live mixing, stage and room lighting, microphone coordination, cabling and power planning."},{"heading":"Local knowledge and practical planning","body":"Based near Frederick, Maryland, serving Washington, DC, Gaithersburg, Bethesda and Northern Virginia. Share your venue, audience size, event date and production needs so we can build a practical proposal. Travel is available by arrangement."}]',true)
+on conflict(path) do nothing;

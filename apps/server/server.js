@@ -1,3 +1,5 @@
+import { createSiteContentHtmlMiddleware } from "./site-content/siteContentHtml.js";
+import { siteContentRouter } from "./site-content/siteContent.js";
 import express from 'express'; // or const express = require('express');
 import path from 'path';
 import "dotenv/config";
@@ -170,10 +172,12 @@ app.use(
 
 
 // Public page redirects and canonical HTML must run before static index.html.
+app.use(await createSiteContentHtmlMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || "https://waddellsoundandlights.com" }));
 app.use(await createPublicHtmlMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com' }));
 app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 // routes
+app.use("/api/site-content", siteContentRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/contact", quickRouter);
 app.use("/api/email/",messagesRouter);
