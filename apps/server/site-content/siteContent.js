@@ -21,11 +21,12 @@ export function validatePage(body) {
   return body;
 }
 export async function loadPage(db, where, args, {preview=false}={}) {
-  const {rows}=await db.query(`select id,path,kind,title,description,intro,sections,faqs,testimonials,related_paths,featured_event_ids,is_published,updated_at from site_pages where ${where}`,args);
+  const {rows}=await db.query(`select id,path,kind,title,description,intro,sections,faqs,testimonials,related_paths,featured_event_ids,is_published,updated_at,ai_status,ai_result,ai_error,ai_prompt from site_pages where ${where}`,args);
   if(!rows.length) return null;
   const page=rows[0];
   page.media=(await db.query(`select m.id,m.show_id,pm.role,pm.alt,pm.caption,pm.sort_order from site_page_media pm join media_uploads m on m.id=pm.media_upload_id join shows s on s.id=m.show_id where pm.page_id=$1 and s.deleted_at is null and m.mime_type=any($2) order by pm.sort_order`,[page.id,imageTypes])).rows.map(({show_id,...item})=>({...item,url:preview?`/api/shows/${show_id}/media/${item.id}/content`:`/api/site-content/pages/${page.id}/media/${item.id}`}));
   page.featured_events=(await db.query(`select ep.id,ep.title,ep.slug from event_pages ep join shows s on s.id=ep.show_id where ep.id=any($1::uuid[]) and ep.is_published and s.deleted_at is null order by array_position($1::uuid[],ep.id)`,[page.featured_event_ids])).rows;
+  if(!preview) for(const key of ["ai_status","ai_result","ai_error","ai_prompt"]) delete page[key];
   return page;
 }
 export async function savePage(db, body, id=null) {

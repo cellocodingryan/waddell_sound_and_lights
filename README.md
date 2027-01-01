@@ -439,3 +439,18 @@ Apply the shared schema first. It adds an owner-operated About page once and
 preserves subsequent edits. Test with `node --test apps/server/site-content/*.test.js`;
 set `ISSUES_TEST_DATABASE_URL` to a disposable database ending in `_test` for
 persistence and source-asset preservation checks.
+
+### Resource center and article drafting
+
+`/learn` now answers six common production-planning questions for clients. The
+master user can edit, create, unpublish and publish articles from Learn or Media &
+Marketing. AI drafting first saves an unpublished article and the brief. Open its
+editor and refresh generation status, review the result, choose **Use generated
+text for review**, set a meaningful `/learn/...` path and save. Publication is a
+separate explicit checkbox; generating text never publishes it. Generated text,
+status and failures are stored in PostgreSQL and remain available across devices.
+The Event pages model setting supplies the drafting model. Published articles are
+rendered in the first HTML response and included in the live sitemap. Legacy Learn
+URLs redirect to relevant resource articles. The starter articles and owner edits
+survive schema reapplication. Plan one or two reviewed articles per month; no
+automatic publication or scheduled external task is created.

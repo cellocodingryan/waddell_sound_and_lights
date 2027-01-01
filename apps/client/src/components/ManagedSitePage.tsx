@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import SEO from './SEO';
 export type SiteMedia={id:string;role:'hero'|'gallery';alt:string;caption:string;url?:string};
-export type SitePage={id?:string;path:string;kind:string;title:string;description:string;intro:string;sections:{heading:string;body:string}[];faqs:{question:string;answer:string}[];testimonials:{quote:string;attribution:string}[];media:SiteMedia[];featured_event_ids:string[];featured_events?:{id:string;title:string;slug:string}[];related_paths:string[];is_published:boolean};
+export type SitePage={id?:string;ai_status?:string;ai_prompt?:string;ai_error?:string;ai_result?:Partial<SitePage>;path:string;kind:string;title:string;description:string;intro:string;sections:{heading:string;body:string}[];faqs:{question:string;answer:string}[];testimonials:{quote:string;attribution:string}[];media:SiteMedia[];featured_event_ids:string[];featured_events?:{id:string;title:string;slug:string}[];related_paths:string[];is_published:boolean};
 export default function ManagedSitePage({path,fallback}:{path:string;fallback?:SitePage}) {
   const [page,setPage]=useState<SitePage|null>(fallback||null);
   const [failed,setFailed]=useState(false);

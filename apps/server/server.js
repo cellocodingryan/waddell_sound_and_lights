@@ -1,3 +1,4 @@
+import { articleAdminRouter } from "./site-content/articles.js";
 import { createSiteContentHtmlMiddleware } from "./site-content/siteContentHtml.js";
 import { siteContentRouter } from "./site-content/siteContent.js";
 import express from 'express'; // or const express = require('express');
@@ -177,6 +178,7 @@ app.use(await createPublicHtmlMiddleware({ dist, siteUrl: process.env.PUBLIC_SIT
 app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 // routes
+app.use("/api/site-content", articleAdminRouter);
 app.use("/api/site-content", siteContentRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/contact", quickRouter);
