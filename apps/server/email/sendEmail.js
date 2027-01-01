@@ -31,6 +31,7 @@ export async function sendEmail({
   messageId,
   inReplyTo,
   references,
+  unsubscribePostUrl,
 }) {
   if (!subject || typeof subject !== "string") {
     throw new Error("Email subject is required.");
@@ -50,6 +51,12 @@ export async function sendEmail({
   // Mailtrap's API transport ignores Nodemailer's top-level threading options.
   // Include explicit headers so the delivered IDs match the stored conversation.
   const headers = {};
+  if (unsubscribePostUrl) {
+    const url = new URL(unsubscribePostUrl);
+    if (url.protocol !== "https:") throw new Error("Unsubscribe URL must use HTTPS.");
+    headers["List-Unsubscribe"] = `<${url.href}>`;
+    headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
+  }
   if (messageId) headers["Message-ID"] = messageId;
   if (inReplyTo) headers["In-Reply-To"] = inReplyTo;
   if (references?.length) headers.References = Array.isArray(references) ? references.join(" ") : references;
