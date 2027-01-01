@@ -3,6 +3,10 @@ import { createSiteContentHtmlMiddleware } from "./site-content/siteContentHtml.
 import { siteContentRouter } from "./site-content/siteContent.js";
 
 import { recoverSavedQuoteGenerations } from "./quote/savedQuoteGeneration.js";
+
+import { outreachRouter } from "./outreach/routes.js";
+import { startOutreachWorker } from "./outreach/outreach.js";
+import { prospectsRouter, startMarketingTracking } from "./prospects/prospects.js";
 import express from 'express'; // or const express = require('express');
 import path from 'path';
 import "dotenv/config";
@@ -149,6 +153,7 @@ app.use(cors({
 app.use(requestLoggingMiddleware);
 app.use(recordBotPageView);
 app.use("/api/email/inbound", express.json({ limit: "20mb" }));
+app.use("/api/prospects", express.json({ limit: "3mb" }));
 app.use(express.json()); // parses application/json
 app.use(express.urlencoded({ extended: true })); // parses x-www-form-urlencoded
 
@@ -182,6 +187,9 @@ app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE
 // routes
 app.use("/api/site-content", articleAdminRouter);
 app.use("/api/site-content", siteContentRouter);
+
+app.use("/api/outreach", outreachRouter);
+app.use("/api/prospects", prospectsRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/contact", quickRouter);
 app.use("/api/email/",messagesRouter);
@@ -293,6 +301,7 @@ async function startServer() {
   startMediaUploadCleanupSchedule();
   startInstagramPublishingSchedule();
   startEmailAiJobs();
+  void startMarketingTracking().then(() => startOutreachWorker()).catch(error => logProcessError("Starting marketing workflows failed", error));
   void recoverEmailDrafts();
 }
 

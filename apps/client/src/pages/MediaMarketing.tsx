@@ -285,6 +285,9 @@ export default function MediaMarketing() {
       <main className="mx-auto max-w-7xl">
         <SitePageManager kinds={["about","home","service","event"]} allowCreate/>
         <ArticleManager />
+
+        <Link className="mb-5 inline-block rounded-xl border border-white/20 p-3" to="/media-marketing/contacts">Prospects and client outreach</Link>
+        <Link className="mb-5 ml-3 inline-block rounded-xl border border-white/20 p-3" to="/media-marketing/campaigns">Email outreach campaigns</Link>
         <SavedToast message={savedMessage} />
 
         <div className="mb-5 flex flex-col gap-4 md:mb-6 md:flex-row md:items-end md:justify-between">
