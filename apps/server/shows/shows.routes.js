@@ -1,3 +1,4 @@
+import { getSavedQuoteGeneration } from "../quote/savedQuoteGeneration.js";
 import { Router } from "express";
 import { requireAuth } from "../auth/requireAuth.js";
 import { requireBusinessAdmin } from '../auth/requireBusinessAdmin.js';
@@ -77,6 +78,7 @@ showsRouter.post("/media/auto-match/folder", requireBusinessAdmin, autoMatchShow
 showsRouter.post("/media/manual-review/resolve", requireBusinessAdmin, resolveManualReviewShowMedia);
 showsRouter.get("/media/manual-review/:pendingUploadId/content", requireAuth, serveManualReviewShowMedia);
 showsRouter.delete("/media/manual-review/:pendingUploadId", requireBusinessAdmin, discardManualReviewShowMedia);
+showsRouter.get("/:id/generation", requireBusinessAdmin, getSavedQuoteGeneration);
 showsRouter.get("/:id", requireAuth, getShow);
 showsRouter.get("/:id/document", requireAuth, getShowDocument);
 showsRouter.post("/:id/document/send", requireBusinessAdmin, sendShowDocument);

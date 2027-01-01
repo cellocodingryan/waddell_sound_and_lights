@@ -319,6 +319,11 @@ export default function AddQuotePage() {
 
       const data = await res.json().catch(() => ({}));
 
+      if (res.status === 202 && data.show_id) {
+        navigate(`/shows/${data.show_id}`, { state: { returnTo: "/quotes" } });
+        return;
+      }
+
       if (res.status === 202 && data.llm_job) {
         startedJob = true;
         void pollQuoteParseJob(data.llm_job as LlmJob);

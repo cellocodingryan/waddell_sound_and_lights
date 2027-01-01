@@ -1,3 +1,4 @@
+import { savedQuoteGeneration } from "./savedQuoteGeneration.js";
 import { sendChatCompletion } from "../llm/chatCompletion.js";
 import { requestJsonCompletion } from "../llm/completion.js";
 import { buildConfiguredPromptMessages } from "../settings/promptSettings.js";
@@ -3675,6 +3676,7 @@ export async function loadPricedShows(view) {
         select
           s.id,
           s.title,
+          s.quote_generation_status,
           s.status,
           s.show_importance,
           s.location_text,
@@ -3905,18 +3907,19 @@ export async function parseQuoteDescription(req, res) {
   const possibleVenues = normalizePossibleVenues(req.body?.venues);
 
   try {
+    const saved = savedQuoteGeneration();
+    const showId = await saved.create(description, req.session.user.id);
     const job = await createLlmJob({
+      showId,
       jobType: "quote_parse",
       input: {
         description,
         possible_venue_count: possibleVenues.length,
       },
       createdBy: cleanText(req.session?.user?.id) || null,
-      run: async () => ({
-        quote: await parseQuoteDescriptionWithLlm(req, description, possibleVenues),
-      }),
+      run: () => saved.run(showId, () => parseQuoteDescriptionWithLlm(req, description, possibleVenues)),
     });
-    return res.status(202).json({ llm_job: job });
+    return res.status(202).json({ llm_job: job, show_id: showId });
   } catch (err) {
     logRequestError(req, err, "Queueing quote parse LLM job failed");
     return res.status(500).json({ error: "server_error" });
@@ -4363,6 +4366,7 @@ async function selectShowById(showId) {
         select
           s.id,
           s.title,
+          s.quote_generation_status,
           s.status,
           s.show_importance,
           s.venue_id,
