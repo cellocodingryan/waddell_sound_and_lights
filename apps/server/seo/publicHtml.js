@@ -19,7 +19,7 @@ export function httpsRedirect({ siteUrl, production }) {
   };
 }
 
-function render(template, { title, description, canonical, content, noindex = false }) {
+export function render(template, { title, description, canonical, content, noindex = false }) {
   const { document } = parseHTML(template);
   document.title = title;
   for (const selector of ['link[rel="canonical"]', 'meta[name="description"]', 'meta[name="robots"]', 'meta[property^="og:"]']) {

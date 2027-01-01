@@ -424,3 +424,18 @@ platform messaging and personal email signatures. The browser receives a derived
 
 Checks: `node --test apps/server/auth/masterPermissions.test.js` and
 `npm --prefix apps/client test -- MasterPermissions.spec.ts`.
+
+### Website content and About photographs
+
+The master user can open **Media & Marketing → Website content → About** to edit
+the introduction, sections, real client testimonials and SEO description. Browse
+photographs from any event, select one hero image, add a gallery, edit captions
+and alternative text, and move photographs up or down. Save a published page to
+update it across devices immediately. Publishing a selection explicitly makes
+that photograph available through the page; draft previews require login.
+Removing a selection never deletes the original media record or file. HTML and
+metadata are rendered before JavaScript for published managed pages.
+Apply the shared schema first. It adds an owner-operated About page once and
+preserves subsequent edits. Test with `node --test apps/server/site-content/*.test.js`;
+set `ISSUES_TEST_DATABASE_URL` to a disposable database ending in `_test` for
+persistence and source-asset preservation checks.
