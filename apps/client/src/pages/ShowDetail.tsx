@@ -1015,6 +1015,7 @@ function CollapsibleSection({
   onToggle: () => void;
   children: ReactNode;
 }) {
+  const { user } = useAuth();
   return (
     <section className="overflow-hidden rounded-xl border border-white/15 bg-black/20">
       <button
@@ -1032,9 +1033,9 @@ function CollapsibleSection({
         <ChevronDown className={`h-5 w-5 shrink-0 text-white/55 transition ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <div className="border-t border-white/10 p-3 md:p-4">
+        <fieldset disabled={!user?.is_master} className="border-t border-white/10 p-3 md:p-4">
           {children}
-        </div>
+        </fieldset>
       )}
     </section>
   );
@@ -3640,7 +3641,7 @@ function ShowDetailEditor() {
         )}
 
         {!loading && showLoaded && (
-          <fieldset disabled={!user?.is_master}><legend>{!user?.is_master ? "Show details (read only)" : ""}</legend><form onSubmit={handleSubmit} className="space-y-3">
+          <form onSubmit={handleSubmit} className="space-y-3">
             <CollapsibleSection
               title="Overview"
               summary={overviewSummary}
@@ -5649,7 +5650,7 @@ function ShowDetailEditor() {
               <button
                 type="button"
                 onClick={() => saveShow({ stayOnPage: true })}
-                disabled={saving || Boolean(equipmentStockError)}
+                disabled={!user?.is_master || saving || Boolean(equipmentStockError)}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white transition hover:border-white/40 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -5657,14 +5658,14 @@ function ShowDetailEditor() {
               </button>
               <button
                 type="submit"
-                disabled={saving || Boolean(equipmentStockError)}
+                disabled={!user?.is_master || saving || Boolean(equipmentStockError)}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white px-4 py-2 text-sm font-medium text-black transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 Save Show
               </button>
             </div>
-          </form></fieldset>
+          </form>
         )}
       </main>
     </div>
