@@ -79,7 +79,7 @@ export function validatePage(body) {
 }
 export async function loadPage(db, where, args, { preview = false } = {}) {
   const { rows } = await db.query(
-    `select id,path,kind,title,description,intro,sections,faqs,testimonials,related_paths,featured_event_ids,is_published,updated_at from site_pages where ${where}`,
+    `select id,path,kind,title,description,intro,sections,faqs,testimonials,related_paths,featured_event_ids,is_published,updated_at,ai_status,ai_result,ai_error,ai_prompt from site_pages where ${where}`,
     args,
   );
   if (!rows.length) return null;
@@ -101,6 +101,9 @@ export async function loadPage(db, where, args, { preview = false } = {}) {
       [page.featured_event_ids],
     )
   ).rows;
+  if (!preview)
+    for (const key of ["ai_status", "ai_result", "ai_error", "ai_prompt"])
+      delete page[key];
   return page;
 }
 export async function savePage(db, body, id = null) {

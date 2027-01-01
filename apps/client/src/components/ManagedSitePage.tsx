@@ -10,6 +10,10 @@ export type SiteMedia = {
 };
 export type SitePage = {
   id?: string;
+  ai_status?: string;
+  ai_prompt?: string;
+  ai_error?: string;
+  ai_result?: Partial<SitePage>;
   path: string;
   kind: string;
   title: string;

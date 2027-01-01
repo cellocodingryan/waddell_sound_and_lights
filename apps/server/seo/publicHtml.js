@@ -62,7 +62,9 @@ export async function createPublicHtmlMiddleware({ dist, siteUrl = 'https://wadd
     try {
       if (req.path === '/sitemap.xml') {
         const { rows } = await db.query(`select ep.slug ${published} order by ep.slug`);
-        const paths = [...staticPaths, ...rows.filter(row => slugPattern.test(row.slug)).map(row => `/events/${row.slug}`)];
+        const managed = await db.query('select path from site_pages where is_published=true order by path');
+        const articlePaths = managed.rows.filter(row => typeof row.path === 'string' && /^\/(?:learn|services|event-types)\/[a-z0-9-]+$/.test(row.path)).map(row => row.path);
+        const paths = [...new Set([...staticPaths.filter(value => !['/learn/concert-sound-clarity-fullness','/learn/corporate-event-audio-clarity'].includes(value)), ...articlePaths, ...rows.filter(row => slugPattern.test(row.slug)).map(row => `/events/${row.slug}`)])];
         return res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map(value => `<url><loc>${escape(origin + value)}</loc></url>`).join('')}</urlset>`);
       }
       template ||= await readFile(path.join(dist, 'index.html'), 'utf8');

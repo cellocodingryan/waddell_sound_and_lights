@@ -21,13 +21,42 @@ export function createSiteContentHtmlMiddleware({ dist, siteUrl, db = pool }) {
   return async (req, res, next) => {
     if (
       !["GET", "HEAD"].includes(req.method) ||
-      !/^\/(?:about|services\/[^/]+|event-types\/[^/]+|learn\/[^/]+)\/?$/i.test(
+      !/^\/(?:learn|about|services\/[^/]+|event-types\/[^/]+|learn\/[^/]+)\/?$/i.test(
         req.path,
       )
     )
       return next();
     try {
       const pathname = req.path.toLowerCase().replace(/\/$/, "");
+      const legacy = {
+        "/learn/concert-sound-clarity-fullness":
+          "/learn/pa-system-size-for-events",
+        "/learn/corporate-event-audio-clarity":
+          "/learn/professional-event-production",
+      };
+      if (legacy[pathname]) return res.redirect(301, legacy[pathname]);
+      if (pathname === "/learn") {
+        const { rows } = await db.query(
+          "select path,title,description from site_pages where kind='article' and is_published order by title",
+        );
+        template ||= await readFile(path.join(dist, "index.html"), "utf8");
+        res.set({
+          "Cache-Control": "no-cache",
+          Link: `<${origin}/learn>; rel="canonical"`,
+        });
+        return res
+          .type("html")
+          .send(
+            render(template, {
+              title:
+                "Event Production Resource Center | Waddell Sound & Lights",
+              description:
+                "Planning guides for people hiring event sound, lighting and audiovisual production.",
+              canonical: origin + "/learn",
+              content: `<main><h1>Event production resource center</h1>${rows.map((article) => `<article><h2><a href="${escapeHtml(article.path)}">${escapeHtml(article.title)}</a></h2><p>${escapeHtml(article.description)}</p></article>`).join("")}<a href="/request-quote">Request a quote</a></main>`,
+            }),
+          );
+      }
       const page = await loadPage(db, "path=$1", [pathname]);
       if (!page) return next();
       template ||= await readFile(path.join(dist, "index.html"), "utf8");

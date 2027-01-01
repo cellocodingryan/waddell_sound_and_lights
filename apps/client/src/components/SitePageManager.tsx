@@ -218,6 +218,34 @@ export default function SitePageManager({
               onChange={(event) => update({ intro: event.target.value })}
             />
           </label>
+          {draft.ai_status && (
+            <section className="rounded-xl border border-white/20 p-4">
+              <h3>Article generation: {draft.ai_status}</h3>
+              {draft.ai_prompt && (
+                <p className="whitespace-pre-wrap">{draft.ai_prompt}</p>
+              )}
+              {draft.ai_error && <p role="alert">{draft.ai_error}</p>}
+              {draft.ai_status === "queued" || draft.ai_status === "running" ? (
+                <button onClick={() => draft.id && void open(draft.id)}>
+                  Refresh generation status
+                </button>
+              ) : null}
+              {draft.ai_result && (
+                <>
+                  <pre className="overflow-auto whitespace-pre-wrap">
+                    {JSON.stringify(draft.ai_result, null, 2)}
+                  </pre>
+                  <button
+                    onClick={() =>
+                      update({ ...draft.ai_result, is_published: false })
+                    }
+                  >
+                    Use generated text for review
+                  </button>
+                </>
+              )}
+            </section>
+          )}
           <h3>Content sections</h3>
           {draft.sections.map((section, index) => (
             <div className="space-y-2 border border-white/20 p-3" key={index}>
