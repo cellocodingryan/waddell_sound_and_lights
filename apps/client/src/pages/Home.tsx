@@ -1,3 +1,4 @@
+import SitePageGallery from "../components/SitePageGallery";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, ArrowUpRight, X } from "lucide-react";
@@ -416,6 +417,7 @@ export default function Home() {
         <Services />
         <LearnMore />
         <Contact />
+      <SitePageGallery path="/" />
       </main>
       <Footer />
     </div>

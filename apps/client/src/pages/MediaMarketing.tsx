@@ -283,7 +283,7 @@ export default function MediaMarketing() {
   return (
     <div className="min-h-screen bg-black px-3 pb-10 pt-8 text-white sm:px-4 md:px-6 md:pb-12">
       <main className="mx-auto max-w-7xl">
-        <SitePageManager />
+        <SitePageManager kinds={["about","home","service","event"]} allowCreate/>
         <ArticleManager />
         <SavedToast message={savedMessage} />
 

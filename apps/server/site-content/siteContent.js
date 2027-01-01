@@ -6,7 +6,7 @@ import { requireBusinessAdmin } from '../auth/requireBusinessAdmin.js';
 const idPattern=/^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
 const imageTypes=['image/jpeg','image/png','image/webp','image/gif','image/avif'];
 const text=(v,max=20000)=>typeof v==='string' && v.length<=max;
-const validPath=v=>typeof v==='string'&&/^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)*[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v)&&v.length<=180;
+const validPath=v=>v==='/'||typeof v==='string'&&/^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)*[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v)&&v.length<=180;
 export function validatePage(body) {
   if (!body || !validPath(body.path) || !['about','home','service','event','article'].includes(body.kind)
     || !text(body.title,200) || !body.title.trim() || !text(body.description,500) || !text(body.intro)

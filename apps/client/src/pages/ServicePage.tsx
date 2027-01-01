@@ -1,3 +1,4 @@
+import ManagedSitePage from "../components/ManagedSitePage";
 import { Link, useParams } from "react-router-dom";
 import { ArrowRight, CheckCircle2, MapPin } from "lucide-react";
 import SEO from "../components/SEO";
@@ -6,7 +7,8 @@ import NotFound from "./404";
 import { getServiceBySlug } from "../data/services";
 import { CONTACT_EMAIL, SITE_URL } from "../config/site";
 
-export default function ServicePage() {
+export default function ServicePage(){const {slug}=useParams();return slug==='sound-company-frederick-md'?<LegacyServicePage/>:<ManagedSitePage path={`/services/${slug}`}/>;}
+function LegacyServicePage() {
   const { slug } = useParams();
   const service = getServiceBySlug(slug);
 

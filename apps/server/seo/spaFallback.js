@@ -9,7 +9,7 @@ export async function createSpaFallback({ dist }) {
   return (req, res, next) => {
     if (!['GET', 'HEAD'].includes(req.method)) return next();
     const pathname = canonicalPath(req.path);
-    const known = publicPaths.has(pathname) || appRoutes.test(pathname) || /^\/events\/[^/]+$/.test(pathname);
+    const known = publicPaths.has(pathname) || appRoutes.test(pathname) || /^\/(?:events|event-types)\/[^/]+$/.test(pathname);
     if (!known) res.set('X-Robots-Tag', 'noindex, nofollow');
     return res.status(known ? 200 : 404).sendFile(path.join(dist, 'index.html'));
   };

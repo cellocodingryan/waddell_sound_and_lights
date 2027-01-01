@@ -18,7 +18,7 @@ test('event HTML has unique public content and metadata before JavaScript, with 
     { slug: 'kimbra-vows-reimagined-at-reformation-church-e-000431', title: 'Kimbra Vows Reimagined', summary: 'Concert audio at Reformation Church.', services_provided: ['Audio support'] },
   ];
   const db = { query: async (sql, values) => {
-    if(sql.includes('from site_pages')) return {rows:[{path:'/learn/event-sound-production-cost'}]};
+    if(sql.includes('from site_pages')) return {rows:[{path:'/learn/event-sound-production-cost',is_published:true},{path:'/services/unpublished',is_published:false}]};
     assert.match(sql, /ep.is_published = true and s.deleted_at is null/);
     return { rows: values ? pages.filter(page => page.slug === values[0]) : pages };
   } };
@@ -57,6 +57,7 @@ test('event HTML has unique public content and metadata before JavaScript, with 
   const xml = await sitemap.text();
   for (const page of pages) assert.ok(xml.includes(`https://example.com/events/${page.slug}`));
   assert.doesNotMatch(xml, /stale|index.php|missing|draft|deleted/);
+  assert.doesNotMatch(xml,/services\/unpublished/);
   assert.match(xml,/learn\/event-sound-production-cost/);
   const events = await get('/events');
   assert.ok((await events.text()).includes('/events/jazz-hamilton'));

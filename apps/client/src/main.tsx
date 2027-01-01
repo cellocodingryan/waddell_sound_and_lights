@@ -16,6 +16,7 @@ const About = lazy(() => import('./pages/About.tsx'));
 const RequestQuote = lazy(() => import('./pages/RequestQuote.tsx'));
 const BallparkQuote = lazy(() => import('./pages/BallparkQuote.tsx'));
 const Contact = lazy(() => import('./pages/Contact.tsx'));
+const EventTypePage = lazy(() => import('./pages/EventTypePage'));
 const ServicePage = lazy(() => import('./pages/ServicePage.tsx'));
 const LearnMore = lazy(() => import('./pages/LearnMore.tsx'));
 const LoginPage = lazy(() => import('./pages/login.tsx'));
@@ -73,6 +74,7 @@ const router = createBrowserRouter([
       { path: 'about', element: withSuspense(<About />) },
       { path: 'request-quote', element: withSuspense(<RequestQuote />) },
       { path: 'ballpark-quote', element: withSuspense(<BallparkQuote />) },
+      { path: 'event-types/:slug', element: withSuspense(<EventTypePage />) },
       { path: 'services/:slug', element: withSuspense(<ServicePage />) },
       { path: 'learn', element: withSuspense(<LearnMore />) },
       { path: 'learn/:slug', element: withSuspense(<LearnMore />) },
