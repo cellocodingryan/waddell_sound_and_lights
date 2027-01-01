@@ -13,9 +13,10 @@ const imageTypes = [
 ];
 const text = (v, max = 20000) => typeof v === "string" && v.length <= max;
 const validPath = (v) =>
-  typeof v === "string" &&
-  /^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)*[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v) &&
-  v.length <= 180;
+  v === "/" ||
+  (typeof v === "string" &&
+    /^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)*[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v) &&
+    v.length <= 180);
 export function validatePage(body) {
   if (
     !body ||

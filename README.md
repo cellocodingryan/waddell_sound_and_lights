@@ -454,3 +454,21 @@ rendered in the first HTML response and included in the live sitemap. Legacy Lea
 URLs redirect to relevant resource articles. The starter articles and owner edits
 survive schema reapplication. Plan one or two reviewed articles per month; no
 automatic publication or scheduled external task is created.
+
+### Service and event landing pages
+
+Services navigation groups six service pages and six event-type pages on desktop
+and mobile. Existing service URLs are preserved. Event-type landing pages use
+`/event-types/...`, keeping them separate from published past-event case studies.
+Manage each page independently in **Media & Marketing → Website content**. Choose
+its hero/gallery photographs, captions, alternative text, featured published
+events, related service or package links, FAQs, copy and SEO description. Homepage
+photographs use the same editor and existing media references. Selecting a photo
+for one page does not change another page or the source upload.
+
+Published pages render their content and unique metadata before JavaScript and
+enter the live XML sitemap. Unpublished and unknown managed pages return HTTP
+404 with noindex. A draft is excluded even if its URL was in the static sitemap.
+Apply the shared schema to seed pages once; existing owner edits are preserved.
+The video-wall page requests an availability check rather than claiming owned
+inventory. No photographs or client testimonials are fabricated or auto-selected.

@@ -152,6 +152,12 @@ async function handleApiRoute(route: Route, authenticated: boolean) {
   if (path === "/api/shows/show_test/event-page/llm-jobs/latest") return json(route, { llm_job: null });
   if (path === "/api/shows/show_test/media") return json(route, { media: [] });
   if (path === "/api/analytics/summary") return json(route, analyticsSummary);
+  if (path === "/api/site-content/admin/pages") return json(route,{pages:[]});
+  if (path === "/api/site-content/public/pages") return json(route,{pages:[]});
+  if (path === "/api/site-content/public") {
+    const pagePath = new URL(route.request().url()).searchParams.get("path") || "/about";
+    return json(route,{page:{id:"site_page",path:pagePath,kind:pagePath==="/about"?"about":"service",title:pagePath==="/about"?"About Waddell Sound & Lights":"Live Sound and Audio Engineering",description:"Event production",intro:"Production planned around your event.",sections:[],faqs:[],testimonials:[],media:[],featured_event_ids:[],featured_events:[],related_paths:[],is_published:true}});
+  }
   if (path === "/api/settings") return json(route, { settings: {} });
   if (path === "/api/settings/llm/models") return json(route, { models: [] });
   if (path === "/api/google-calendar/status") return json(route, { configured: false, connected: false });

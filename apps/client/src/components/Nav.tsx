@@ -1,3 +1,4 @@
+import ServicesNavigation from "./ServicesNavigation";
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Link, type To } from 'react-router-dom';
 import { Menu, X, ArrowRight, Mic } from 'lucide-react';
@@ -76,6 +77,7 @@ export default function Nav() {
         {/* Desktop */}
         <div className="hidden md:flex md:max-w-[70%] md:flex-wrap md:items-center md:justify-end md:gap-x-6 md:gap-y-2 text-sm">
           {items.map(i => renderLink(i))}
+          <ServicesNavigation onSelect={() => setOpen(false)}/>
           {user && (
             <>
               <Link
@@ -155,6 +157,7 @@ export default function Nav() {
         >
           <div className="grid gap-2 rounded-2xl border border-white/10 bg-black/30 p-4 backdrop-blur">
             {items.map(i => renderLink(i, 'rounded-xl px-3 py-2'))}
+            <ServicesNavigation onSelect={() => setOpen(false)}/>
             {user && (
               <>
                 <Link

@@ -58,7 +58,22 @@ export function createSiteContentHtmlMiddleware({ dist, siteUrl, db = pool }) {
           );
       }
       const page = await loadPage(db, "path=$1", [pathname]);
-      if (!page) return next();
+      if (!page) {
+        if (pathname === "/services/sound-company-frederick-md") return next();
+        template ||= await readFile(path.join(dist, "index.html"), "utf8");
+        res.set("X-Robots-Tag", "noindex, nofollow");
+        return res
+          .status(404)
+          .type("html")
+          .send(
+            render(template, {
+              title: "Page not found",
+              description: "This page is unavailable.",
+              content: "<main><h1>Page not found</h1></main>",
+              noindex: true,
+            }),
+          );
+      }
       template ||= await readFile(path.join(dist, "index.html"), "utf8");
       res.set("Cache-Control", "no-cache");
       if (!page.is_published) {

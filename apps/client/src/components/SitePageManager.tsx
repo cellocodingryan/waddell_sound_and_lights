@@ -19,11 +19,13 @@ const field =
 export function emptySitePage(kind: string): SitePage {
   return {
     path:
-      kind === "about"
-        ? "/about"
-        : kind === "article"
-          ? "/learn/your-article"
-          : "/services/your-service",
+      kind === "home"
+        ? "/"
+        : kind === "about"
+          ? "/about"
+          : kind === "article"
+            ? "/learn/your-article"
+            : "/services/your-service",
     kind,
     title: "",
     description: "",
