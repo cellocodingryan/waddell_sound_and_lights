@@ -1,3 +1,4 @@
+import { requireBusinessAdmin } from "../auth/requireBusinessAdmin.js";
 import { Router } from "express";
 import { requireAuth } from "../auth/requireAuth.js";
 import {
@@ -10,6 +11,6 @@ import {
 export const packagesRouter = Router();
 
 packagesRouter.get("/", requireAuth, listPackages);
-packagesRouter.post("/", requireAuth, createPackage);
-packagesRouter.patch("/:id", requireAuth, updatePackage);
-packagesRouter.delete("/:id", requireAuth, deletePackage);
+packagesRouter.post("/", requireBusinessAdmin, createPackage);
+packagesRouter.patch("/:id", requireBusinessAdmin, updatePackage);
+packagesRouter.delete("/:id", requireBusinessAdmin, deletePackage);

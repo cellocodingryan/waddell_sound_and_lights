@@ -1,3 +1,4 @@
+import { requireBusinessAdmin } from "../auth/requireBusinessAdmin.js";
 import { Router } from "express";
 import { requireAuth } from "../auth/requireAuth.js";
 import {
@@ -14,10 +15,10 @@ import {
 export const showParametersRouter = Router();
 
 showParametersRouter.get("/", requireAuth, listShowParameters);
-showParametersRouter.post("/", requireAuth, createShowParameter);
-showParametersRouter.patch("/order", requireAuth, reorderShowParameters);
-showParametersRouter.patch("/:id", requireAuth, updateShowParameter);
-showParametersRouter.delete("/:id", requireAuth, deleteShowParameter);
-showParametersRouter.post("/:id/options", requireAuth, createShowParameterOption);
-showParametersRouter.patch("/:id/options/:optionId", requireAuth, updateShowParameterOption);
-showParametersRouter.delete("/:id/options/:optionId", requireAuth, deleteShowParameterOption);
+showParametersRouter.post("/", requireBusinessAdmin, createShowParameter);
+showParametersRouter.patch("/order", requireBusinessAdmin, reorderShowParameters);
+showParametersRouter.patch("/:id", requireBusinessAdmin, updateShowParameter);
+showParametersRouter.delete("/:id", requireBusinessAdmin, deleteShowParameter);
+showParametersRouter.post("/:id/options", requireBusinessAdmin, createShowParameterOption);
+showParametersRouter.patch("/:id/options/:optionId", requireBusinessAdmin, updateShowParameterOption);
+showParametersRouter.delete("/:id/options/:optionId", requireBusinessAdmin, deleteShowParameterOption);

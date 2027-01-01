@@ -806,6 +806,14 @@ function removeInventoryItemBarcode(item: InventoryItemForm, barcode: string) {
 }
 
 export default function SettingsPage() {
+  const { user, loading } = useAuth();
+  if (loading) return <p>Loading settings...</p>;
+  if (!user) return <p>Please log in to view your settings.</p>;
+  if (!user.is_master) return <main className="mx-auto max-w-3xl p-6"><h1>Personal settings</h1><EmailSignatureSettings /></main>;
+  return <BusinessSettingsPage />;
+}
+
+function BusinessSettingsPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user, loading: authLoading } = useAuth();

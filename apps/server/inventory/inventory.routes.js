@@ -1,3 +1,4 @@
+import { requireBusinessAdmin } from "../auth/requireBusinessAdmin.js";
 import { Router } from "express";
 import { requireAuth } from "../auth/requireAuth.js";
 import {
@@ -10,6 +11,6 @@ import {
 export const inventoryRouter = Router();
 
 inventoryRouter.get("/", requireAuth, listInventoryItems);
-inventoryRouter.post("/", requireAuth, createInventoryItem);
-inventoryRouter.patch("/:id", requireAuth, updateInventoryItem);
-inventoryRouter.delete("/:id", requireAuth, deleteInventoryItem);
+inventoryRouter.post("/", requireBusinessAdmin, createInventoryItem);
+inventoryRouter.patch("/:id", requireBusinessAdmin, updateInventoryItem);
+inventoryRouter.delete("/:id", requireBusinessAdmin, deleteInventoryItem);

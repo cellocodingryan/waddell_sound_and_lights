@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 
 // AuthContext.tsx
 type User = {
+  is_master?: boolean;
   id: string;      // see point 2 below
   email: string;
 };

@@ -412,3 +412,15 @@ Tokens are never included in queue responses.
 Validation: `INSTAGRAM_TEST_DATABASE_URL=postgresql://user:password@localhost/instagram_test npm --prefix apps/server run test:instagram`
 uses a separate database named `instagram_test` and isolated temporary schemas.
 Browser checks: `npm --prefix apps/client test -- SocialSchedule.spec.ts`.
+
+### Master permissions
+
+`MASTER_USER_ID` is the only identity allowed to change business settings, catalog
+records, shows, or marketing content. The API checks the session identity on every
+mutation; client-provided role fields never grant access. An unset ID denies all
+business administration. Members retain show viewing, their own labor clock,
+platform messaging and personal email signatures. The browser receives a derived
+`is_master` capability and hides or disables business editing controls.
+
+Checks: `node --test apps/server/auth/masterPermissions.test.js` and
+`npm --prefix apps/client test -- MasterPermissions.spec.ts`.
