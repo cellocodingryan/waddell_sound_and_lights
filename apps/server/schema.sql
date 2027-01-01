@@ -1600,3 +1600,12 @@ alter table show_schedule_items drop column if exists selected_labor_bonus_ids;
 alter table show_schedule_items drop column if exists legacy_labor_bonus_ids;
 alter table show_labor_entries drop column if exists selected_labor_bonus_ids;
 alter table show_labor_entries drop column if exists legacy_labor_bonus_ids;
+
+-- Drafts are saved before asynchronous quote generation starts.
+alter table shows add column if not exists quote_generation_prompt text;
+alter table shows add column if not exists quote_generation_status text
+  check(quote_generation_status in ('queued','running','completed','review_required','failed'));
+alter table shows add column if not exists quote_generation_created_by uuid references users(id) on delete set null;
+alter table shows add column if not exists quote_generation_result jsonb;
+alter table shows add column if not exists quote_generation_error text;
+alter table shows add column if not exists quote_generation_finished_at timestamptz;

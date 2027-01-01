@@ -424,3 +424,15 @@ platform messaging and personal email signatures. The browser receives a derived
 
 Checks: `node --test apps/server/auth/masterPermissions.test.js` and
 `npm --prefix apps/client test -- MasterPermissions.spec.ts`.
+
+### Saved generated quotes
+
+Starting quote generation immediately saves a QUOTE draft and the original prompt
+in Notes, then runs the existing background task. Open it from Quotes on any
+device to review its status and generated fields. Failures keep the draft and
+explanation. Edits made during generation are preserved and the generated result
+is kept separately for comparison. Generation never confirms or emails a quote.
+Apply `apps/server/schema.sql` before testing this feature. Running jobs retain
+the existing in-memory worker behavior; restarting the server interrupts them,
+but their draft and prompt remain saved and their status becomes failed with an
+interruption explanation.

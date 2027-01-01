@@ -5,9 +5,28 @@ import { selectLlmJob } from "../llm/llmJobs.js";
 // The controller imports the mail transport; these parsing tests never send email.
 const previousToken = process.env.MAILTRAP_TOKEN;
 process.env.MAILTRAP_TOKEN = "test-only-placeholder";
-const { parseQuoteDescription, parseShowUpdateDescription } = await import("./quotes.controller.js");
+const { parseQuoteDescription: parseQuoteDescriptionHandler, parseShowUpdateDescription } = await import("./quotes.controller.js");
 if (previousToken === undefined) delete process.env.MAILTRAP_TOKEN;
 else process.env.MAILTRAP_TOKEN = previousToken;
+
+// Parser regressions isolate the model while the saved-quote integration suite
+// verifies real PostgreSQL transactions and cross-device persistence.
+test.beforeEach(t => {
+  const timestamp = new Date();
+  const draftId = "11111111-1111-4111-8111-111111111111";
+  t.mock.method(pool, "connect", async () => ({
+    release() {},
+    async query(sql) {
+      if (sql.includes("insert into shows")) return { rows: [{ id: draftId }], rowCount: 1 };
+      if (sql.includes("select quote_generation_prompt")) return { rows: [{ quote_generation_prompt: "Original request", created_at: timestamp, updated_at: timestamp, deleted_at: null }], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    },
+  }));
+});
+async function parseQuoteDescription(req,res) {
+  req.session ||= { user: { id: "22222222-2222-4222-8222-222222222222" } };
+  return parseQuoteDescriptionHandler(req,res);
+}
 
 function response() {
   return { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
