@@ -1600,3 +1600,61 @@ alter table show_schedule_items drop column if exists selected_labor_bonus_ids;
 alter table show_schedule_items drop column if exists legacy_labor_bonus_ids;
 alter table show_labor_entries drop column if exists selected_labor_bonus_ids;
 alter table show_labor_entries drop column if exists legacy_labor_bonus_ids;
+
+-- Prospect records are independent of login/client accounts until explicitly converted.
+create table if not exists marketing_contacts (
+ id uuid primary key default gen_random_uuid(),
+ client_user_id uuid unique references users(id) on delete set null,
+ company_name text not null default '', contact_name text not null default '',
+ email text not null default '',phone text not null default '',website text not null default '',
+ industry text not null default '',location text not null default '',acquisition_source text not null default '',
+ tags text[] not null default '{}',notes text not null default '',
+ status text not null default 'new' check(status in ('new','contacted','follow-up required','interested','quote requested','converted','not interested')),
+ dedupe_key text unique not null,
+ follow_up_days int not null default 14 check(follow_up_days between 1 and 3650),
+ follow_up_disabled boolean not null default false,follow_up_dismissed boolean not null default false,
+ snoozed_until timestamptz,last_contact_at timestamptz,
+ do_not_contact boolean not null default false,opted_out boolean not null default false,
+ archived_at timestamptz,created_at timestamptz not null default now(),updated_at timestamptz not null default now()
+);
+create unique index if not exists marketing_contacts_email_idx on marketing_contacts(lower(email)) where email<>'';
+create table if not exists marketing_communications (
+ id uuid primary key default gen_random_uuid(),contact_id uuid not null references marketing_contacts(id) on delete cascade,
+ channel text not null check(channel in ('email','text','phone','instagram','linkedin','in-person')),
+ direction text not null default 'outgoing' check(direction in ('incoming','outgoing')),
+ occurred_at timestamptz not null default now(),notes text not null default '',outcome text not null default '',
+ message_id uuid unique references messages(id) on delete set null,
+ external_id text unique,created_by uuid references users(id) on delete set null
+);
+create index if not exists marketing_communication_contact_idx on marketing_communications(contact_id,occurred_at desc);
+create table if not exists marketing_tracking_settings (
+ singleton boolean primary key default true check(singleton),owner_user_id uuid references users(id) on delete set null
+);
+create table if not exists marketing_contact_identities (
+ contact_id uuid not null references marketing_contacts(id) on delete cascade,
+ channel text not null check(channel in ('instagram','linkedin')),external_id text not null,
+ primary key(channel,external_id)
+);
+create or replace function refresh_marketing_contact() returns trigger language plpgsql as $$
+begin
+ update marketing_contacts set last_contact_at=greatest(last_contact_at,new.occurred_at),
+  follow_up_dismissed=false,snoozed_until=null,
+  status=case when status='new' then 'contacted' else status end,updated_at=now() where id=new.contact_id;
+ return new;
+end $$;
+drop trigger if exists marketing_contact_communication on marketing_communications;
+create trigger marketing_contact_communication after insert on marketing_communications for each row execute function refresh_marketing_contact();
+create or replace function track_marketing_message() returns trigger language plpgsql as $$
+declare owner_id uuid;contact_record record;
+begin
+ select owner_user_id into owner_id from marketing_tracking_settings where singleton;
+ if owner_id is null or new.delivery_channel<>'email' or new.is_filtered or (new.from_user_id<>owner_id and new.to_user_id<>owner_id) then return new;end if;
+ for contact_record in select c.id from marketing_contacts c join users u on (u.id=c.client_user_id or (c.email<>'' and lower(u.email)=lower(c.email)))
+  where u.id=case when new.from_user_id=owner_id then new.to_user_id else new.from_user_id end loop
+  insert into marketing_communications(contact_id,channel,direction,occurred_at,notes,message_id)
+   values(contact_record.id,'email',case when new.from_user_id=owner_id then 'outgoing' else 'incoming' end,least(coalesce(new.email_sent_at,new.created_at),now()),coalesce(new.subject,''),new.id) on conflict do nothing;
+ end loop;
+ return new;
+end $$;
+drop trigger if exists marketing_message_tracking on messages;
+create trigger marketing_message_tracking after insert on messages for each row execute function track_marketing_message();

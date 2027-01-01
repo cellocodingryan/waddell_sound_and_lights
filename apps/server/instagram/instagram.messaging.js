@@ -83,7 +83,7 @@ async function thread(api, id, connection, fields = messageFields) {
   };
 }
 
-export function createInstagramMessagingHandlers({ getConnection = getInstagramConnection, fetchImpl = (...args) => fetch(...args), logError = logRequestError } = {}) {
+export function createInstagramMessagingHandlers({ getConnection = getInstagramConnection, fetchImpl = (...args) => fetch(...args), logError = logRequestError, recordContact = async () => {} } = {}) {
   async function context() {
     const connection = await getInstagramMessagingConnection(await getConnection(), fetchImpl);
     return { connection, api: createInstagramApi(connection, fetchImpl) };
@@ -131,6 +131,7 @@ export function createInstagramMessagingHandlers({ getConnection = getInstagramC
         const id = conversationId(req.params.conversationId);
         const { connection, api } = await context();
         const { conversation, messages } = await thread(api, id, connection);
+        await recordContact(conversation.participant.id, messages.map(message => messageView(message, connection))).catch(error => logError(req,error,"Tracking Instagram conversation failed"));
         observeInstagramConversation(conversation.id);
         return res.json({ conversation, messages: messages.map((message) => messageView(message, connection))
           .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)) });
@@ -152,6 +153,7 @@ export function createInstagramMessagingHandlers({ getConnection = getInstagramC
           recipient: { id: conversation.participant.id }, message: { text },
         });
         if (typeof sent.message_id !== "string" || !sent.message_id || sent.recipient_id !== conversation.participant.id) throw new Error("unconfirmed_delivery");
+        await recordContact(conversation.participant.id,[{id:sent.message_id,text,direction:"sent",created_at:new Date().toISOString()}]).catch(error => logError(req,error,"Tracking sent Instagram reply failed"));
         return res.json({ sent: true, message_id: sent.message_id });
       } catch (error) {
         if (!error.status || error.status >= 500) {
@@ -163,7 +165,7 @@ export function createInstagramMessagingHandlers({ getConnection = getInstagramC
   };
 }
 
-export const instagramMessaging = createInstagramMessagingHandlers();
+export const instagramMessaging = createInstagramMessagingHandlers({recordContact:async (...args)=>{if(process.env.MASTER_USER_ID){const {recordInstagramContact}=await import("../prospects/prospects.js");await recordInstagramContact(...args);}}});
 
 // Read-only conversation adapter. The model never receives the Page token or API capability.
 export async function loadInstagramDraftThread(id) {
