@@ -29,6 +29,8 @@ const ShowDocument = lazy(() => import('./pages/ShowDocument.tsx'));
 const SignContract = lazy(() => import('./pages/SignContract.tsx'));
 const ShowImport = lazy(() => import('./pages/ShowImport.tsx'));
 const AutoMatchMedia = lazy(() => import('./pages/AutoMatchMedia.tsx'));
+const EmailCampaigns = lazy(() => import("./pages/EmailCampaigns"));
+const Unsubscribe = lazy(() => import("./pages/Unsubscribe"));
 const Prospects = lazy(() => import("./pages/Prospects"));
 const MediaMarketing = lazy(() => import('./pages/MediaMarketing.tsx'));
 const MediaMarketingShow = lazy(() => import('./pages/MediaMarketingShow.tsx'));
@@ -89,6 +91,8 @@ const router = createBrowserRouter([
       { path: 'cancelled-shows', element: withSuspense(<Shows view="cancelled" />) },
       { path: 'deleted-shows', element: withSuspense(<Shows view="deleted" />) },
       { path: 'shows/import', element: withSuspense(<MasterOnly><ShowImport /></MasterOnly>) },
+      { path: 'unsubscribe/:token', element: withSuspense(<Unsubscribe />) },
+      { path: 'media-marketing/campaigns', element: withSuspense(<MasterOnly><EmailCampaigns /></MasterOnly>) },
       { path: 'media-marketing/contacts', element: withSuspense(<MasterOnly><Prospects /></MasterOnly>) },
       { path: 'media-marketing', element: withSuspense(<MasterOnly><MediaMarketing /></MasterOnly>) },
       { path: 'media-marketing/shows/:id', element: withSuspense(<MasterOnly><MediaMarketingShow /></MasterOnly>) },

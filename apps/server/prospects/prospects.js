@@ -117,6 +117,9 @@ export async function writeContact(db, body, id = null) {
   }
 }
 export async function listContacts(db, filters = {}) {
+  for (const key of ["last_contact_before", "last_contact_after"])
+    if (filters[key] && !/^\d{4}-\d{2}-\d{2}$/.test(filters[key]))
+      throw fail("Use YYYY-MM-DD for last-contact filters.");
   const params = [
     text(filters.search),
     text(filters.status),
@@ -126,6 +129,8 @@ export async function listContacts(db, filters = {}) {
     text(filters.tag),
     text(filters.channel),
     text(filters.type),
+    text(filters.last_contact_before),
+    text(filters.last_contact_after),
   ];
   const { rows } = await db.query(
     `with contact_summary as (select c.*,
@@ -133,7 +138,7 @@ export async function listContacts(db, filters = {}) {
   exists(select 1 from shows s where s.deleted_at is null and s.status='CONFIRMED' and (s.client_user_id=c.client_user_id or exists(select 1 from show_clients sc where sc.show_id=s.id and sc.client_user_id=c.client_user_id)) and (not exists(select 1 from show_schedule_items si where si.show_id=s.id) or exists(select 1 from show_schedule_items si where si.show_id=s.id and coalesce(si.ends_at,si.starts_at)>=now()))) as has_active_booking
   from marketing_contacts c where c.archived_at is null)
  select *,case when do_not_contact or opted_out or status='not interested' then 'do not contact' when follow_up_disabled or follow_up_dismissed then 'disabled' when has_active_booking then 'active booking' when last_contact_at is null then 'no recorded communication' when next_follow_up_at<=now() then 'overdue' else 'upcoming' end as follow_up_state
- from contact_summary c where ($1='' or concat_ws(' ',company_name,contact_name,email,notes) ilike '%'||$1||'%') and ($2='' or status=$2) and ($3='' or industry ilike '%'||$3||'%') and ($4='' or location ilike '%'||$4||'%') and ($5='' or acquisition_source=$5) and ($6='' or $6=any(tags)) and ($7='' or exists(select 1 from marketing_communications mc where mc.contact_id=c.id and mc.channel=$7)) and ($8='' or ($8='client' and client_user_id is not null) or ($8='prospect' and client_user_id is null)) order by next_follow_up_at,id limit 10000`,
+ from contact_summary c where ($1='' or concat_ws(' ',company_name,contact_name,email,notes) ilike '%'||$1||'%') and ($2='' or status=$2) and ($3='' or industry ilike '%'||$3||'%') and ($4='' or location ilike '%'||$4||'%') and ($5='' or acquisition_source=$5) and ($6='' or $6=any(tags)) and ($7='' or exists(select 1 from marketing_communications mc where mc.contact_id=c.id and mc.channel=$7)) and ($8='' or ($8='client' and client_user_id is not null) or ($8='prospect' and client_user_id is null)) and ($9='' or c.last_contact_at < nullif($9,'')::date+interval '1 day') and ($10='' or c.last_contact_at>=nullif($10,'')::date) order by next_follow_up_at,id limit 10000`,
     params,
   );
   return rows;

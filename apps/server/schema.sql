@@ -1658,3 +1658,97 @@ begin
 end $$;
 drop trigger if exists marketing_message_tracking on messages;
 create trigger marketing_message_tracking after insert on messages for each row execute function track_marketing_message();
+
+-- Outreach is opt-in per campaign/enrollment; drafts require owner approval.
+create table if not exists outreach_settings (
+ singleton boolean primary key default true check(singleton),enabled boolean not null default false,
+ daily_limit int not null default 20 check(daily_limit between 1 and 1000),
+ cooldown_days int not null default 14 check(cooldown_days between 1 and 365),
+ mailing_address text not null default '',timezone text not null default 'America/New_York',
+ start_hour int not null default 9 check(start_hour between 0 and 23),end_hour int not null default 17 check(end_hour between 1 and 24),
+ weekdays int[] not null default '{1,2,3,4,5}',check(end_hour>start_hour)
+);
+insert into outreach_settings(singleton) values(true) on conflict do nothing;
+create table if not exists outreach_templates (
+ id uuid primary key default gen_random_uuid(),name text not null,subject text not null,body text not null,updated_at timestamptz not null default now()
+);
+create table if not exists outreach_campaigns (
+ id uuid primary key default gen_random_uuid(),name text not null,
+ kind text not null check(kind in ('cold','existing','general')),
+ status text not null default 'draft' check(status in ('draft','active','paused','cancelled','completed')),
+ subject_template text not null,body_template text not null,
+ follow_up_days int[] not null default '{14,30}',recurrence_days int check(recurrence_days between 1 and 3650),
+ starts_at timestamptz not null default now(),daily_limit int not null default 20 check(daily_limit between 1 and 1000),
+ created_by uuid not null references users(id),created_at timestamptz not null default now()
+);
+create table if not exists outreach_enrollments (
+ id uuid primary key default gen_random_uuid(),campaign_id uuid not null references outreach_campaigns(id) on delete cascade,
+ contact_id uuid not null references marketing_contacts(id) on delete cascade,
+ state text not null default 'active' check(state in ('active','stopped','cancelled')),
+ stop_reason text,enrolled_at timestamptz not null default now(),first_sent_at timestamptz,last_sent_at timestamptz,
+ unsubscribe_token text unique not null default encode(gen_random_bytes(32),'hex'),unique(campaign_id,contact_id)
+);
+create table if not exists outreach_emails (
+ id uuid primary key default gen_random_uuid(),enrollment_id uuid not null references outreach_enrollments(id) on delete cascade,
+ sequence_index int not null default 0,cycle int not null default 0,
+ subject text not null,body text not null,due_at timestamptz not null,
+ status text not null default 'draft' check(status in ('draft','approved','sending','sent','failed','unknown','cancelled')),
+ approved_at timestamptz,approved_by uuid references users(id),approved_sender jsonb,
+ generation_status text,ai_result jsonb,error text,
+ attempted_at timestamptz,sent_at timestamptz,provider_message_id text,
+ created_at timestamptz not null default now(),unique(enrollment_id,cycle,sequence_index)
+);
+create index if not exists outreach_due_idx on outreach_emails(due_at) where status='approved';
+create table if not exists email_suppressions(email text primary key,reason text not null,created_at timestamptz not null default now());
+create table if not exists outreach_audit (
+ id bigserial primary key,campaign_id uuid references outreach_campaigns(id) on delete set null,
+ email_id uuid references outreach_emails(id) on delete set null,action text not null,details jsonb not null default '{}',
+ provider_event_id text unique,created_at timestamptz not null default now()
+);
+alter table messages add column if not exists outreach_email_id uuid references outreach_emails(id) on delete set null;
+alter table marketing_communications add column if not exists outreach_email_id uuid references outreach_emails(id) on delete set null;
+create or replace function track_marketing_message() returns trigger language plpgsql as $$
+declare owner_id uuid;contact_record record;
+begin
+ select owner_user_id into owner_id from marketing_tracking_settings where singleton;
+ if owner_id is null or new.delivery_channel<>'email' or new.is_filtered or (new.from_user_id<>owner_id and new.to_user_id<>owner_id) then return new;end if;
+ for contact_record in select c.id from marketing_contacts c join users u on (u.id=c.client_user_id or (c.email<>'' and lower(u.email)=lower(c.email)))
+  where u.id=case when new.from_user_id=owner_id then new.to_user_id else new.from_user_id end loop
+  insert into marketing_communications(contact_id,channel,direction,occurred_at,notes,message_id,outreach_email_id)
+   values(contact_record.id,'email',case when new.from_user_id=owner_id then 'outgoing' else 'incoming' end,least(coalesce(new.email_sent_at,new.created_at),now()),coalesce(new.subject,''),new.id,new.outreach_email_id) on conflict do nothing;
+ end loop;return new;
+end $$;
+create or replace function coordinate_outreach_communication() returns trigger language plpgsql as $$
+declare source_campaign uuid;cooldown int;
+begin
+ select e.campaign_id into source_campaign from outreach_emails m join outreach_enrollments e on e.id=m.enrollment_id where m.id=new.outreach_email_id;
+ select cooldown_days into cooldown from outreach_settings where singleton;
+ if new.direction='incoming' then
+  update outreach_emails m set status='cancelled',error='Recipient responded.' from outreach_enrollments e where m.enrollment_id=e.id and e.contact_id=new.contact_id and e.enrolled_at<=new.occurred_at and m.status in ('draft','approved');
+  update outreach_enrollments set state='stopped',stop_reason='reply' where contact_id=new.contact_id and enrolled_at<=new.occurred_at and state='active';
+ else
+  update outreach_emails m set status='draft',approved_at=null,approved_by=null,approved_sender=null,
+   due_at=greatest(m.due_at,new.occurred_at+make_interval(days=>coalesce(cooldown,14))),error='New communication: review the revised follow-up.'
+   from outreach_enrollments e where m.enrollment_id=e.id and e.contact_id=new.contact_id and e.enrolled_at<=new.occurred_at and (source_campaign is null or e.campaign_id<>source_campaign) and m.status in ('draft','approved');
+ end if;return new;
+end $$;
+drop trigger if exists outreach_communication_coordination on marketing_communications;
+create trigger outreach_communication_coordination after insert on marketing_communications for each row execute function coordinate_outreach_communication();
+create or replace function stop_suppressed_outreach() returns trigger language plpgsql as $$
+begin
+ if new.opted_out or new.do_not_contact or new.archived_at is not null or new.status='not interested' then
+  update outreach_emails m set status='cancelled',error='Contact suppressed or archived.' from outreach_enrollments e where m.enrollment_id=e.id and e.contact_id=new.id and m.status in ('draft','approved');
+  update outreach_enrollments set state='stopped',stop_reason='contact preference' where contact_id=new.id and state='active';
+ end if;return new;
+end $$;
+drop trigger if exists outreach_contact_preference on marketing_contacts;
+create trigger outreach_contact_preference after update of opted_out,do_not_contact,archived_at,status on marketing_contacts for each row execute function stop_suppressed_outreach();
+
+create or replace function invalidate_outreach_contact_edits() returns trigger language plpgsql as $$
+begin
+ if (new.email,new.company_name,new.contact_name,new.notes) is distinct from (old.email,old.company_name,old.contact_name,old.notes) then
+  update outreach_emails m set status='draft',approved_at=null,approved_sender=null,error='Contact information changed; review again.' from outreach_enrollments e where m.enrollment_id=e.id and e.contact_id=new.id and m.status='approved';
+ end if;return new;
+end $$;
+drop trigger if exists outreach_contact_edits on marketing_contacts;
+create trigger outreach_contact_edits after update of email,company_name,contact_name,notes on marketing_contacts for each row execute function invalidate_outreach_contact_edits();

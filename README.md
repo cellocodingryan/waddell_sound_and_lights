@@ -452,3 +452,48 @@ included in CRM responses. Only the master identity can use these APIs.
 
 Apply `apps/server/schema.sql` before starting the server. Integration checks:
 `ISSUES_TEST_DATABASE_URL=postgresql://.../crm_test node --test apps/server/prospects/*.test.js`.
+
+### Email outreach campaigns
+
+Open **Media & Marketing → Email outreach campaigns** as the master user. Campaigns
+are separate for cold prospects, existing clients and general marketing. Create
+reusable templates with `{{contact_name}}`, `{{company_name}}`, `{{previous_event}}`
+and `{{location}}`. Filter contacts, explicitly enroll selected recipients, then
+review each saved email. AI personalization saves its result separately using the
+Message reply drafts model; choose **Use generated email for review**, edit it and
+approve that email before delivery. Generating, importing or enrolling never sends.
+
+Cold sequences default to follow-ups 14 and 30 days after the actual initial send.
+Existing-client campaigns default to a 90-day recurring cycle. Each recurring cycle
+creates fresh unsent drafts for approval. Configure offsets, recurrence, start time,
+per-campaign limits and global delivery hours, weekdays, time zone, daily limit and
+cooldown. Enter the business mailing address and enable delivery before activating
+a campaign. Approved emails run once per minute on the server, including after a
+restart. Paused campaigns retain their schedules; cancelled campaigns stop pending
+emails. Pause a campaign to edit it; existing email text is preserved for review.
+
+Incoming communication stops pending outreach. Manual communication and messages
+from other campaigns postpone pending work and revoke approvals. Recent contacts,
+upcoming confirmed bookings, opt-outs and suppressed addresses are checked again
+at delivery. Changing the contact, sender signature or delivery settings requires
+fresh approval. Global and campaign limits count attempted deliveries; workers use
+a shared database lock. A delivery with an uncertain result is marked **unknown**
+and never automatically retried. Verify the sent mailbox before starting new work.
+
+Messages include the configured sender, signature, business mailing address and an
+unsubscribe link. Public GET requests only show confirmation; POST unsubscribes
+without login and suppresses the address across campaigns. One-click unsubscribe
+headers use the same POST endpoint. Use `PUBLIC_SITE_URL=https://...` for these
+links. Hard bounces and complaints also suppress recipients. A provider adapter can
+POST `{email,status,event_id,message_id}` to `/api/outreach/delivery` with
+`x-outreach-webhook-secret` matching `OUTREACH_WEBHOOK_SECRET`. Supported statuses:
+`delivered`, `hard_bounce`, `soft_bounce`, `complaint`; provider event IDs deduplicate
+callbacks. Configure the provider adapter explicitly; no webhook is assumed to be
+connected. The dashboard shows approvals, scheduled/sent/failed/cancelled work,
+responses, unsubscribe rates and associated inquiries/quotes/bookings. Associated
+records do not claim causal campaign attribution. All campaign administration APIs
+require the master identity and are excluded from indexing.
+
+Apply `apps/server/schema.sql`. Test against a disposable database with
+`ISSUES_TEST_DATABASE_URL=postgresql://.../outreach_test node --test --test-concurrency=1 apps/server/outreach/*.test.js`.
+Tests inject a fake provider and never send real email.

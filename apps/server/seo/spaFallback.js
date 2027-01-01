@@ -2,7 +2,7 @@ import path from 'node:path';
 import { canonicalPath, loadPublicPaths } from './canonical.js';
 
 // Keep this list aligned with the client router. Unknown descendants must be 404s.
-const appRoutes = /^\/(?:login|register|logout|messages|quotes|upcoming-shows|past-shows|cancelled-shows|deleted-shows|settings|expenses|analytics|media-marketing|media-marketing\/contacts|media-marketing\/auto-match|media-marketing\/shows\/[^/]+|shows\/(?:new|import|media\/auto-match|[^/]+(?:\/document)?)|sign-contract\/[^/]+|upcomingshows|pastshows|cancelledshows|deletedshows|importshows|mediamarketing|automatchmedia|addquote)$/i;
+const appRoutes = /^\/(?:login|register|logout|messages|quotes|upcoming-shows|past-shows|cancelled-shows|deleted-shows|settings|expenses|analytics|media-marketing|media-marketing\/campaigns|media-marketing\/contacts|media-marketing\/auto-match|media-marketing\/shows\/[^/]+|shows\/(?:new|import|media\/auto-match|[^/]+(?:\/document)?)|unsubscribe\/[0-9a-f]{64}|sign-contract\/[^/]+|upcomingshows|pastshows|cancelledshows|deletedshows|importshows|mediamarketing|automatchmedia|addquote)$/i;
 
 export async function createSpaFallback({ dist }) {
   const publicPaths = await loadPublicPaths(dist);

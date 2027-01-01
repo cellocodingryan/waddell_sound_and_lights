@@ -1,3 +1,5 @@
+import { outreachRouter } from "./outreach/routes.js";
+import { startOutreachWorker } from "./outreach/outreach.js";
 import { prospectsRouter, startMarketingTracking } from "./prospects/prospects.js";
 import express from 'express'; // or const express = require('express');
 import path from 'path';
@@ -176,6 +178,7 @@ app.use(await createPublicHtmlMiddleware({ dist, siteUrl: process.env.PUBLIC_SIT
 app.use(await createCanonicalMiddleware({ dist, siteUrl: process.env.PUBLIC_SITE_URL || 'https://waddellsoundandlights.com', production: isProd }));
 
 // routes
+app.use("/api/outreach", outreachRouter);
 app.use("/api/prospects", prospectsRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/contact", quickRouter);
@@ -287,7 +290,7 @@ async function startServer() {
   startMediaUploadCleanupSchedule();
   startInstagramPublishingSchedule();
   startEmailAiJobs();
-  void startMarketingTracking().catch(error => logProcessError("Starting marketing tracking failed", error));
+  void startMarketingTracking().then(() => startOutreachWorker()).catch(error => logProcessError("Starting marketing workflows failed", error));
   void recoverEmailDrafts();
 }
 
