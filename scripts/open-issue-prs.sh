@@ -4,7 +4,7 @@ set -euo pipefail
 task_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 repository=cellocodingryan/waddell_sound_and_lights
 command -v gh >/dev/null || { echo 'Install GitHub CLI, then run gh auth login -h github.com.' >&2; exit 1; }
-gh auth status -h github.com >/dev/null 2>&1 || {
+gh api --hostname github.com user --jq .login >/dev/null 2>&1 || {
   echo 'GitHub authentication is required. Run: gh auth login -h github.com' >&2
   exit 1
 }
